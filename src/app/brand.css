@@ -1,0 +1,6 @@
+.academic-pas-card{max-width:650px;min-height:260px;background:#fff;border:1px solid #e7ece6;border-radius:10px;padding:30px;display:flex;align-items:flex-start;flex-direction:column;gap:12px;box-shadow:0 2px 8px #202c2005}
+.academic-pas-card h2{font:700 23px/1.3 "Montserrat",sans-serif;letter-spacing:-.7px;color:#2b3b2f;margin:0}
+.academic-pas-card>p{max-width:570px;font-size:12px;line-height:1.75;color:#69766c;margin:0 0 2px}
+.academic-pas-card small{font-size:10px;color:#89948a}
+.pas-solution{max-width:590px;display:flex;align-items:flex-start;gap:10px;border-left:2px solid #78947b;background:#f6f8f5;padding:12px 14px;color:#6b786e;font-size:11px;line-height:1.7}
+.pas-solution svg{flex:none;color:#5f8064;margin-top:2px}.pas-solution strong{color:#3c5140}

@@ -1,0 +1,53 @@
+# Colosseum
+
+Colosseum brings together two connected systems in one student experience:
+
+- **Learning environment:** groups, group courses, shared resources, conversations, study tools and an AI learning assistant.
+- **Academic intelligence:** private verified academic records, GPA/CGPA analysis, target projections, diagnosis and improvement plans.
+
+The systems share identity. Academic records remain private. Learning activity can inform recommendations only through a future, explicit opt-in workflow. Group learning courses are stored separately from official academic records.
+
+## Current implementation
+
+This workspace contains a dashboard shell, Supabase clients, initial database/security migrations, credit-weighted GPA/CGPA projection functions, and a Supabase Auth entry flow for sign-in, registration, email confirmation and password reset. Most learning features still use local browser storage; OCR, Gemini requests, upload processing and realtime chat are not enabled.
+
+## Application and API map
+
+- `src/app/page.tsx` is the signed-in dashboard. It redirects visitors without a valid account session to `/login`.
+- `src/app/login/page.tsx` contains email sign-in, account creation, password reset, and Google sign-in actions.
+- `src/proxy.ts` refreshes and checks Supabase Auth claims for application routes, sends signed-out visitors to `/login`, and sends signed-in visitors away from the login page.
+- `src/app/auth/callback/route.ts` is the OAuth and email-link callback. It exchanges the one-time PKCE code for a cookie-backed session and uses an allowlisted local destination.
+- `src/lib/supabase/client.ts` and `server.ts` create browser and server clients using the public project URL and anon key. The service-role key must never be used in client code.
+- The only Next.js Route Handler currently implemented is `GET /auth/callback`. There are no general `/api/*` endpoints yet. The dashboard reads authenticated Supabase data on the server; groups, tasks, courses, resource listings, flashcards, quizzes, and manually entered academic results currently use browser storage instead of a server API.
+- `supabase/migrations/` defines the database schema and row-level security policies. Apply and review these against a Supabase project before treating the database workflows as production-ready.
+
+### Google OAuth setup
+
+The Google button starts Supabase Auth’s browser OAuth PKCE flow with a redirect to `/auth/callback`. The callback route exchanges the code and stores the session in Supabase SSR cookies. To make this work, configure the Google Web OAuth client ID and secret under Supabase Auth → Providers → Google; set the Google authorized redirect URI to the callback URL shown by Supabase; then add the local and deployed `/auth/callback` URLs to Supabase Auth’s redirect allow list. The OAuth client secret belongs in the Supabase dashboard, never in `.env.local` or browser code. Until the provider and project values are configured, end-to-end Google sign-in cannot succeed.
+
+The migration is a starting point and requires review against a real Supabase project before production use. Invitation redemption and document-processing workers must be implemented as trusted server workflows; raw invite tokens should never be stored.
+
+## Local setup
+
+1. Install Node.js 20.9 or newer.
+2. Run `npm install`.
+3. Copy `.env.example` to `.env.local` and add the Supabase project URL and anon key.
+4. In Supabase Auth settings, allow the local callback URL `http://localhost:3000/auth/callback` (and your deployed `/auth/callback` URL when deploying). Configure email confirmation and recovery templates to preserve the callback `code` parameter.
+5. Apply the migration with the Supabase CLI: `supabase db push`.
+6. Run `npm run dev` and open `http://localhost:3000`.
+
+Without Supabase credentials, sign-in cannot complete and protected workspace routes redirect to `/login`. Google sign-in also needs the provider setup described above. AI features should remain unavailable until a server-only provider key, request validation, rate limits, usage controls and a retrieval pipeline are implemented.
+
+## Build sequence
+
+1. Foundation and environment configuration.
+2. Auth UI and session-aware route protection.
+3. Group creation, invitations, membership and role enforcement.
+4. Group courses, private storage and resources.
+5. Realtime messaging and attachments.
+6. Flashcard review scheduling and quizzes.
+7. Academic result upload, extraction, user verification, grading rules and target scenarios.
+8. AI learning assistant with sourced document retrieval and explicit academic-data consent.
+9. Study planner, recommendation conversion, accessibility, security review and deployment.
+
+Do not mark a phase complete until its server workflows, UI states and access controls are implemented and verified.
