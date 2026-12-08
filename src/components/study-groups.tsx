@@ -116,7 +116,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadMessages = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {
-    const { data, error: queryError } = await supabase.from("messages").select("id,group_id,sender_id,body,message_type,attachment_path,attachment_name,attachment_mime_type,created_at,sender:profiles!messages_sender_id_fkey(display_name)").eq("group_id", groupId).order("created_at", { ascending: true }).limit(100);
+    const { data, error: queryError } = await supabase.from("messages").select("id,group_id,sender_id,body,message_type,attachment_path,attachment_name,attachment_mime_type,created_at,sender:profiles!messages_sender_id_fkey(display_name)").eq("group_id", groupId).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(100);
     if (queryError) { setError("We couldn’t load the chat. Confirm the Supabase live-chat migration has been applied."); return; }
     const rows = await Promise.all((data ?? []).map(async (row) => {
       const sender = row.sender as unknown as { display_name?: string } | null;
@@ -127,7 +127,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
       }
       return { ...row, sender_name: sender?.display_name?.trim() || "Classmate", attachment_url: attachmentUrl } as ChatMessage;
     }));
-    setMessages(rows);
+    setMessages(rows.reverse());
   }, [groupId]);
 
   const loadReactions = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {

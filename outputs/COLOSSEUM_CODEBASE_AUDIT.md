@@ -1,56 +1,91 @@
-# Colosseum codebase audit — Phase 1
+# Colosseum architecture and codebase audit
 
-Audit date: 7 December 2026  
-Repository: current workspace checkout  
-Scope: source and migration review only; no Supabase project credentials were present in `.env.example`, and no database was contacted.
+Audit date: 8 December 2026
+Repository: current `main` checkout
+Scope: route and component architecture, auth/session handling, API routes, storage flows, database schema/RLS, product completeness, and deployment readiness. This is a source review; the production Supabase schema and Vercel environment were not queried as part of this audit.
 
 ## Summary
 
-This repository is a polished frontend prototype with a useful first Supabase schema, not yet a connected collaborative platform. The dashboard has a server Supabase client and attempts to read a subset of tables when credentials and a session exist. Most feature pages still use `localStorage`; registration, password reset, email verification, protected routes, persistent feature workflows, OCR, Gemini and realtime chat are not implemented. The first migration contains an immediate vector-extension ordering defect and several authorization concerns that need forward-only corrections before production use.
+Colosseum has a clear product direction and a working foundation: email and Google auth, MFA, a private academic workspace, a server-side Gemini assistant, PDF-to-study-set generation, and Supabase-backed study groups with chat and attachments. The current application is still a mixed prototype: the group system and auth are account-backed, while most daily learning tools and academic results are saved only in the current browser.
 
-## Implementation matrix
+The highest-priority findings were in group deletion and database access. A PostgreSQL trigger prevented a group from being deleted because it also blocked the FK cascade that removes the final admin membership. The `questions` table also exposed `answer_key` to any authenticated user allowed to read a shared quiz. Both are addressed by the new forward migration 0008. Group chat also loaded the oldest 100 messages rather than the latest 100; that query is corrected in the current source.
 
-| Area | Current implementation | Problems | Required correction |
-|---|---|---|---|
-| Dashboard | Server component reads memberships, tasks, messages and course count if signed in; visual workspace shell otherwise. | Study activity and mastery are placeholders; messages query is not scoped to memberships; academic metric is not connected to academic rows; status copy may overstate consent configuration. | Scope every query to the current user's authorized data; show only measured values; connect verified academic records and explicit consent before academic cross-analysis. |
-| Authentication | Supabase browser/server clients; login form invokes `signInWithPassword`; profile bootstrap trigger in migration. | No signup, email confirmation, reset, callback handling, sign-out server refresh, or route-level protection. No `proxy.ts`; server page renders preview without auth. | Complete Supabase SSR session refresh per installed `@supabase/ssr` guide, implement server validated signup/login/reset/callback flows, and authorize every server operation. |
-| Study groups | Local create/list/join-code UI; SQL tables, membership and invite token hash exist. | Group state and codes are local only; join-code lookup only sees this browser's groups, doesn't add a membership; group detail is local. DB admin policies permit risky flows, and no secure redemption RPC exists. | Implement transactional invite redemption and membership workflows in Supabase; close role escalation and last-admin gaps; add RLS tests. |
-| Courses | Local course CRUD UI; SQL `courses` table is group scoped. | Local courses are not group-associated and do not persist; dashboard course count is global query under RLS. | Bind course CRUD to authorized group membership and keep group learning courses distinct from academic records. |
-| Resources | UI records selected file metadata locally. | File content is not uploaded; no signed download, preview, search, or server validation. Storage policy assumes a path layout and UUID conversion that need validation. | Upload to private Supabase Storage, persist metadata, enforce membership and path constraints, validate MIME/size server-side. |
-| Flashcards | Local decks/cards, flip and navigation. | No edit, persistent DB sync, review event, difficulty, or spaced repetition. | Persist decks/cards/reviews with owner and group policies; implement review scheduling and event recording. |
-| Quizzes | Local single-question multiple choice creation and attempt display. | No persistence/history; grading happens in browser; answer keys are readable under current question select policy for shared quizzes. | Keep answer keys server-side or restrict client reads; grade and persist attempts in authorized server workflow. |
-| AI assistant | Honest not-connected screen. | No provider abstraction, Gemini call, ingestion, chunking, retrieval, rate limits, usage records, or source citations. | Implement server-only Gemini provider and controlled document pipeline after resource access rules and usage limits are defined. |
-| Academic Intelligence | Local result entry; `academic.ts` has credit-weighted GPA/CGPA and projection helpers; small manual reference checks. | Results are unverified local inputs; no upload/OCR/review workflow, institutional grading schemes, persistence, analysis, or goals. | Implement document upload and human verification, configurable schemes, persistent private records, tested calculations and clearly labeled estimates. |
-| Study planner | Local tasks and completion state; SQL table exists. | Not synced, no sessions or course-backed task workflow. | Persist user tasks and sessions with row ownership and explicit completion transitions. |
-| Database | One initial migration defines profiles, groups, learning, academic, tasks and document chunks. | `vector(768)` is declared without enabling `vector`; tables lack consistent update timestamps/triggers and some supporting indexes; some planned schema elements are absent. | Add idempotent forward migration(s), enable extensions before vector use on fresh installs, review indexes/FKs and migration behavior in a disposable Supabase project. |
-| Security | RLS enabled on most tables, helper functions, profile trigger, private Storage bucket, academic ownership policies. | Public profile select to all authenticated; shared quiz questions expose answer keys; group membership insert allows creator self-promotion through a policy path; no secure invite redemption; last-admin trigger doesn't guard INSERT and references `NEW` unsafely on DELETE; storage rules require validation. | Tighten least-privilege policies, use trusted database functions for role/invite transitions, protect answer keys, and test with multiple auth roles. Never use service-role keys in client code. |
+## What is in the repository
 
-## Repository facts checked
+### App structure
 
-- Dependencies are pinned in `package.json`/lockfile: Next.js 16.5.0, React 19.2.0, Supabase SSR 0.8.0, Supabase JS 2.89.0, Zod 4.1.12. No test runner is installed; `check:academic` runs six bespoke calculation checks.
-- Routes exist for overview, groups, group detail, courses, resources, flashcards, quizzes, assistant, academic, planner, settings, help, and login. No `src/app/api` routes or server actions exist.
-- `.env.example` contains empty Supabase URL/anon key and service role/Gemini key names. No real credentials are in this file; this audit did not inspect or print any `.env.local` secret values.
-- `README.md` accurately describes the workspace as a frontend shell and says feature sync, OCR, Gemini and realtime chat are not enabled.
-- Existing UI uses Montserrat, warm white, charcoal and sage/green. Retain that visual system.
-- Installed Next.js 16 docs reviewed: `node_modules/next/dist/docs/app/guides/authentication.md`, `app/guides/backend-for-frontend.md`, `app/getting-started/proxy.md`, and `app/api-reference/functions/cookies.md`. Next.js 16 uses `proxy.ts` (not middleware) for optimistic request checks; authorization must still happen at the data operation.
+- `src/app/` contains App Router pages for welcome, login, overview, groups, courses, resources, flashcards, quizzes, assistant, academic intelligence, planner, settings, help, MFA, and admin.
+- `src/components/app-shell.tsx` supplies the shared authenticated shell, sidebar, page search, profile menu, theme toggle, and admin navigation.
+- `src/components/workspace-section.tsx` implements several separate features in one large client component. It owns browser-local tasks, courses, resources, flashcards, quizzes, and academic entries; splitting those feature components would make future changes safer.
+- `src/components/study-groups.tsx` handles the Supabase-backed group list, creation/join flows, live room, reactions, and attachments.
+- Global styles are split across `globals.css`, `sections.css`, `brand.css`, `ui-refinement.css`, `welcome.css`, `group-chat.css`, and `admin.css`. Montserrat and a restrained green/sage palette are applied.
 
-## Prioritized repair plan
+### Authentication and APIs
 
-1. **Phase 1 — done in this change:** document this audit; apply safe dashboard query/display fixes; add a forward migration for vector availability and privilege corrections; run lint, typecheck, calculation checks and build.
-2. **Backend/auth foundation:** configure a disposable Supabase project, verify migration application there, implement SSR refresh and auth flows, enforce server-side authorization and test RLS with separate users.
-3. **Collaborative core:** group creation, transactional invites/memberships, group courses, resources/storage and realtime messages.
-4. **Learning systems:** persistent flashcards/reviews, quiz grading/attempts, task and session persistence.
-5. **Academic Intelligence:** private upload, OCR staging and human verification, institution grading rules, persistent GPA/CGPA, goals, analyses and planner conversion.
-6. **AI integration:** server-only Gemini provider, retrieval with citations, limits and explicit learning-activity consent.
-7. **Quality and deployment:** automated integration/security tests, responsive/accessibility review, migrations against staging and deployment configuration.
+- Supabase SSR browser and server clients are in `src/lib/supabase/`.
+- `src/proxy.ts` refreshes the session, redirects signed-out users, and gates pages/API routes when a user has enrolled in MFA but has not reached AAL2.
+- `src/app/auth/callback/route.ts` validates the callback destination and exchanges the PKCE code for a session.
+- `src/app/api/assistant/route.ts` authenticates the user, validates conversation size, checks the request origin, and calls Gemini server-side.
+- `src/app/api/study-set/route.ts` limits PDF paths to the user’s own folder, verifies PDF bytes and size, uploads temporarily to Gemini, validates generated output, and deletes the temporary Gemini file in `finally`.
 
-## Phase 1 repairs in this change
+### Data and persistence
 
-- Added a forward-only SQL migration. It enables `vector` before vector-backed data is created on a fresh migration path, replaces the group membership insert policy to block self-assigned admin roles, hardens last-admin protection, revokes direct authenticated changes to membership roles, and removes broad profile enumeration.
-- Scoped dashboard messages to groups the authenticated user belongs to and filtered to currently visible membership rows.
-- Removed placeholder study-hour and flashcard-mastery figures and changed course counts to use the signed-in user's group memberships.
-- No migration was applied to any Supabase instance. Existing user/database data was not modified.
+- Supabase migrations define accounts/profiles, groups, group messages, reactions, academic record tables, tasks/sessions, quiz tables, document tables, private textbook PDFs, and the admin analytics function.
+- Study-group memberships, messages, invite hashes, and uploaded group attachments are account-backed and protected by RLS.
+- Textbook PDFs are stored in a private bucket with per-user folders and a 50 MiB cap.
+- Tasks, courses, resource listings, flashcard decks/reviews, quizzes, and manually entered academic results are still browser-local (`localStorage`). They do not sync to another device or populate the database tables that are already defined for them.
 
-## Verification and outstanding work
+## Findings by priority
 
-Phase 1 source checks should run locally using the repository scripts; their actual results are reported in the Codex task response. SQL changes still require review and execution against a disposable Supabase project with PostgreSQL/Supabase roles before production. No claim is made that auth or backend features are complete.
+### High
+
+1. **Group deletion was blocked by last-admin protection.** The `protect_last_group_admin` trigger raised an error when deleting a group caused its final membership row to cascade-delete. This is confirmed by the SQL error reported during the attempted cleanup. Migration 0008 allows the nested FK cascade while retaining the guard for direct membership deletion. Apply migration 0008 before retrying group cleanup.
+
+2. **Shared quiz answer keys were readable.** The RLS policy on `questions` limited which question rows a user could see, but a row policy cannot hide the `answer_key` column. Migration 0008 revokes table-wide reads and grants only non-answer columns. A future database-backed quiz flow should fetch answers through a trusted grading operation, not a client query.
+
+3. **Message update policy allowed authors to alter attribution.** The initial policy let users update their own row but only required that the updated row belong to a group they could access. That did not preserve `sender_id` or group identity. Since editing is not implemented, migration 0008 revokes message updates until an edit workflow can enforce those invariants.
+
+4. **Most study and academic data is device-local.** `workspace-section.tsx` writes to `localStorage`; academic entries are explicitly unverified, and generated quiz/deck results are saved locally. Clearing browser data or changing devices loses access to these records. The UI and README disclose this, but product copy should keep the distinction visible wherever users enter or view grades.
+
+5. **No self-service account deletion is implemented.** Several records reference `profiles` without `ON DELETE CASCADE` or a cleanup workflow (for example group creators, messages, and invite creators). Deleting an Auth user may be blocked by these references. A complete deletion process needs an explicit policy for groups, chat authorship, and files.
+
+### Medium
+
+6. **Group rooms loaded the oldest messages.** The query sorted ascending and then limited to 100, so a busy group could keep showing only its first 100 messages. The query now fetches the latest 100 in descending order and reverses them for display.
+
+7. **AI endpoints have no per-user usage limit.** Input lengths and timeouts are bounded, but an authenticated user can make repeated Gemini calls. Add server-side per-user quotas/cooldowns and log usage before making the assistant broadly available.
+
+8. **Group file objects do not cascade with group rows.** Database rows cascade when a group is deleted, but Supabase Storage objects are separate. The cleanup SQL checks for files and stops if any remain; remove them through the Storage API before deleting those groups to avoid inaccessible orphaned files.
+
+9. **Admin “Recent groups” is not strictly recent.** The analytics function limits a subquery to eight groups without ordering that subquery before `LIMIT`, so the chosen set is unspecified. Add `ORDER BY created_at DESC` inside the limited subquery in a future analytics migration.
+
+10. **Dashboard metrics are only as complete as their sources.** Study hours read from `study_sessions`, but the current UI has no session creation flow. Flashcard mastery reads from database reviews, while current flashcard reviews are local. Those cards can therefore remain zero/empty even when users are active in browser-only tools.
+
+11. **UI copy had one stale assistant status.** The overview said the assistant was still being set up although `/assistant` is live. That copy is corrected.
+
+12. **Some text and metadata styles are very small and muted.** The styles frequently use 8–10px metadata and pale gray text. Review contrast and small-screen readability before a wider launch; retain Montserrat and the current palette while increasing legibility.
+
+### Product roadmap gaps (not code defects)
+
+- Transcript upload/OCR, institution grading schemes, verified GPA records, and persistent predictions are not implemented. The current GPA math is an estimate from user-entered local data.
+- Database-backed courses, resources, tasks, flashcards, quizzes, and study sessions are not connected to their UI pages yet.
+- The AI assistant currently answers only from text typed into the conversation; it does not retrieve course files or academic records.
+- Notifications are an empty-state popover, not a delivered notification system.
+- Study-group attachment sharing is available in chat, but the general Resources page stores file details locally rather than uploading the files.
+- No automated browser or RLS integration suite is configured. The only custom check script is `check:academic`; no tests were run as part of this source audit.
+
+## Implemented during this audit
+
+- Added `supabase/migrations/0008_schema_audit_fixes.sql` for group-delete cascade handling, answer-key column restrictions, and immutable chat posts until editing is implemented.
+- Changed group chat loading to retrieve the latest 100 posts.
+- Corrected invalid correct-answer selection when optional quiz choices are left empty.
+- Replaced the stale dashboard assistant “being set up” copy.
+
+## Recommended next steps
+
+1. Apply migration 0008 in Supabase and confirm it succeeds before retrying the guarded group cleanup.
+2. Confirm Vercel production environment variables and the deployed commit through the Vercel project dashboard; those settings are not inspectable from this checkout.
+3. Add per-user Gemini quotas and server-side usage logging.
+4. Build account deletion and Storage cleanup as an explicit, verified workflow.
+5. Move learning tools and academic records from browser storage to Supabase only after the data model and migration path are settled.
+6. Before wider release, add RLS/quiz security checks with separate student/admin accounts, review accessibility contrast and mobile layouts, and verify migrations on a staging Supabase project.
