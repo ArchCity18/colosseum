@@ -156,7 +156,12 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
         return;
       }
       setUserId(userData.user.id);
-      setGroup({ ...groupData, role: memberData?.role } as Group);
+      if (!memberData) {
+        setError("This group isn’t connected to your account yet. Return to Study groups and join it with an invitation code.");
+        setLoading(false);
+        return;
+      }
+      setGroup({ ...groupData, role: memberData.role } as Group);
       try {
         const pending = JSON.parse(sessionStorage.getItem("colosseum.pending-group-invite") || "null") as { group_id: string; invite_code: string } | null;
         if (pending?.group_id === groupId) { setInviteCode(pending.invite_code); sessionStorage.removeItem("colosseum.pending-group-invite"); }
@@ -255,7 +260,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
 
   return <section className="section-page group-room-page">
     <Link href="/groups" className="back-link"><ArrowLeft size={14}/> All study groups</Link>
-    <div className="section-heading group-room-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">STUDY GROUP</span><h1>{group?.name ?? "Group room"}</h1><p>{group?.description || (group?.course_code ? group.course_code : "Your group’s shared room")}</p></div><div className="section-heading-actions"><span className={`room-live-status ${live ? "is-live" : ""}`}><i/>{live ? "Live" : "Connecting"}</span>{group?.role === "admin" ? <button className="button button-secondary" onClick={() => inviteCode ? void copyInvite() : void issueInvite()} disabled={makingInvite}>{makingInvite ? <LoaderCircle size={14} className="group-spin"/> : <UsersRound size={14}/>} {inviteCode ? "Copy invite" : "Invite classmates"}</button> : <span className="group-admin-note">Ask a group admin for an invite code.</span>}</div></div>
+    <div className="section-heading group-room-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">STUDY GROUP{group?.role === "admin" ? " · GROUP ADMIN" : ""}</span><h1>{group?.name ?? "Group room"}</h1><p>{group?.description || (group?.course_code ? group.course_code : "Your group’s shared room")}</p></div><div className="section-heading-actions"><span className={`room-live-status ${live ? "is-live" : ""}`}><i/>{live ? "Live" : "Connecting"}</span>{group?.role === "admin" ? <button className="button button-secondary" onClick={() => inviteCode ? void copyInvite() : void issueInvite()} disabled={makingInvite}>{makingInvite ? <LoaderCircle size={14} className="group-spin"/> : <UsersRound size={14}/>} {inviteCode ? "Copy invite" : "Invite classmates"}</button> : <span className="group-admin-note">Ask a group admin for an invite code.</span>}</div></div>
     {inviteCode && <div className="group-invite-ready"><span>Share this code with your classmates <small>It expires in 90 days and can be used up to 500 times.</small></span><strong>{inviteCode.match(/.{1,4}/g)?.join(" ")}</strong><button className="icon-button" onClick={() => void copyInvite()} aria-label="Copy invite code"><Check size={16}/></button></div>}
     {error && <div className="notice group-error" role="alert"><ShieldCheck size={15}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14}/></button></div>}
     {notice && <div className="notice group-error" role="status"><Check size={15}/><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={14}/></button></div>}
