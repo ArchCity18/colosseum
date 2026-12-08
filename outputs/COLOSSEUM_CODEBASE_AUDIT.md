@@ -19,6 +19,7 @@ The highest-priority findings were in group deletion and database access. A Post
 - `src/components/workspace-section.tsx` implements several separate features in one large client component. It owns browser-local tasks, courses, resources, flashcards, quizzes, and academic entries; splitting those feature components would make future changes safer.
 - `src/components/study-groups.tsx` handles the Supabase-backed group list, creation/join flows, live room, reactions, and attachments.
 - Global styles are split across `globals.css`, `sections.css`, `brand.css`, `ui-refinement.css`, `welcome.css`, `group-chat.css`, and `admin.css`. Montserrat and a restrained green/sage palette are applied.
+- A plain-language sequence diagram and walkthrough of group creation, membership, RLS, and chat is in `outputs/COLOSSEUM_STUDY_GROUPS_STRUCTURE.md`.
 
 ### Authentication and APIs
 

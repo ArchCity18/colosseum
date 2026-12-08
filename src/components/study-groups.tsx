@@ -33,24 +33,55 @@ function StudyGroupIndex() {
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [error, setError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError("");
     void (async () => {
-      await Promise.resolve();
-      const supabase = createClient();
-      if (!supabase) { if (active) { setError("Connect Supabase to use shared study groups."); setLoading(false); } return; }
-      const { data: membershipRows, error: queryError } = await supabase.from("group_members").select("role, study_groups(id,name,description,course_code,created_at)").order("joined_at", { ascending: false });
-      if (!active) return;
-      if (queryError) setError(queryError.message.includes("course_code") || queryError.message.includes("schema cache") ? "Apply 0004_live_group_chat.sql in Supabase, then refresh to use shared groups." : "We couldn’t load your study groups. Refresh and try again.");
-      else setGroups((membershipRows ?? []).flatMap((row) => {
-        const relation = row.study_groups as unknown as Group | null;
-        return relation ? [{ ...relation, role: row.role }] : [];
-      }));
-      setLoading(false);
+      try {
+        const supabase = createClient();
+        if (!supabase) { setError("Connect Supabase to use shared study groups."); return; }
+        const { data: { user }, error: authError } = await supabase.auth.getUser();
+        if (!active) return;
+        if (authError || !user) { setError("We couldn’t verify your sign-in session. Sign out, sign back in, and try again."); return; }
+
+        const { data: membershipRows, error: queryError } = await supabase.from("group_members").select("role, study_groups(id,name,description,course_code,created_at)").eq("user_id", user.id).order("joined_at", { ascending: false });
+        if (!active) return;
+        if (queryError) {
+          const code = queryError.code ? ` (${queryError.code})` : "";
+          const message = queryError.code === "42501"
+            ? "Supabase blocked access to your group memberships. Check the group-membership RLS policies in migrations 0001 and 0002."
+            : queryError.code === "PGRST200" || queryError.code === "PGRST201"
+              ? "Supabase couldn’t connect memberships to group records. Refresh the API schema cache and confirm migration 0004 is applied."
+              : queryError.code === "PGRST205" || queryError.code === "42P01" || queryError.code === "42703"
+                ? "The Supabase group schema is missing or out of date. Apply migrations 0001, 0002, and 0004 through 0008 in order."
+                : "We couldn’t load your study-group memberships from Supabase.";
+          console.error("Study-group list query failed", { code: queryError.code });
+          setGroups([]);
+          setError(`${message}${code}`);
+          return;
+        }
+
+        const rows = membershipRows ?? [];
+        const missingGroupRows = rows.filter((row) => !row.study_groups).length;
+        setGroups(rows.flatMap((row) => {
+          const relation = row.study_groups as unknown as Group | null;
+          return relation ? [{ ...relation, role: row.role }] : [];
+        }));
+        if (missingGroupRows) setError(`${missingGroupRows} membership record${missingGroupRows === 1 ? "" : "s"} exist, but Supabase hid the matching group record. Check the “members read groups” policy in migration 0001 and confirm the group creator membership exists.`);
+      } catch {
+        if (active) {
+          setGroups([]);
+          setError("Colosseum couldn’t reach Supabase. Check your connection and try loading the groups again.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
     })();
     return () => { active = false; };
-  }, []);
+  }, [loadAttempt]);
 
   async function createGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -92,7 +123,7 @@ function StudyGroupIndex() {
     {localGroupCount > 0 && <div className="group-legacy-note"><ShieldCheck size={15}/><span>You have {localGroupCount} older group{localGroupCount === 1 ? "" : "s"} saved only in this browser. They haven’t been moved into the shared group system; create a new group here to open a live room.</span></div>}
     {(showCreate || showJoin) && <div className="item-card group-form-card"><div className="item-card-top"><div><span className="panel-kicker">{showCreate ? "START A SPACE" : "JOIN YOUR CLASSMATES"}</span><h2>{showCreate ? "Create a study group" : "Join a study group"}</h2></div><button className="icon-button" onClick={() => { setShowCreate(false); setShowJoin(false); }} aria-label="Close form"><X size={17}/></button></div>{showCreate ? <form className="workflow-form" onSubmit={createGroup}><label className="workflow-field"><span>Group name</span><input name="name" required minLength={2} maxLength={100} placeholder="e.g. Biology study circle"/></label><label className="workflow-field"><span>Course code <small>(optional)</small></span><input name="course_code" maxLength={40} placeholder="e.g. BIO 204"/></label><label className="workflow-field"><span>What are you studying? <small>(optional)</small></span><textarea name="description" maxLength={500} rows={2} placeholder="A short note to help your classmates find the right group."/></label><button className="button button-primary" disabled={busy}>{busy ? <LoaderCircle className="group-spin" size={15}/> : <Plus size={15}/>} Create group</button></form> : <form className="workflow-form" onSubmit={joinGroup}><label className="workflow-field"><span>Invitation code</span><input name="invite_code" required minLength={16} maxLength={20} autoCapitalize="characters" placeholder="16-character code"/></label><button className="button button-primary" disabled={busy}>{busy ? <LoaderCircle className="group-spin" size={15}/> : <ArrowRight size={15}/>} Join group</button></form>}</div>}
     {error && <div className="notice group-error" role="alert"><ShieldCheck size={15}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14}/></button></div>}
-    {loading ? <div className="item-card group-loading"><LoaderCircle size={17} className="group-spin"/> Loading your study groups…</div> : groups.length ? <div className="study-group-grid">{groups.map((group) => <Link href={`/groups/${group.id}`} className="item-card study-group-card" key={group.id}><div className="study-group-monogram">{group.name.slice(0, 2).toUpperCase()}</div><div className="study-group-card-main"><div className="study-group-title-row"><h2>{group.name}</h2><ArrowRight size={16}/></div><p>{group.description || "A shared space for your class."}</p><div className="study-group-meta">{group.course_code && <span><BookOpen size={12}/>{group.course_code}</span>}<span>{group.role === "admin" ? "Group admin" : "Member"}</span></div></div></Link>)}</div> : <div className="item-card group-empty"><span className="group-empty-icon"><MessageCircle size={19}/></span><h2>Your group room is ready when you are.</h2><p>Create a group for your class or join classmates with an invitation code. Messages and files are visible only to group members.</p><div><button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={14}/> Create your first group</button><button className="button button-secondary" onClick={() => setShowJoin(true)}>Join with a code</button></div></div>}
+    {loading ? <div className="item-card group-loading"><LoaderCircle size={17} className="group-spin"/> Loading your study groups…</div> : groups.length ? <div className="study-group-grid">{groups.map((group) => <Link href={`/groups/${group.id}`} className="item-card study-group-card" key={group.id}><div className="study-group-monogram">{group.name.slice(0, 2).toUpperCase()}</div><div className="study-group-card-main"><div className="study-group-title-row"><h2>{group.name}</h2><ArrowRight size={16}/></div><p>{group.description || "A shared space for your class."}</p><div className="study-group-meta">{group.course_code && <span><BookOpen size={12}/>{group.course_code}</span>}<span>{group.role === "admin" ? "Group admin" : "Member"}</span></div></div></Link>)}</div> : error ? <div className="item-card group-load-error"><span className="group-empty-icon"><ShieldCheck size={18}/></span><h2>We couldn’t load your groups.</h2><p>{error}</p><button className="button button-secondary" onClick={() => setLoadAttempt((attempt) => attempt + 1)}><ArrowRight size={14}/> Try again</button></div> : <div className="item-card group-empty"><span className="group-empty-icon"><MessageCircle size={19}/></span><h2>Your group room is ready when you are.</h2><p>Create a group for your class or join classmates with an invitation code. Messages and files are visible only to group members.</p><div><button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={14}/> Create your first group</button><button className="button button-secondary" onClick={() => setShowJoin(true)}>Join with a code</button></div></div>}
   </section>;
 }
 
