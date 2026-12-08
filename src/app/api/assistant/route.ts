@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
+const GEMINI_TIMEOUT_MS = 25_000;
 
 const messageSchema = z.object({
   role: z.enum(["user", "model"]),
@@ -47,21 +48,37 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
     const interaction = await ai.interactions.create({
-      model: "gemini-3.8-flash",
+      model: "gemini-3.5-flash-lite",
       store: false,
       system_instruction: "You are Colosseum’s study tutor. Help the student understand and practice academic ideas with clear, age-appropriate explanations. Break difficult topics into steps, ask guiding questions when useful, and encourage the student to do their own work. Be supportive and respectful. Do not claim to have seen course files, grades, or school records unless they are included in the current conversation. If unsure, say so.",
       input: messages.map((message) => ({
         type: message.role === "user" ? "user_input" as const : "model_output" as const,
         content: [{ type: "text" as const, text: message.content }],
       })),
-    });
+    }, { timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 });
     const answer = interaction.output_text?.trim();
     if (!answer) return NextResponse.json({ error: "I couldn’t make a useful reply this time. Try asking in a different way." }, { status: 502 });
     return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    console.error("Study assistant request failed", error instanceof Error ? error.name : "UnknownError");
+    const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
+    console.error("Study assistant request failed", { name: error instanceof Error ? error.name : "UnknownError", status });
+    if (status === 429) {
+      return NextResponse.json({ error: "The assistant has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
+    }
+    if (status === 503) {
+      return NextResponse.json({ error: "Gemini is busy right now. Please try your question again in a minute." }, { status: 503 });
+    }
+    if (status === 401 || status === 403) {
+      return NextResponse.json({ error: "The assistant’s Gemini key needs attention. Please contact the workspace owner." }, { status: 503 });
+    }
+    if (status === 404) {
+      return NextResponse.json({ error: "The selected Gemini model is unavailable. Please contact the workspace owner." }, { status: 503 });
+    }
+    if (status === 504 || error instanceof Error && error.name === "TimeoutError") {
+      return NextResponse.json({ error: "That took longer than expected. Please try again." }, { status: 504 });
+    }
     return NextResponse.json({ error: "The study assistant couldn’t reply right now. Please try again in a moment." }, { status: 502 });
   }
 }
