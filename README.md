@@ -9,7 +9,7 @@ The systems share identity. Academic records remain private. Learning activity c
 
 ## Current implementation
 
-This workspace contains a dashboard shell, Supabase clients, initial database/security migrations, credit-weighted GPA/CGPA projection functions, a Supabase Auth entry flow, and signed-in Gemini features for chat and generating a study set from a PDF. Most learning features still use local browser storage; saved resource uploads, course-material search, and realtime chat are not enabled.
+This workspace contains a dashboard shell, Supabase clients, initial database/security migrations, credit-weighted GPA/CGPA projection functions, a Supabase Auth entry flow, and signed-in Gemini features for chat and generating a study set from a PDF. Personal textbook PDFs are stored in a private Supabase Storage bucket with per-user access rules and a 50 MB per-file cap. Most other learning features still use local browser storage; resource uploads, course-material search, and realtime chat are not enabled.
 
 ## Application and API map
 
@@ -19,7 +19,8 @@ This workspace contains a dashboard shell, Supabase clients, initial database/se
 - `src/app/auth/callback/route.ts` is the OAuth and email-link callback. It exchanges the one-time PKCE code for a cookie-backed session and uses an allowlisted local destination.
 - `src/lib/supabase/client.ts` and `server.ts` create browser and server clients using the public project URL and anon key. The service-role key must never be used in client code.
 - `src/app/api/assistant/route.ts` implements `POST /api/assistant`. It checks the Supabase user session, validates a short conversation, and calls Gemini with `store: false`. The Gemini key is read only on the server. Only the text a student sends in the assistant is sent to Google; course files and academic records are not connected to it.
-- `src/app/api/study-set/route.ts` implements `POST /api/study-set`. It accepts a PDF up to 12 MB after a signed-in user chooses to generate materials, sends it inline to Gemini with `store: false`, validates the generated six cards and five-question quiz, and does not save the PDF. The user can review and edit the drafts before saving them in browser storage.
+- `src/app/api/study-set/route.ts` implements `POST /api/study-set`. It checks the signed-in user's private PDF path, fetches the stored PDF, temporarily uploads it to Gemini's Files API for processing, requests deletion of that temporary copy, and validates the generated six cards and five-question quiz. The user can review and edit the drafts before saving them in browser storage.
+- `supabase/migrations/0003_private_textbook_storage.sql` creates the private `colosseum-textbooks` bucket with a 50 MiB file limit and policies that let each user list, download, upload, and delete files only in their own UUID folder. Apply this migration to the Supabase project before using PDF storage. The Supabase project's global upload limit must also allow 50 MB.
 - Groups, tasks, courses, resource listings, flashcards, quizzes, and manually entered academic results currently use browser storage instead of a server API. The Supabase service-role key is not used; normal student requests use the signed-in user's session and database policies.
 - `supabase/migrations/` defines the database schema and row-level security policies. Apply and review these against a Supabase project before treating the database workflows as production-ready.
 
@@ -35,7 +36,7 @@ The migration is a starting point and requires review against a real Supabase pr
 2. Run `npm install`.
 3. Copy `.env.example` to `.env.local` and add the Supabase project URL and anon key. Add your Gemini API key to `GEMINI_API_KEY` to enable the study assistant. Keep `.env.local` private and out of Git. `SUPABASE_SERVICE_ROLE_KEY` is optional and should stay unset unless a trusted admin workflow needs it.
 4. In Supabase Auth settings, allow the local callback URL `http://localhost:3000/auth/callback` (and your deployed `/auth/callback` URL when deploying). Configure email confirmation and recovery templates to preserve the callback `code` parameter.
-5. Apply the migration with the Supabase CLI: `supabase db push`.
+5. Apply the migrations with the Supabase CLI: `supabase db push`. To apply only the new PDF storage setup manually, run `supabase/migrations/0003_private_textbook_storage.sql` in the Supabase SQL Editor. In Supabase Storage settings, ensure the global file size limit is at least 50 MB; the bucket itself is capped at 50 MiB.
 6. Run `npm run dev` and open `http://localhost:3000`.
 
 Without Supabase credentials, sign-in cannot complete and protected workspace routes redirect to `/login`. Google sign-in also needs the provider setup described above. Gemini features require a valid server-only API key. Chat sends the conversation text; PDF study-set generation sends the selected PDF to Google only after the user requests it. Neither feature reads academic records. Apply suitable usage limits to your Gemini API key in its provider settings before sharing a deployment widely.

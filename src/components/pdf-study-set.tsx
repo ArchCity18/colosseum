@@ -1,40 +1,128 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import { Check, FileText, Layers3, LoaderCircle, Sparkles } from "lucide-react";
+import { FormEvent, useEffect, useState } from "react";
+import { Check, FileText, Layers3, LoaderCircle, Sparkles, Trash2 } from "lucide-react";
 import type { LocalDeck, LocalQuiz } from "@/lib/local-workspace";
+import { createClient } from "@/lib/supabase/client";
 
+const bucket = "colosseum-textbooks";
+const maxPdfBytes = 50 * 1024 * 1024;
+
+type StoredPdf = { path: string; name: string; size: number; createdAt?: string };
 type GeneratedSet = {
   title: string;
   flashcards: { front: string; back: string }[];
   quiz: { title: string; questions: { prompt: string; options: string[]; answer: number }[] };
 };
 
+function explainStorageError(message: string) {
+  if (/bucket.*not found|not found.*bucket/i.test(message)) return "Your private PDF library needs the latest Supabase storage migration. Apply 0003_private_textbook_storage.sql, then try again.";
+  if (/maximum allowed file size|file size limit|too large/i.test(message)) return "Supabase’s global file limit must be set to at least 50 MB for this upload.";
+  return message || "The PDF couldn’t be saved. Please try again.";
+}
+
 export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (deck: LocalDeck, quiz: LocalQuiz) => void }) {
   const [file, setFile] = useState<File | null>(null);
+  const [selectedPdf, setSelectedPdf] = useState<StoredPdf | null>(null);
+  const [savedPdfs, setSavedPdfs] = useState<StoredPdf[]>([]);
   const [course, setCourse] = useState("");
   const [generated, setGenerated] = useState<GeneratedSet | null>(null);
   const [loading, setLoading] = useState(false);
+  const [storageLoading, setStorageLoading] = useState(true);
+  const [storageError, setStorageError] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    async function loadSavedPdfs() {
+      const supabase = createClient();
+      if (!supabase) {
+        if (active) { setStorageError("Sign in to use your private PDF library."); setStorageLoading(false); }
+        return;
+      }
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError || !authData.user) {
+        if (active) { setStorageError("Please sign in again to open your private PDF library."); setStorageLoading(false); }
+        return;
+      }
+      const { data, error: listError } = await supabase.storage.from(bucket).list(authData.user.id, {
+        limit: 100,
+        sortBy: { column: "created_at", order: "desc" },
+      });
+      if (!active) return;
+      if (listError) {
+        setStorageError(explainStorageError(listError.message));
+      } else {
+        setSavedPdfs((data || []).filter((item) => item.name && item.name.toLowerCase().endsWith(".pdf")).map((item) => ({
+          path: `${authData.user.id}/${item.name}`,
+          name: item.name.replace(/^[0-9a-f-]{36}-/i, ""),
+          size: Number(item.metadata?.size || 0),
+          createdAt: item.created_at,
+        })));
+      }
+      setStorageLoading(false);
+    }
+    void loadSavedPdfs();
+    return () => { active = false; };
+  }, []);
+
+  async function savePdfToLibrary(): Promise<StoredPdf> {
+    if (selectedPdf) return selectedPdf;
+    if (!file) throw new Error("Choose a PDF first.");
+
+    const supabase = createClient();
+    if (!supabase) throw new Error("Sign in to use your private PDF library.");
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData.user) throw new Error("Please sign in again before saving this PDF.");
+
+    const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, "_").replace(/_+/g, "_").slice(-120) || "textbook.pdf";
+    const path = `${authData.user.id}/${crypto.randomUUID()}-${safeName}`;
+    const { error: uploadError } = await supabase.storage.from(bucket).upload(path, file, {
+      contentType: "application/pdf",
+      upsert: false,
+      cacheControl: "3600",
+    });
+    if (uploadError) throw new Error(explainStorageError(uploadError.message));
+
+    const stored: StoredPdf = { path, name: safeName, size: file.size, createdAt: new Date().toISOString() };
+    setSavedPdfs((current) => [stored, ...current]);
+    setSelectedPdf(stored);
+    setFile(null);
+    return stored;
+  }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!file || loading) return;
+    if ((!file && !selectedPdf) || loading) return;
     setError("");
     setGenerated(null);
     setLoading(true);
     try {
-      const body = new FormData();
-      body.append("file", file);
-      const response = await fetch("/api/study-set", { method: "POST", body });
+      const stored = await savePdfToLibrary();
+      const response = await fetch("/api/study-set", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storagePath: stored.path }),
+      });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
       setGenerated(result as GeneratedSet);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The study set couldn’t be created. Please try again.");
+      setError(cause instanceof Error ? cause.message : "The study set couldn’t be created. The PDF remains in your private library if it uploaded successfully.");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function deletePdf(pdf: StoredPdf) {
+    if (!confirm(`Remove “${pdf.name}” from your saved PDFs? This also removes it from your private library.`)) return;
+    const supabase = createClient();
+    if (!supabase) return;
+    const { error: deleteError } = await supabase.storage.from(bucket).remove([pdf.path]);
+    if (deleteError) { setError(explainStorageError(deleteError.message)); return; }
+    setSavedPdfs((current) => current.filter((item) => item.path !== pdf.path));
+    if (selectedPdf?.path === pdf.path) setSelectedPdf(null);
+    setError("");
   }
 
   function save() {
@@ -73,21 +161,42 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
     setGenerated((current) => current ? { ...current, quiz: { ...current.quiz, questions: current.quiz.questions.map((question, i) => i === questionIndex ? { ...question, options: question.options.map((option, j) => j === optionIndex ? value : option) } : question) } } : current);
   }
 
+  const selectedName = file?.name || selectedPdf?.name;
+
   return <div className="pdf-study-flow">
     {!generated ? <form className="workflow-form" onSubmit={generate}>
-      <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will draft a flashcard deck and a short practice quiz from it.</span></div>
+      <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and a short practice quiz.</span></div>
       <label className="pdf-dropzone">
-        <input type="file" accept="application/pdf,.pdf" onChange={(event) => { setError(""); setFile(event.target.files?.[0] ?? null); }}/>
+        <input type="file" accept="application/pdf,.pdf" onChange={(event) => {
+          const nextFile = event.target.files?.[0] ?? null;
+          setError(""); setSelectedPdf(null);
+          if (nextFile && nextFile.size > maxPdfBytes) { setFile(null); setError("Choose a PDF that is 50 MB or smaller."); return; }
+          if (nextFile) {
+            void nextFile.slice(0, 5).arrayBuffer().then((header) => {
+              if (new TextDecoder().decode(header) !== "%PDF-") {
+                setFile(null);
+                setError("That file doesn’t look like a valid PDF. Please choose another one.");
+              } else {
+                setFile(nextFile);
+              }
+            });
+            return;
+          }
+          setFile(nextFile);
+        }}/>
         <span className="pdf-drop-icon"><FileText size={19}/></span>
-        <strong>{file?.name || "Choose a PDF textbook or chapter"}</strong>
-        <small>{file ? `${(file.size / (1024 * 1024)).toFixed(1)} MB · PDF` : "PDF only · up to 12 MB"}</small>
+        <strong>{selectedName || "Choose a PDF textbook or chapter"}</strong>
+        <small>{selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB"}</small>
       </label>
+      {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Your saved PDFs</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={loading} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={loading} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
+      {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
+      {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
       <label className="workflow-field"><span>Course (optional)</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist></label>
-      <div className="pdf-privacy-note"><span><strong>Your file is sent to Google Gemini</strong> to create the study materials and uses your project’s Gemini API quota. Colosseum doesn’t keep a copy of the PDF. Generated cards and quiz are saved in this browser after you choose Save.</span><span>Upload material you have permission to use. Review the generated answers before relying on them.</span></div>
+      <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Generated cards and quiz are saved in this browser after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, and review answers before relying on them.</span></div>
       {error && <p className="assistant-error" role="alert">{error}</p>}
-      <button className="button button-primary pdf-generate-button" disabled={!file || loading}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>Reading the PDF and making your study set…</>:<><Sparkles size={15}/>Make flashcards and a quiz</>}</button>
+      <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>Saving PDF and creating your study set…</>:<><Sparkles size={15}/>{selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
     </form> : <div className="pdf-preview">
-      <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGenerated(null)}>Choose another PDF</button></div>
+      <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGenerated(null)}>Back to my PDFs</button></div>
       <div className="pdf-preview-summary"><span><Layers3 size={15}/>{generated.flashcards.length} flashcards</span><span><Check size={15}/>{generated.quiz.questions.length} quiz questions</span></div>
       <div className="pdf-preview-list"><strong>Flashcards · edit before saving</strong>{generated.flashcards.map((card, index) => <article key={index}><label>Prompt<input maxLength={300} value={card.front} onChange={(event) => editCard(index, "front", event.target.value)}/></label><label>Answer<textarea rows={2} maxLength={800} value={card.back} onChange={(event) => editCard(index, "back", event.target.value)}/></label></article>)}</div>
       <div className="pdf-preview-list"><strong>Practice quiz · edit before saving</strong>{generated.quiz.questions.map((question, index) => <article key={index}><label>Question<textarea rows={2} maxLength={500} value={question.prompt} onChange={(event) => editQuestion(index, event.target.value)}/></label><div className="pdf-options-grid">{question.options.map((option, optionIndex) => <label key={optionIndex}>Choice {String.fromCharCode(65 + optionIndex)}<input maxLength={250} value={option} onChange={(event) => editOption(index, optionIndex, event.target.value)}/></label>)}</div><label>Correct answer<select value={question.answer} onChange={(event) => editCorrectAnswer(index, Number(event.target.value))}>{question.options.map((option, optionIndex) => <option key={optionIndex} value={optionIndex}>{String.fromCharCode(65 + optionIndex)} · {option}</option>)}</select></label></article>)}</div>
