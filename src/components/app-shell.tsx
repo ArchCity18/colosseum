@@ -6,14 +6,15 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, ChevronDown,
   Bell, CircleHelp, FileText, FolderOpen, Layers3, LayoutDashboard, Menu,
-  Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings2, Sparkles,
+  Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings2, ShieldCheck, Sparkles,
   Sun, UsersRound, X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { navigation } from "@/lib/navigation";
 
-const iconMap = { LayoutDashboard, UsersRound, BookOpen, FolderOpen, Layers3, CalendarDays, ChartNoAxesCombined, Sparkles };
+const iconMap = { LayoutDashboard, UsersRound, BookOpen, FolderOpen, Layers3, CalendarDays, ChartNoAxesCombined, Sparkles, ShieldCheck };
+const adminNavigation = { label: "Admin dashboard", href: "/admin", icon: "ShieldCheck", section: "admin" } as const;
 const actions = [
   { label: "Create a study group", href: "/groups", icon: UsersRound },
   { label: "Upload a resource", href: "/resources", icon: FileText },
@@ -35,9 +36,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
   const [profile, setProfile] = useState<{ name: string; email: string } | null>(null);
+  const [platformAdmin, setPlatformAdmin] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const active = navigation.find((item) => item.href === pathname || (item.href !== "/" && pathname.startsWith(`${item.href}/`)))?.label ?? (pathname === "/" ? "Overview" : "Workspace");
-  const filtered = useMemo(() => navigation.filter((item) => item.label.toLowerCase().includes(query.toLowerCase())), [query]);
+  const visibleNavigation = useMemo(() => platformAdmin ? [...navigation, adminNavigation] : navigation, [platformAdmin]);
+  const active = visibleNavigation.find((item) => item.href === pathname || (item.href !== "/" && pathname.startsWith(`${item.href}/`)))?.label ?? (pathname === "/" ? "Overview" : "Workspace");
+  const filtered = useMemo(() => visibleNavigation.filter((item) => item.label.toLowerCase().includes(query.toLowerCase())), [visibleNavigation, query]);
 
   useEffect(() => {
     const storedTheme = window.localStorage.getItem("colosseum.theme");
@@ -46,14 +49,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (initialTheme === "dark") window.setTimeout(() => setTheme("dark"), 0);
     const supabase = createClient();
     if (supabase) {
-      supabase.auth.getUser().then(({ data }) => {
-        if (data.user) setProfile({ name: data.user.user_metadata?.display_name || data.user.email?.split("@")[0] || "Student", email: data.user.email || "" });
-      });
+      let active = true;
+      const syncUser = async (user: { id: string; user_metadata?: Record<string, unknown>; email?: string }) => {
+        setProfile({ name: String(user.user_metadata?.display_name || user.email?.split("@")[0] || "Student"), email: user.email || "" });
+        const { data: role } = await supabase.from("platform_admins").select("user_id").eq("user_id", user.id).maybeSingle();
+        if (active) setPlatformAdmin(Boolean(role));
+      };
+      supabase.auth.getUser().then(({ data }) => { if (data.user) void syncUser(data.user); });
       const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
         const user = session?.user;
-        setProfile(user ? { name: user.user_metadata?.display_name || user.email?.split("@")[0] || "Student", email: user.email || "" } : null);
+        if (!user) { setProfile(null); setPlatformAdmin(false); }
+        else window.setTimeout(() => { void syncUser(user); }, 0);
       });
-      return () => subscription.unsubscribe();
+      return () => { active = false; subscription.unsubscribe(); };
     }
   }, []);
 
@@ -94,6 +102,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <nav className="side-nav" aria-label="Main navigation">
         <div className="nav-section"><span className="nav-heading">YOUR WORKSPACE</span>{filtered.filter((item) => item.section === "workspace").map((item) => { const Icon = iconMap[item.icon as keyof typeof iconMap] ?? BookOpen; return <Link key={item.href} href={item.href} aria-label={item.label} title={sidebarCollapsed?item.label:undefined} onClick={() => setMenuOpen(false)} className={`nav-item ${active === item.label ? "selected" : ""}`}><Icon size={17}/><span>{item.label}</span></Link>; })}</div>
         <div className="nav-section"><span className="nav-heading">YOUR PROGRESS</span>{filtered.filter((item) => item.section === "intelligence").map((item) => { const Icon = iconMap[item.icon as keyof typeof iconMap] ?? ChartNoAxesCombined; return <Link key={item.href} href={item.href} aria-label={item.label} title={sidebarCollapsed?item.label:undefined} onClick={() => setMenuOpen(false)} className={`nav-item ${active === item.label ? "selected" : ""}`}><Icon size={17}/><span>{item.label}</span></Link>; })}</div>
+        {platformAdmin&&<div className="nav-section"><span className="nav-heading">ADMINISTRATION</span>{filtered.filter((item) => item.section === "admin").map((item) => { const Icon = iconMap[item.icon as keyof typeof iconMap] ?? ShieldCheck; return <Link key={item.href} href={item.href} aria-label={item.label} title={sidebarCollapsed?item.label:undefined} onClick={() => setMenuOpen(false)} className={`nav-item ${active === item.label ? "selected" : ""}`}><Icon size={17}/><span>{item.label}</span></Link>; })}</div>}
       </nav>
       <div className="sidebar-bottom"><Link className="plan-card" href="/assistant"><div className="plan-icon"><Sparkles size={15}/></div><div><strong>Study assistant</strong><span>Help with a tricky concept</span></div><ArrowRight size={15}/></Link><div className="sidebar-create-wrap"><button className="sidebar-create" onClick={() => setQuickOpen((open) => !open)} aria-expanded={quickOpen}><Plus size={16}/> New study item</button>{quickOpen&&<div className="quick-action-menu sidebar-quick-menu"><strong>What would you like to work on?</strong>{actions.map(({label,href,icon:Icon})=><Link key={href} href={href} onClick={()=>setQuickOpen(false)}><Icon size={15}/>{label}<ArrowRight size={13}/></Link>)}</div>}</div><button className="profile-button" onClick={() => setProfileOpen((open) => !open)} aria-expanded={profileOpen}><div className="avatar avatar-user">{profile?.name.slice(0,1).toUpperCase() || "S"}</div><span className="profile-copy"><strong>{profile?.name || "Your profile"}</strong><small>{profile?.email || "Personal study space"}</small></span><Settings2 size={16} className="muted"/></button>{profileOpen&&<div className="sidebar-profile-menu"><strong>{profile?.email || "Your Colosseum settings"}</strong><Link href="/settings" onClick={()=>setProfileOpen(false)}>Account settings</Link><button className="theme-toggle" onClick={toggleTheme}>{theme === "light" ? <Moon size={14}/> : <Sun size={14}/>} Switch to {theme === "light" ? "dark" : "light"} mode</button>{profile ? <button onClick={signOut}>Sign out</button> : <Link href="/login" onClick={()=>setProfileOpen(false)}>Sign in</Link>}</div>}</div>
     </aside>
