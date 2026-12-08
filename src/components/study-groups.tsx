@@ -258,6 +258,11 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
     return values;
   }, [reactionRows]);
 
+  if (!loading && !group) return <section className="section-page group-room-page">
+    <Link href="/groups" className="back-link"><ArrowLeft size={14}/> All study groups</Link>
+    <div className="group-room-unavailable"><ShieldCheck size={22}/><h1>This group room isn’t available</h1><p>{error || "We couldn’t find this group in your account."}</p><p>If you were creating a group, return to Study groups and try again. If someone else created it, join with their invitation code.</p><Link href="/groups" className="button button-primary"><ArrowLeft size={14}/> Back to study groups</Link></div>
+  </section>;
+
   return <section className="section-page group-room-page">
     <Link href="/groups" className="back-link"><ArrowLeft size={14}/> All study groups</Link>
     <div className="section-heading group-room-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">STUDY GROUP{group?.role === "admin" ? " · GROUP ADMIN" : ""}</span><h1>{group?.name ?? "Group room"}</h1><p>{group?.description || (group?.course_code ? group.course_code : "Your group’s shared room")}</p></div><div className="section-heading-actions"><span className={`room-live-status ${live ? "is-live" : ""}`}><i/>{live ? "Live" : "Connecting"}</span>{group?.role === "admin" ? <button className="button button-secondary" onClick={() => inviteCode ? void copyInvite() : void issueInvite()} disabled={makingInvite}>{makingInvite ? <LoaderCircle size={14} className="group-spin"/> : <UsersRound size={14}/>} {inviteCode ? "Copy invite" : "Invite classmates"}</button> : <span className="group-admin-note">Ask a group admin for an invite code.</span>}</div></div>
