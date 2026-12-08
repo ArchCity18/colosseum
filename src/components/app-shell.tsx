@@ -83,7 +83,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!error) { setProfile(null); setProfileOpen(false); router.push("/login"); router.refresh(); }
   }
 
-  if (pathname === "/login") return <main className="auth-app-shell">{children}</main>;
+  if (pathname === "/login" || pathname === "/mfa") return <main className="auth-app-shell">{children}</main>;
 
   return <main className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
     <button className="mobile-nav-trigger" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={19}/></button>

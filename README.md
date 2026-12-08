@@ -15,6 +15,7 @@ This workspace contains a dashboard shell, Supabase clients, initial database/se
 
 - `src/app/page.tsx` is the signed-in dashboard. It redirects visitors without a valid account session to `/login`.
 - `src/app/login/page.tsx` contains email sign-in, account creation, password reset, and Google sign-in actions.
+- `src/app/settings/page.tsx` includes optional authenticator-app MFA enrollment and removal. Users who enroll are prompted for a one-time code at `/mfa` on subsequent sign-ins; `src/proxy.ts` gates workspace pages and API routes until the Supabase session reaches AAL2.
 - `src/proxy.ts` refreshes and checks Supabase Auth claims for application routes, sends signed-out visitors to `/login`, and sends signed-in visitors away from the login page.
 - `src/app/auth/callback/route.ts` is the OAuth and email-link callback. It exchanges the one-time PKCE code for a cookie-backed session and uses an allowlisted local destination.
 - `src/lib/supabase/client.ts` and `server.ts` create browser and server clients using the public project URL and anon key. The service-role key must never be used in client code.
@@ -27,6 +28,8 @@ This workspace contains a dashboard shell, Supabase clients, initial database/se
 ### Google OAuth setup
 
 The Google button starts Supabase Auth’s browser OAuth PKCE flow with a redirect to `/auth/callback`. The callback route exchanges the code and stores the session in Supabase SSR cookies. To make this work, configure the Google Web OAuth client ID and secret under Supabase Auth → Providers → Google; set the Google authorized redirect URI to the callback URL shown by Supabase; then add the local and deployed `/auth/callback` URLs to Supabase Auth’s redirect allow list. The OAuth client secret belongs in the Supabase dashboard, never in `.env.local` or browser code. Until the provider and project values are configured, end-to-end Google sign-in cannot succeed.
+
+Authenticator-app MFA uses Supabase Auth TOTP factors. In Supabase Auth settings, keep TOTP enrollment and verification enabled. Students can enroll from Account settings by scanning the QR code in an authenticator app and confirming a current six-digit code. MFA is optional; after enrollment, the application requires AAL2 before opening the workspace. Supabase promotes the confirming session to AAL2 and other existing sessions may need to sign in again.
 
 The migration is a starting point and requires review against a real Supabase project before production use. Invitation redemption and document-processing workers must be implemented as trusted server workflows; raw invite tokens should never be stored.
 
