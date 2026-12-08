@@ -27,6 +27,7 @@ This workspace contains a dashboard shell, Supabase clients, database/security m
 - `supabase/migrations/0004_live_group_chat.sql` adds shared group creation and invite RPCs, group message attachment metadata, member-only reactions, file type rules, and enables messages/reactions in the Supabase Realtime publication. Apply it before using live group chat.
 - `supabase/migrations/0005_platform_admin_analytics.sql` creates the private platform admin role table and a role-checked aggregate analytics RPC. Apply it before opening `/admin`, then grant an `owner` role to an existing Supabase Auth account from the SQL Editor.
 - `supabase/migrations/0006_group_creator_admin.sql` ensures every group creator is a group admin, repairs existing creator memberships, and enforces the role for future groups.
+- `supabase/migrations/0007_group_creator_admin_upsert.sql` makes group creation compatible with the creator-admin trigger by safely reusing the creator membership.
 - Older groups made before live group rooms were added remain in the browser-only workspace and do not sync into Supabase. Tasks, courses, resource listings, flashcards, quizzes, and manually entered academic results still use browser storage. The Supabase service-role key is not used; normal student requests use the signed-in user's session and database policies.
 - `supabase/migrations/` defines the database schema and row-level security policies. Apply and review these against a Supabase project before treating the database workflows as production-ready.
 
