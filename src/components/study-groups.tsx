@@ -52,7 +52,7 @@ function StudyGroupIndex() {
         if (queryError) {
           const code = queryError.code ? ` (${queryError.code})` : "";
           const message = queryError.code === "42501"
-            ? "Supabase blocked access to your group memberships. Check the group-membership RLS policies in migrations 0001 and 0002."
+            ? "Supabase denied permission to read your group memberships. Apply migration 0009_group_read_grants.sql, then check that the membership RLS policy in migration 0001 is present."
             : queryError.code === "PGRST200" || queryError.code === "PGRST201"
               ? "Supabase couldn’t connect memberships to group records. Refresh the API schema cache and confirm migration 0004 is applied."
               : queryError.code === "PGRST205" || queryError.code === "42P01" || queryError.code === "42703"

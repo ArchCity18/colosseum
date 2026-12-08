@@ -39,9 +39,9 @@ flowchart LR
 
 ## If the group list still fails
 
-The page now separates session errors, missing migrations/columns, relation-cache problems, permission failures, hidden group records, and network failures. Use the error code shown in parentheses when reporting a failure. A blank list without an error is a successful query that found no memberships for the signed-in account; it does not mean the platform has no groups.
+The page now separates session errors, missing migrations/columns, relation-cache problems, permission failures, hidden group records, and network failures. Error `42501` means the database denied a table operation; apply `0009_group_read_grants.sql` to grant signed-in users the required read privileges, then the row-level security policies still limit results to groups they belong to. Use the error code shown in parentheses when reporting a failure. A blank list without an error is a successful query that found no memberships for the signed-in account; it does not mean the platform has no groups.
 
-The web build and Supabase database are deployed separately. Pushing code to GitHub does not apply SQL migrations. Apply migrations in numeric order to the same Supabase project whose URL is configured in Vercel. Existing local-only groups are not automatically copied into the shared group tables.
+The web build and Supabase database are deployed separately. Pushing code to GitHub does not apply SQL migrations. Apply new migrations in numeric order to the same Supabase project whose URL is configured in Vercel. Existing local-only groups are not automatically copied into the shared group tables.
 
 ## Current implementation boundary
 
