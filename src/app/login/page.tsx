@@ -15,7 +15,7 @@ export default function LoginPage() {
 function LoginForm() {
   const router=useRouter();
   const params=useSearchParams();
-  const [mode,setMode]=useState<Mode>(()=>params.get("mode")==="recovery"?"new-password":"signin");
+  const [mode,setMode]=useState<Mode>(()=>params.get("mode")==="signup"?"signup":params.get("mode")==="recovery"?"new-password":"signin");
   const [name,setName]=useState("");
   const [email,setEmail]=useState("");
   const [password,setPassword]=useState("");
@@ -80,7 +80,7 @@ function LoginForm() {
   }[mode];
 
   return <section className="auth-page auth-page-premium">
-    <Link href="/" className="auth-back-link"><ArrowLeft size={14}/> Back to Colosseum</Link>
+    <Link href="/welcome" className="auth-back-link"><ArrowLeft size={14}/> Back to Colosseum</Link>
     <div className="auth-layout">
       <aside className="auth-story">
         <Link href="/" className="auth-brand"><span className="brand-mark">◈</span><span>colosseum</span></Link>

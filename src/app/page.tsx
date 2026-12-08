@@ -14,9 +14,9 @@ function shortDate(value: string | null) { return value ? new Intl.DateTimeForma
 export default async function Home() {
   const now = new Date();
   const supabase = await createClient();
-  if (!supabase) redirect("/login");
+  if (!supabase) redirect("/welcome");
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  if (!user) redirect("/welcome");
   let groups: Group[] = [];
   let tasks: Task[] = [];
   let activities: Activity[] = [];

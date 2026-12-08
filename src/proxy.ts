@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const publicPaths = new Set(["/login", "/auth/callback", "/mfa"]);
+const publicPaths = new Set(["/login", "/auth/callback", "/mfa", "/welcome"]);
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -12,6 +12,7 @@ export async function proxy(request: NextRequest) {
 
   if (!projectUrl || !anonKey) {
     if (isPublic) return NextResponse.next();
+    if (pathname === "/") return NextResponse.redirect(new URL("/welcome", request.url));
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
@@ -39,6 +40,7 @@ export async function proxy(request: NextRequest) {
 
   if (!isPublic && !isSignedIn) {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+    if (pathname === "/") return NextResponse.redirect(new URL("/welcome", request.url));
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
@@ -53,6 +55,14 @@ export async function proxy(request: NextRequest) {
 
   if (pathname === "/login" && isSignedIn) {
     return NextResponse.redirect(new URL(needsMfa ? "/mfa" : "/", request.url));
+  }
+
+  if (pathname === "/welcome" && isSignedIn) {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+
+  if (pathname === "/" && !isSignedIn) {
+    return NextResponse.redirect(new URL("/welcome", request.url));
   }
 
   return response;
