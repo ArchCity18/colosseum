@@ -1,2 +1,2 @@
-import { WorkspaceSection } from "@/components/workspace-section";
-export default function GroupsPage() { return <WorkspaceSection section="groups"/>; }
+import { StudyGroups } from "@/components/study-groups";
+export default function GroupsPage() { return <StudyGroups/>; }

@@ -1,0 +1,298 @@
+"use client";
+
+import { ChangeEvent, DragEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Check, FileText, Image as ImageIcon, Link2, LoaderCircle, MessageCircle, Paperclip, Plus, Send, ShieldCheck, Smile, UsersRound, X } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { readWorkspace } from "@/lib/local-workspace";
+
+type Group = { id: string; name: string; description: string; course_code: string; created_at: string; role?: string };
+type Reaction = { id: string; message_id: string; user_id: string; emoji: string };
+type ChatMessage = { id: string; group_id: string; sender_id: string; body: string; message_type: "chat" | "feedback"; attachment_path: string | null; attachment_name: string | null; attachment_mime_type: string | null; created_at: string; sender_name: string; attachment_url?: string };
+const reactions = ["👍", "❤️", "💡"];
+const maxAttachmentBytes = 50 * 1024 * 1024;
+
+function subscribeToLocalGroups(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener("colosseum:workspace", onChange);
+  return () => { window.removeEventListener("storage", onChange); window.removeEventListener("colosseum:workspace", onChange); };
+}
+function getLocalGroupCount() { return readWorkspace().groups.length; }
+
+export function StudyGroups({ groupId }: { groupId?: string }) {
+  return groupId ? <StudyGroupRoom groupId={groupId}/> : <StudyGroupIndex/>;
+}
+
+function StudyGroupIndex() {
+  const router = useRouter();
+  const [groups, setGroups] = useState<Group[]>([]);
+  const localGroupCount = useSyncExternalStore(subscribeToLocalGroups, getLocalGroupCount, () => 0);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [showCreate, setShowCreate] = useState(false);
+  const [showJoin, setShowJoin] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      const supabase = createClient();
+      if (!supabase) { if (active) { setError("Connect Supabase to use shared study groups."); setLoading(false); } return; }
+      const { data: membershipRows, error: queryError } = await supabase.from("group_members").select("role, study_groups(id,name,description,course_code,created_at)").order("joined_at", { ascending: false });
+      if (!active) return;
+      if (queryError) setError(queryError.message.includes("course_code") || queryError.message.includes("schema cache") ? "Apply 0004_live_group_chat.sql in Supabase, then refresh to use shared groups." : "We couldn’t load your study groups. Refresh and try again.");
+      else setGroups((membershipRows ?? []).flatMap((row) => {
+        const relation = row.study_groups as unknown as Group | null;
+        return relation ? [{ ...relation, role: row.role }] : [];
+      }));
+      setLoading(false);
+    })();
+    return () => { active = false; };
+  }, []);
+
+  async function createGroup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const supabase = createClient();
+    if (!supabase) return;
+    setBusy(true); setError("");
+    const { data, error: createError } = await supabase.rpc("create_study_group", {
+      p_name: String(form.get("name") ?? "").trim(),
+      p_description: String(form.get("description") ?? "").trim(),
+      p_course_code: String(form.get("course_code") ?? "").trim(),
+    });
+    if (createError || !data) setError(createError?.message.includes("Could not find the function") ? "Group sharing needs the latest Supabase migration. Apply 0004_live_group_chat.sql, then refresh." : createError?.message || "Couldn’t create that group.");
+    else {
+      const created = data as { group_id: string; invite_code: string };
+      sessionStorage.setItem("colosseum.pending-group-invite", JSON.stringify(created));
+      router.push(`/groups/${created.group_id}`);
+      router.refresh();
+    }
+    setBusy(false);
+  }
+
+  async function joinGroup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const supabase = createClient();
+    if (!supabase) return;
+    setBusy(true); setError("");
+    const { data: group, error: joinError } = await supabase.rpc("join_study_group", { p_invite_code: String(form.get("invite_code") ?? "").trim() });
+    if (joinError || !group) setError(joinError?.message || "That invitation code could not be used. Check it with the group admin.");
+    else { router.push(`/groups/${group}`); router.refresh(); }
+    setBusy(false);
+  }
+
+  return <section className="section-page study-groups-page">
+    <Link href="/" className="back-link"><ArrowLeft size={14}/> Dashboard</Link>
+    <div className="section-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">LEARN TOGETHER</span><h1>Study groups</h1></div><div className="section-heading-actions"><button className="button button-secondary" onClick={() => { setShowJoin((value) => !value); setShowCreate(false); setError(""); }}>Join with code</button><button className="button button-primary" onClick={() => { setShowCreate((value) => !value); setShowJoin(false); setError(""); }}><Plus size={15}/> Create group</button></div></div>
+    <p className="section-description">A shared space to talk through class, trade useful links, and keep your group’s study material together.</p>
+    {localGroupCount > 0 && <div className="group-legacy-note"><ShieldCheck size={15}/><span>You have {localGroupCount} older group{localGroupCount === 1 ? "" : "s"} saved only in this browser. They haven’t been moved into the shared group system; create a new group here to open a live room.</span></div>}
+    {(showCreate || showJoin) && <div className="item-card group-form-card"><div className="item-card-top"><div><span className="panel-kicker">{showCreate ? "START A SPACE" : "JOIN YOUR CLASSMATES"}</span><h2>{showCreate ? "Create a study group" : "Join a study group"}</h2></div><button className="icon-button" onClick={() => { setShowCreate(false); setShowJoin(false); }} aria-label="Close form"><X size={17}/></button></div>{showCreate ? <form className="workflow-form" onSubmit={createGroup}><label className="workflow-field"><span>Group name</span><input name="name" required minLength={2} maxLength={100} placeholder="e.g. Biology study circle"/></label><label className="workflow-field"><span>Course code <small>(optional)</small></span><input name="course_code" maxLength={40} placeholder="e.g. BIO 204"/></label><label className="workflow-field"><span>What are you studying? <small>(optional)</small></span><textarea name="description" maxLength={500} rows={2} placeholder="A short note to help your classmates find the right group."/></label><button className="button button-primary" disabled={busy}>{busy ? <LoaderCircle className="group-spin" size={15}/> : <Plus size={15}/>} Create group</button></form> : <form className="workflow-form" onSubmit={joinGroup}><label className="workflow-field"><span>Invitation code</span><input name="invite_code" required minLength={16} maxLength={20} autoCapitalize="characters" placeholder="16-character code"/></label><button className="button button-primary" disabled={busy}>{busy ? <LoaderCircle className="group-spin" size={15}/> : <ArrowRight size={15}/>} Join group</button></form>}</div>}
+    {error && <div className="notice group-error" role="alert"><ShieldCheck size={15}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14}/></button></div>}
+    {loading ? <div className="item-card group-loading"><LoaderCircle size={17} className="group-spin"/> Loading your study groups…</div> : groups.length ? <div className="study-group-grid">{groups.map((group) => <Link href={`/groups/${group.id}`} className="item-card study-group-card" key={group.id}><div className="study-group-monogram">{group.name.slice(0, 2).toUpperCase()}</div><div className="study-group-card-main"><div className="study-group-title-row"><h2>{group.name}</h2><ArrowRight size={16}/></div><p>{group.description || "A shared space for your class."}</p><div className="study-group-meta">{group.course_code && <span><BookOpen size={12}/>{group.course_code}</span>}<span>{group.role === "admin" ? "Group admin" : "Member"}</span></div></div></Link>)}</div> : <div className="item-card group-empty"><span className="group-empty-icon"><MessageCircle size={19}/></span><h2>Your group room is ready when you are.</h2><p>Create a group for your class or join classmates with an invitation code. Messages and files are visible only to group members.</p><div><button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={14}/> Create your first group</button><button className="button button-secondary" onClick={() => setShowJoin(true)}>Join with a code</button></div></div>}
+  </section>;
+}
+
+function StudyGroupRoom({ groupId }: { groupId: string }) {
+  const [group, setGroup] = useState<Group | null>(null);
+  const [userId, setUserId] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [reactionRows, setReactionRows] = useState<Reaction[]>([]);
+  const [inviteCode, setInviteCode] = useState("");
+  const [body, setBody] = useState("");
+  const [kind, setKind] = useState<"chat" | "feedback">("chat");
+  const [file, setFile] = useState<File | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [makingInvite, setMakingInvite] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [live, setLive] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const loadMessages = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {
+    const { data, error: queryError } = await supabase.from("messages").select("id,group_id,sender_id,body,message_type,attachment_path,attachment_name,attachment_mime_type,created_at,sender:profiles!messages_sender_id_fkey(display_name)").eq("group_id", groupId).order("created_at", { ascending: true }).limit(100);
+    if (queryError) { setError("We couldn’t load the chat. Confirm the Supabase live-chat migration has been applied."); return; }
+    const rows = await Promise.all((data ?? []).map(async (row) => {
+      const sender = row.sender as unknown as { display_name?: string } | null;
+      let attachmentUrl: string | undefined;
+      if (row.attachment_path) {
+        const { data: signed } = await supabase.storage.from("colosseum-resources").createSignedUrl(row.attachment_path, 3600);
+        attachmentUrl = signed?.signedUrl;
+      }
+      return { ...row, sender_name: sender?.display_name?.trim() || "Classmate", attachment_url: attachmentUrl } as ChatMessage;
+    }));
+    setMessages(rows);
+  }, [groupId]);
+
+  const loadReactions = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {
+    const { data } = await supabase.from("message_reactions").select("id,message_id,user_id,emoji").eq("group_id", groupId);
+    setReactionRows((data ?? []) as Reaction[]);
+  }, [groupId]);
+
+  useEffect(() => {
+    let active = true;
+    let supabase: ReturnType<typeof createClient> = null;
+    let channel: ReturnType<NonNullable<ReturnType<typeof createClient>>["channel"]> | null = null;
+    void (async () => {
+      await Promise.resolve();
+      const client = createClient();
+      supabase = client;
+      if (!client) { if (active) { setError("Connect Supabase to open a shared group room."); setLoading(false); } return; }
+      const [{ data: userData }, { data: groupData, error: groupError }, { data: memberData }] = await Promise.all([
+        client.auth.getUser(),
+        client.from("study_groups").select("id,name,description,course_code,created_at").eq("id", groupId).maybeSingle(),
+        client.from("group_members").select("role").eq("group_id", groupId).maybeSingle(),
+      ]);
+      if (!active) return;
+      if (groupError || !groupData || !userData.user) {
+        setError("We couldn’t find this group in your account. You may need to join it with an invitation code.");
+        setLoading(false);
+        return;
+      }
+      setUserId(userData.user.id);
+      setGroup({ ...groupData, role: memberData?.role } as Group);
+      try {
+        const pending = JSON.parse(sessionStorage.getItem("colosseum.pending-group-invite") || "null") as { group_id: string; invite_code: string } | null;
+        if (pending?.group_id === groupId) { setInviteCode(pending.invite_code); sessionStorage.removeItem("colosseum.pending-group-invite"); }
+      } catch { sessionStorage.removeItem("colosseum.pending-group-invite"); }
+      channel = client.channel(`study-group:${groupId}`)
+        .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: `group_id=eq.${groupId}` }, () => { void loadMessages(client); })
+        .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions", filter: `group_id=eq.${groupId}` }, () => { void loadReactions(client); })
+        .subscribe((status) => {
+          if (!active) return;
+          setLive(status === "SUBSCRIBED");
+          if (status === "SUBSCRIBED") { void loadMessages(client); void loadReactions(client); }
+          if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setError("Live updates are reconnecting. You can still send messages; refresh if new ones don’t appear.");
+        });
+      await loadMessages(client);
+      await loadReactions(client);
+      setLoading(false);
+    })();
+    return () => { active = false; if (channel && supabase) void supabase.removeChannel(channel); };
+  }, [groupId, loadMessages, loadReactions]);
+
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: loading ? "instant" : "smooth", block: "end" }); }, [messages, loading]);
+
+  async function issueInvite() {
+    const supabase = createClient();
+    if (!supabase) return;
+    setMakingInvite(true); setError("");
+    const { data, error: inviteError } = await supabase.rpc("create_group_invite", { p_group_id: groupId });
+    if (inviteError || !data) setError(inviteError?.message || "Only the group admin can make an invitation code.");
+    else setInviteCode(String(data));
+    setMakingInvite(false);
+  }
+
+  async function copyInvite() {
+    if (!inviteCode) return;
+    await navigator.clipboard.writeText(inviteCode);
+    setNotice("Invitation code copied. It can be used for 90 days; share it with classmates you trust.");
+  }
+
+  function acceptFile(selected: File | null) {
+    setError("");
+    if (!selected) { setFile(null); return; }
+    if (!(["application/pdf", "image/png", "image/jpeg", "image/webp"].includes(selected.type))) { setError("Choose a PDF, PNG, JPEG, or WebP image."); return; }
+    if (selected.size > maxAttachmentBytes) { setError("Files can be up to 50 MB."); return; }
+    setFile(selected);
+  }
+
+  function onFileChange(event: ChangeEvent<HTMLInputElement>) { acceptFile(event.target.files?.[0] ?? null); event.target.value = ""; }
+  function onDrop(event: DragEvent<HTMLFormElement>) { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files?.[0] ?? null); }
+
+  async function sendMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cleanBody = body.trim();
+    if (!cleanBody && !file) return;
+    const supabase = createClient();
+    if (!supabase || !userId) return;
+    setSending(true); setError("");
+    let storagePath: string | null = null;
+    let attachmentName: string | null = null;
+    let attachmentMime: string | null = null;
+    let attachmentSize: number | null = null;
+    if (file) {
+      const safeName = file.name.normalize("NFKD").replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "shared-file";
+      storagePath = `${groupId}/${userId}/${crypto.randomUUID()}-${safeName}`;
+      const { error: uploadError } = await supabase.storage.from("colosseum-resources").upload(storagePath, file, { contentType: file.type, cacheControl: "3600", upsert: false });
+      if (uploadError) { setError(uploadError.message.includes("row-level security") ? "Your account may not be a member of this group. Ask an admin for an invitation." : "The file couldn’t upload. Check your connection and try again."); setSending(false); return; }
+      attachmentName = safeName; attachmentMime = file.type; attachmentSize = file.size;
+    }
+    const { error: insertError } = await supabase.from("messages").insert({
+      group_id: groupId, sender_id: userId, body: cleanBody, message_type: kind,
+      attachment_path: storagePath, attachment_name: attachmentName,
+      attachment_mime_type: attachmentMime, attachment_byte_size: attachmentSize,
+    });
+    if (insertError) {
+      if (storagePath) await supabase.storage.from("colosseum-resources").remove([storagePath]);
+      setError("Your message didn’t send. Please try again.");
+    } else { setBody(""); setFile(null); setKind("chat"); if (live) void loadMessages(supabase); }
+    setSending(false);
+  }
+
+  async function toggleReaction(messageId: string, emoji: string) {
+    const supabase = createClient();
+    if (!supabase || !userId) return;
+    const existing = reactionRows.find((reaction) => reaction.message_id === messageId && reaction.user_id === userId && reaction.emoji === emoji);
+    const result = existing
+      ? await supabase.from("message_reactions").delete().eq("id", existing.id)
+      : await supabase.from("message_reactions").insert({ group_id: groupId, message_id: messageId, user_id: userId, emoji });
+    if (result.error) setError("That reaction couldn’t be saved. Refresh and try again.");
+    else void loadReactions(supabase);
+  }
+
+  const countsByMessage = useMemo(() => {
+    const values = new Map<string, Reaction[]>();
+    for (const reaction of reactionRows) values.set(reaction.message_id, [...(values.get(reaction.message_id) ?? []), reaction]);
+    return values;
+  }, [reactionRows]);
+
+  return <section className="section-page group-room-page">
+    <Link href="/groups" className="back-link"><ArrowLeft size={14}/> All study groups</Link>
+    <div className="section-heading group-room-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">STUDY GROUP</span><h1>{group?.name ?? "Group room"}</h1><p>{group?.description || (group?.course_code ? group.course_code : "Your group’s shared room")}</p></div><div className="section-heading-actions"><span className={`room-live-status ${live ? "is-live" : ""}`}><i/>{live ? "Live" : "Connecting"}</span>{group?.role === "admin" ? <button className="button button-secondary" onClick={() => inviteCode ? void copyInvite() : void issueInvite()} disabled={makingInvite}>{makingInvite ? <LoaderCircle size={14} className="group-spin"/> : <UsersRound size={14}/>} {inviteCode ? "Copy invite" : "Invite classmates"}</button> : <span className="group-admin-note">Ask a group admin for an invite code.</span>}</div></div>
+    {inviteCode && <div className="group-invite-ready"><span>Share this code with your classmates <small>It expires in 90 days and can be used up to 500 times.</small></span><strong>{inviteCode.match(/.{1,4}/g)?.join(" ")}</strong><button className="icon-button" onClick={() => void copyInvite()} aria-label="Copy invite code"><Check size={16}/></button></div>}
+    {error && <div className="notice group-error" role="alert"><ShieldCheck size={15}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14}/></button></div>}
+    {notice && <div className="notice group-error" role="status"><Check size={15}/><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={14}/></button></div>}
+    <div className={`group-chat-panel ${dragging ? "is-dragging" : ""}`} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragOver={(event) => event.preventDefault()} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}>
+      <div className="group-chat-topline"><div><MessageCircle size={15}/><strong>Group conversation</strong><span>Messages and files are shared with group members.</span></div><span className="group-chat-count">{messages.length ? `Latest ${messages.length}` : "A fresh start"}</span></div>
+      <div className="group-chat-feed" aria-live="polite">
+        {loading ? <div className="group-chat-empty"><LoaderCircle className="group-spin" size={19}/><span>Opening your group room…</span></div> : messages.length ? messages.map((message) => <article className={`group-message ${message.sender_id === userId ? "mine" : ""}`} key={message.id}><div className="group-message-avatar">{message.sender_name.slice(0, 1).toUpperCase()}</div><div className="group-message-content"><div className="group-message-meta"><strong>{message.sender_id === userId ? "You" : message.sender_name}</strong>{message.message_type === "feedback" && <span className="feedback-tag"><Smile size={11}/> Feedback</span>}<time dateTime={message.created_at}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.created_at))}</time></div>{message.body && <MessageBody body={message.body}/ >}{message.attachment_path && <Attachment message={message}/>}<div className="group-reactions">{reactions.map((emoji) => { const own = (countsByMessage.get(message.id) ?? []).some((reaction) => reaction.user_id === userId && reaction.emoji === emoji); const count = (countsByMessage.get(message.id) ?? []).filter((reaction) => reaction.emoji === emoji).length; return <button type="button" key={emoji} className={own ? "reaction-selected" : ""} aria-label={`${count} ${emoji} reactions`} onClick={() => void toggleReaction(message.id, emoji)}>{emoji}{count > 0 && <span>{count}</span>}</button>; })}</div></div></article>) : <div className="group-chat-empty"><span className="group-empty-icon"><MessageCircle size={20}/></span><strong>Start the conversation.</strong><span>Ask a question, share a useful link, or drop in a reading for everyone.</span></div>}
+        <div ref={bottomRef}/>
+      </div>
+      {dragging && <div className="group-drop-overlay"><Paperclip size={20}/>Drop a PDF or image to share it</div>}
+      <form className="group-composer" onSubmit={sendMessage} onDrop={onDrop} onDragOver={(event) => event.preventDefault()}>
+        <div className="group-composer-toolbar"><div className="group-kind-switch" role="group" aria-label="Message type"><button type="button" className={kind === "chat" ? "selected" : ""} onClick={() => setKind("chat")}>Message</button><button type="button" className={kind === "feedback" ? "selected" : ""} onClick={() => setKind("feedback")}><Smile size={13}/> Feedback</button></div><span>Enter to send · Shift + Enter for a new line</span></div>
+        {file && <div className="group-file-chip">{file.type.startsWith("image/") ? <ImageIcon size={14}/> : <FileText size={14}/>}<span>{file.name} · {formatFileSize(file.size)}</span><button type="button" onClick={() => setFile(null)} aria-label="Remove attached file"><X size={14}/></button></div>}
+        <textarea value={body} onChange={(event) => setBody(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={10000} rows={3} placeholder={kind === "feedback" ? "Share a thought or suggestion with the group…" : "Write a message or paste a link…"} aria-label="Write a group message"/>
+        <div className="group-composer-bottom"><input ref={fileRef} type="file" accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp" hidden onChange={onFileChange}/><button type="button" className="group-attach-button" onClick={() => fileRef.current?.click()} aria-label="Attach a PDF or image"><Paperclip size={16}/><span>Attach</span></button><small>PDF or image · up to 50 MB</small><button className="button button-primary group-send-button" disabled={sending || (!body.trim() && !file)}>{sending ? <LoaderCircle size={15} className="group-spin"/> : <Send size={15}/>} Send</button></div>
+      </form>
+    </div>
+    <div className="group-room-privacy"><ShieldCheck size={14}/><span>Only members of this group can read its messages and download shared files. Links open in a new tab.</span></div>
+  </section>;
+}
+
+function MessageBody({ body }: { body: string }) {
+  const urlPattern = /(https?:\/\/[^\s<]+)/g;
+  return <p className="group-message-body">{body.split(urlPattern).map((part, index) => {
+    if (!/^https?:\/\//i.test(part)) return <span key={index}>{part}</span>;
+    const punctuation = part.match(/[.,!?;:)]*$/)?.[0] ?? "";
+    const url = punctuation ? part.slice(0, -punctuation.length) : part;
+    try { const parsed = new URL(url); if (!["http:", "https:"].includes(parsed.protocol)) return <span key={index}>{part}</span>; }
+    catch { return <span key={index}>{part}</span>; }
+    return <span key={index}><a href={url} target="_blank" rel="noopener noreferrer"><Link2 size={12}/>{url}</a>{punctuation}</span>;
+  })}</p>;
+}
+
+function Attachment({ message }: { message: ChatMessage }) {
+  if (!message.attachment_url || !message.attachment_name) return <div className="group-attachment-unavailable"><FileText size={15}/>Shared file unavailable</div>;
+  if (message.attachment_mime_type?.startsWith("image/")) return <a className="group-image-attachment" href={message.attachment_url} target="_blank" rel="noopener noreferrer"><img src={message.attachment_url} alt={message.attachment_name}/><span>{message.attachment_name}</span></a>;
+  return <a className="group-pdf-attachment" href={message.attachment_url} target="_blank" rel="noopener noreferrer"><FileText size={17}/><span><strong>{message.attachment_name}</strong><small>PDF · Open in a new tab</small></span><ArrowDown size={15}/></a>;
+}
+
+function formatFileSize(bytes: number) { return bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`; }

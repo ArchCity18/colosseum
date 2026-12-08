@@ -9,20 +9,22 @@ The systems share identity. Academic records remain private. Learning activity c
 
 ## Current implementation
 
-This workspace contains a dashboard shell, Supabase clients, initial database/security migrations, credit-weighted GPA/CGPA projection functions, a Supabase Auth entry flow, and signed-in Gemini features for chat and generating a study set from a PDF. Personal textbook PDFs are stored in a private Supabase Storage bucket with per-user access rules and a 50 MB per-file cap. Most other learning features still use local browser storage; resource uploads, course-material search, and realtime chat are not enabled.
+This workspace contains a dashboard shell, Supabase clients, database/security migrations, credit-weighted GPA/CGPA projection functions, a Supabase Auth entry flow, signed-in Gemini study tools, and Supabase-backed study groups with live member chat. Group chats support text, feedback posts, links, reactions, and private PDF/image attachments. Personal textbook PDFs are stored in a separate private Supabase Storage bucket with per-user access rules and a 50 MB per-file cap. Course lists, planner items, flashcards, quizzes, and manually entered academic results still use local browser storage.
 
 ## Application and API map
 
-- `src/app/page.tsx` is the signed-in dashboard. It redirects visitors without a valid account session to `/login`.
+- `src/app/page.tsx` is the signed-in dashboard. Signed-out visitors land on the public `/welcome` page.
 - `src/app/login/page.tsx` contains email sign-in, account creation, password reset, and Google sign-in actions.
 - `src/app/settings/page.tsx` includes optional authenticator-app MFA enrollment and removal. Users who enroll are prompted for a one-time code at `/mfa` on subsequent sign-ins; `src/proxy.ts` gates workspace pages and API routes until the Supabase session reaches AAL2.
+- `src/app/groups/page.tsx` and `src/app/groups/[id]/page.tsx` use Supabase to create/join member groups and run realtime group rooms. Messages and reactions use RLS; group PDF and image files live in the private `colosseum-resources` bucket and are served with short-lived signed URLs.
 - `src/proxy.ts` refreshes and checks Supabase Auth claims for application routes, sends signed-out visitors to `/login`, and sends signed-in visitors away from the login page.
 - `src/app/auth/callback/route.ts` is the OAuth and email-link callback. It exchanges the one-time PKCE code for a cookie-backed session and uses an allowlisted local destination.
 - `src/lib/supabase/client.ts` and `server.ts` create browser and server clients using the public project URL and anon key. The service-role key must never be used in client code.
 - `src/app/api/assistant/route.ts` implements `POST /api/assistant`. It checks the Supabase user session, validates a short conversation, and calls Gemini with `store: false`. The Gemini key is read only on the server. Only the text a student sends in the assistant is sent to Google; course files and academic records are not connected to it.
 - `src/app/api/study-set/route.ts` implements `POST /api/study-set`. It checks the signed-in user's private PDF path, fetches the stored PDF, temporarily uploads it to Gemini's Files API for processing, requests deletion of that temporary copy, and validates the generated six cards and five-question quiz. The user can review and edit the drafts before saving them in browser storage.
 - `supabase/migrations/0003_private_textbook_storage.sql` creates the private `colosseum-textbooks` bucket with a 50 MiB file limit and policies that let each user list, download, upload, and delete files only in their own UUID folder. Apply this migration to the Supabase project before using PDF storage. The Supabase project's global upload limit must also allow 50 MB.
-- Groups, tasks, courses, resource listings, flashcards, quizzes, and manually entered academic results currently use browser storage instead of a server API. The Supabase service-role key is not used; normal student requests use the signed-in user's session and database policies.
+- `supabase/migrations/0004_live_group_chat.sql` adds shared group creation and invite RPCs, group message attachment metadata, member-only reactions, file type rules, and enables messages/reactions in the Supabase Realtime publication. Apply it before using live group chat.
+- Older groups made before live group rooms were added remain in the browser-only workspace and do not sync into Supabase. Tasks, courses, resource listings, flashcards, quizzes, and manually entered academic results still use browser storage. The Supabase service-role key is not used; normal student requests use the signed-in user's session and database policies.
 - `supabase/migrations/` defines the database schema and row-level security policies. Apply and review these against a Supabase project before treating the database workflows as production-ready.
 
 ### Google OAuth setup
@@ -31,7 +33,7 @@ The Google button starts Supabase Auth’s browser OAuth PKCE flow with a redire
 
 Authenticator-app MFA uses Supabase Auth TOTP factors. In Supabase Auth settings, keep TOTP enrollment and verification enabled. Students can enroll from Account settings by scanning the QR code in an authenticator app and confirming a current six-digit code. MFA is optional; after enrollment, the application requires AAL2 before opening the workspace. Supabase promotes the confirming session to AAL2 and other existing sessions may need to sign in again.
 
-The migration is a starting point and requires review against a real Supabase project before production use. Invitation redemption and document-processing workers must be implemented as trusted server workflows; raw invite tokens should never be stored.
+The migrations should be reviewed against a real Supabase project before production use. Group invite codes are returned only to the authorized creator, hashed in the database, and redeemed by authenticated RPCs.
 
 ## Local setup
 
@@ -39,7 +41,7 @@ The migration is a starting point and requires review against a real Supabase pr
 2. Run `npm install`.
 3. Copy `.env.example` to `.env.local` and add the Supabase project URL and anon key. Add your Gemini API key to `GEMINI_API_KEY` to enable the study assistant. Keep `.env.local` private and out of Git. `SUPABASE_SERVICE_ROLE_KEY` is optional and should stay unset unless a trusted admin workflow needs it.
 4. In Supabase Auth settings, allow the local callback URL `http://localhost:3000/auth/callback` (and your deployed `/auth/callback` URL when deploying). Configure email confirmation and recovery templates to preserve the callback `code` parameter.
-5. Apply the migrations with the Supabase CLI: `supabase db push`. To apply only the new PDF storage setup manually, run `supabase/migrations/0003_private_textbook_storage.sql` in the Supabase SQL Editor. In Supabase Storage settings, ensure the global file size limit is at least 50 MB; the bucket itself is capped at 50 MiB.
+5. Apply the migrations with the Supabase CLI: `supabase db push`. To set up manually, run the migrations in `supabase/migrations/` in numeric order using the Supabase SQL Editor. In Supabase Storage settings, ensure the global file size limit is at least 50 MB; both PDF and group resource buckets are capped at 50 MiB.
 6. Run `npm run dev` and open `http://localhost:3000`.
 
 Without Supabase credentials, sign-in cannot complete and protected workspace routes redirect to `/login`. Google sign-in also needs the provider setup described above. Gemini features require a valid server-only API key. Chat sends the conversation text; PDF study-set generation sends the selected PDF to Google only after the user requests it. Neither feature reads academic records. Apply suitable usage limits to your Gemini API key in its provider settings before sharing a deployment widely.
