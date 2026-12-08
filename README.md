@@ -9,7 +9,7 @@ The systems share identity. Academic records remain private. Learning activity c
 
 ## Current implementation
 
-This workspace contains a dashboard shell, Supabase clients, initial database/security migrations, credit-weighted GPA/CGPA projection functions, and a Supabase Auth entry flow for sign-in, registration, email confirmation and password reset. Most learning features still use local browser storage; OCR, Gemini requests, upload processing and realtime chat are not enabled.
+This workspace contains a dashboard shell, Supabase clients, initial database/security migrations, credit-weighted GPA/CGPA projection functions, a Supabase Auth entry flow, and a signed-in study assistant backed by the Gemini API. Most learning features still use local browser storage; OCR, resource uploads, course-material retrieval, and realtime chat are not enabled.
 
 ## Application and API map
 
@@ -18,7 +18,8 @@ This workspace contains a dashboard shell, Supabase clients, initial database/se
 - `src/proxy.ts` refreshes and checks Supabase Auth claims for application routes, sends signed-out visitors to `/login`, and sends signed-in visitors away from the login page.
 - `src/app/auth/callback/route.ts` is the OAuth and email-link callback. It exchanges the one-time PKCE code for a cookie-backed session and uses an allowlisted local destination.
 - `src/lib/supabase/client.ts` and `server.ts` create browser and server clients using the public project URL and anon key. The service-role key must never be used in client code.
-- The only Next.js Route Handler currently implemented is `GET /auth/callback`. There are no general `/api/*` endpoints yet. The dashboard reads authenticated Supabase data on the server; groups, tasks, courses, resource listings, flashcards, quizzes, and manually entered academic results currently use browser storage instead of a server API.
+- `src/app/api/assistant/route.ts` implements `POST /api/assistant`. It checks the Supabase user session, validates a short conversation, and calls Gemini with `store: false`. The Gemini key is read only on the server. Only the text a student sends in the assistant is sent to Google; course files and academic records are not connected to it.
+- Groups, tasks, courses, resource listings, flashcards, quizzes, and manually entered academic results currently use browser storage instead of a server API. The Supabase service-role key is not used; normal student requests use the signed-in user's session and database policies.
 - `supabase/migrations/` defines the database schema and row-level security policies. Apply and review these against a Supabase project before treating the database workflows as production-ready.
 
 ### Google OAuth setup
@@ -31,12 +32,12 @@ The migration is a starting point and requires review against a real Supabase pr
 
 1. Install Node.js 20.9 or newer.
 2. Run `npm install`.
-3. Copy `.env.example` to `.env.local` and add the Supabase project URL and anon key.
+3. Copy `.env.example` to `.env.local` and add the Supabase project URL and anon key. Add your Gemini API key to `GEMINI_API_KEY` to enable the study assistant. Keep `.env.local` private and out of Git. `SUPABASE_SERVICE_ROLE_KEY` is optional and should stay unset unless a trusted admin workflow needs it.
 4. In Supabase Auth settings, allow the local callback URL `http://localhost:3000/auth/callback` (and your deployed `/auth/callback` URL when deploying). Configure email confirmation and recovery templates to preserve the callback `code` parameter.
 5. Apply the migration with the Supabase CLI: `supabase db push`.
 6. Run `npm run dev` and open `http://localhost:3000`.
 
-Without Supabase credentials, sign-in cannot complete and protected workspace routes redirect to `/login`. Google sign-in also needs the provider setup described above. AI features should remain unavailable until a server-only provider key, request validation, rate limits, usage controls and a retrieval pipeline are implemented.
+Without Supabase credentials, sign-in cannot complete and protected workspace routes redirect to `/login`. Google sign-in also needs the provider setup described above. The Gemini assistant requires a valid server-only API key and sends only user-entered conversation text; it does not search course files or academic records. Apply suitable usage limits to your Gemini API key in its provider settings before sharing a deployment widely.
 
 ## Build sequence
 
@@ -47,7 +48,7 @@ Without Supabase credentials, sign-in cannot complete and protected workspace ro
 5. Realtime messaging and attachments.
 6. Flashcard review scheduling and quizzes.
 7. Academic result upload, extraction, user verification, grading rules and target scenarios.
-8. AI learning assistant with sourced document retrieval and explicit academic-data consent.
+8. AI learning assistant with sourced document retrieval and explicit academic-data consent (the current assistant has neither retrieval nor academic-data access).
 9. Study planner, recommendation conversion, accessibility, security review and deployment.
 
 Do not mark a phase complete until its server workflows, UI states and access controls are implemented and verified.
