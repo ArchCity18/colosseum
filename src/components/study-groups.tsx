@@ -148,7 +148,19 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
 
   const loadMessages = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {
     const { data, error: queryError } = await supabase.from("messages").select("id,group_id,sender_id,body,message_type,attachment_path,attachment_name,attachment_mime_type,created_at,sender:profiles!messages_sender_id_fkey(display_name)").eq("group_id", groupId).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(100);
-    if (queryError) { setError("We couldn’t load the chat. Confirm the Supabase live-chat migration has been applied."); return; }
+    if (queryError) {
+      const code = queryError.code ? ` (${queryError.code})` : "";
+      const message = queryError.code === "42501"
+        ? "Supabase denied permission to read group chat. Apply migration 0010_group_chat_read_grants.sql and confirm the group-member message policy is active."
+        : queryError.code === "PGRST205" || queryError.code === "42P01" || queryError.code === "42703"
+          ? "The live-chat table or columns are missing. Apply migration 0004_live_group_chat.sql in Supabase."
+          : queryError.code === "PGRST200" || queryError.code === "PGRST201"
+            ? "Supabase couldn’t find the sender profile relationship. Refresh the API schema cache and confirm migration 0001 is applied."
+            : "We couldn’t load this group’s messages from Supabase.";
+      console.error("Study-group message query failed", { code: queryError.code });
+      setError(`${message}${code}`);
+      return;
+    }
     const rows = await Promise.all((data ?? []).map(async (row) => {
       const sender = row.sender as unknown as { display_name?: string } | null;
       let attachmentUrl: string | undefined;

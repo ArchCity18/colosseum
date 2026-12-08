@@ -33,13 +33,13 @@ flowchart LR
 
 4. **Room — `src/app/groups/[id]/page.tsx` and `StudyGroupRoom`.** The page loads the group only if the current account is a member. Members can read and send messages, add reactions, and share allowed PDFs/images. File objects live in the private `colosseum-resources` bucket; the database stores the attachment path and details.
 
-5. **Access rules — `supabase/migrations/0001_initial_schema.sql`, `0002_phase1_security_and_extensions.sql`, and `0004_live_group_chat.sql`.** RLS policies check membership for groups, messages, and files. Server/database RPCs handle role changes and invite redemption; the browser cannot grant itself membership-admin roles.
+5. **Access rules — `supabase/migrations/0001_initial_schema.sql`, `0002_phase1_security_and_extensions.sql`, and `0004_live_group_chat.sql`.** RLS policies check membership for groups, messages, and files. Migrations `0009_group_read_grants.sql` and `0010_group_chat_read_grants.sql` add the minimum table privileges needed for browser reads/inserts; RLS still restricts rows to group members. Server/database RPCs handle role changes and invite redemption; the browser cannot grant itself membership-admin roles.
 
 6. **Live updates — `messages` and `message_reactions` in the Supabase Realtime publication.** The room subscribes to changes for its group, then refreshes the latest messages and reactions.
 
 ## If the group list still fails
 
-The page now separates session errors, missing migrations/columns, relation-cache problems, permission failures, hidden group records, and network failures. Error `42501` means the database denied a table operation; apply `0009_group_read_grants.sql` to grant signed-in users the required read privileges, then the row-level security policies still limit results to groups they belong to. Use the error code shown in parentheses when reporting a failure. A blank list without an error is a successful query that found no memberships for the signed-in account; it does not mean the platform has no groups.
+The pages now separate session errors, missing migrations/columns, relation-cache problems, permission failures, hidden group records, and network failures. Error `42501` means the database denied a table operation; apply `0009_group_read_grants.sql` for the group list and `0010_group_chat_read_grants.sql` for chat reads, then RLS still limits data to group members. Use the error code shown in parentheses when reporting a failure. A blank list without an error is a successful query that found no memberships for the signed-in account; it does not mean the platform has no groups.
 
 The web build and Supabase database are deployed separately. Pushing code to GitHub does not apply SQL migrations. Apply new migrations in numeric order to the same Supabase project whose URL is configured in Vercel. Existing local-only groups are not automatically copied into the shared group tables.
 
