@@ -52,7 +52,39 @@ export function StudyAssistant() {
       {messages.length > 0 && <button className="chat-clear" type="button" onClick={() => { setMessages([]); setError(""); setNotice("This conversation was cleared from this device."); }}><RotateCcw size={14}/> New chat</button>}
     </div>
     <div className="assistant-chat-body" aria-live="polite">
-      {messages.length === 0 ? <div className="assistant-welcome"><div className="assistant-orb"><Sparkles size={18}/></div><span className="panel-kicker">A PLACE TO THINK IT THROUGH</span><h2>What are you working on?</h2><p>Ask about a topic, get a concept explained in smaller steps, or plan a focused study session.</p><div className="assistant-starters">{starters.map((starter) => <button type="button" key={starter} onClick={() => setDraft(starter)}>{starter}</button>)}</div></div> : <div className="assistant-messages">{messages.map((message, index) => <article className={`assistant-message ${message.role}`} key={`${index}-${message.role}`}><span>{message.role === "user" ? "You" : "Colosseum"}</span><p>{message.content}</p></article>)}{loading && <article className="assistant-message model"><span>Colosseum</span><p className="thinking-dots">Thinking<span> · </span><span>· </span><span>·</span></p></article>}<div ref={endRef}/></div>}
+      {messages.length === 0 ? (
+        <div className="assistant-welcome">
+          <h2>What are you working on?</h2>
+          <p>Ask about a topic, work through a concept step by step, or outline a study session.</p>
+          <div className="assistant-starters">
+            {starters.map((starter) => (
+              <button type="button" key={starter} onClick={() => setDraft(starter)}>
+                {starter}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="assistant-messages">
+          {messages.map((message, index) => (
+            <article className={`assistant-message ${message.role}`} key={`${index}-${message.role}`}>
+              <span>{message.role === "user" ? "You" : "Colosseum"}</span>
+              <p>{message.content}</p>
+            </article>
+          ))}
+          {loading && (
+            <article className="assistant-message model">
+              <span>Colosseum</span>
+              <p className="thinking-dots">
+                Thinking<span> · </span>
+                <span>· </span>
+                <span>·</span>
+              </p>
+            </article>
+          )}
+          <div ref={endRef} />
+        </div>
+      )}
     </div>
     {error && <p className="assistant-error" role="alert">{error}</p>}
     {notice && <p className="assistant-notice" role="status">{notice}</p>}
