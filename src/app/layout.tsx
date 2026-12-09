@@ -5,6 +5,7 @@ import "./sections.css";
 import "./welcome.css";
 import "./group-chat.css";
 import "./admin.css";
+import "./academic-intelligence.css";
 
 export const metadata: Metadata = {
   title: "Colosseum — Academic workspace",

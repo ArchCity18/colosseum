@@ -1,6 +1,6 @@
 # Colosseum architecture and codebase audit
 
-Audit date: 8 December 2026
+Audit date: 9 December 2026
 Repository: current `main` checkout
 Scope: route and component architecture, auth/session handling, API routes, storage flows, database schema/RLS, product completeness, and deployment readiness. This is a source review; the production Supabase schema and Vercel environment were not queried as part of this audit.
 
@@ -17,9 +17,12 @@ The highest-priority findings were in group deletion and database access. A Post
 - `src/app/` contains App Router pages for welcome, login, overview, groups, courses, resources, flashcards, quizzes, assistant, academic intelligence, planner, settings, help, MFA, and admin.
 - `src/components/app-shell.tsx` supplies the shared authenticated shell, sidebar, page search, profile menu, theme toggle, and admin navigation.
 - `src/components/workspace-section.tsx` implements several separate features in one large client component. It owns browser-local tasks, courses, resources, flashcards, quizzes, and academic entries; splitting those feature components would make future changes safer.
+- Academic Intelligence now has a dedicated `src/components/academic-intelligence.tsx` module, GPA/CGPA rules in `src/lib/academic.ts`, a server-side `/api/academic-extract` route, and explicit account sync through `/api/academic-records`. Results start browser-local; students can opt in to save or remove private account copies.
+- The dashboard now lives in `src/components/dashboard-overview.tsx`, where account-backed metrics and local learning records are labeled by source. Legacy browser-only study groups are shown separately and are not linked to shared group-room routes.
 - `src/components/study-groups.tsx` handles the Supabase-backed group list, creation/join flows, live room, reactions, and attachments.
-- Global styles are split across `globals.css`, `sections.css`, `brand.css`, `ui-refinement.css`, `welcome.css`, `group-chat.css`, and `admin.css`. Montserrat and a restrained green/sage palette are applied.
+- Global styles are split across `globals.css`, `sections.css`, `brand.css`, `ui-refinement.css`, `welcome.css`, `group-chat.css`, `admin.css`, and `academic-intelligence.css`. Montserrat and a restrained green/sage palette are applied, with tablet/mobile breakpoints for the dashboard and academic workspace.
 - A plain-language sequence diagram and walkthrough of group creation, membership, RLS, and chat is in `outputs/COLOSSEUM_STUDY_GROUPS_STRUCTURE.md`.
+- Academic Intelligence data flow, privacy boundaries, calculations, and remaining storage work are documented in `outputs/COLOSSEUM_ACADEMIC_INTELLIGENCE_STRUCTURE.md`.
 
 ### Authentication and APIs
 
@@ -28,13 +31,14 @@ The highest-priority findings were in group deletion and database access. A Post
 - `src/app/auth/callback/route.ts` validates the callback destination and exchanges the PKCE code for a session.
 - `src/app/api/assistant/route.ts` authenticates the user, validates conversation size, checks the request origin, and calls Gemini server-side.
 - `src/app/api/study-set/route.ts` limits PDF paths to the user’s own folder, verifies PDF bytes and size, uploads temporarily to Gemini, validates generated output, and deletes the temporary Gemini file in `finally`.
+- `src/app/api/academic-extract/route.ts` requires an authenticated session, applies same-origin and size checks, parses structured text where possible, and returns a preview for student review. OCR requires the server-side Gemini key.
 
 ### Data and persistence
 
 - Supabase migrations define accounts/profiles, groups, group messages, reactions, academic record tables, tasks/sessions, quiz tables, document tables, private textbook PDFs, and the admin analytics function.
 - Study-group memberships, messages, invite hashes, and uploaded group attachments are account-backed and protected by RLS.
 - Textbook PDFs are stored in a private bucket with per-user folders and a 50 MiB cap.
-- Tasks, courses, resource listings, flashcard decks/reviews, quizzes, and manually entered academic results are still browser-local (`localStorage`). They do not sync to another device or populate the database tables that are already defined for them.
+- Tasks, courses, resource listings, flashcard decks/reviews, quizzes, academic settings, and academic results before the student chooses account sync are browser-local (`localStorage`). Account-synced course results can be loaded on another device; other learning data is not synced yet.
 
 ## Findings by priority
 
@@ -46,7 +50,7 @@ The highest-priority findings were in group deletion and database access. A Post
 
 3. **Message update policy allowed authors to alter attribution.** The initial policy let users update their own row but only required that the updated row belong to a group they could access. That did not preserve `sender_id` or group identity. Since editing is not implemented, migration 0008 revokes message updates until an edit workflow can enforce those invariants.
 
-4. **Most study and academic data is device-local.** `workspace-section.tsx` writes to `localStorage`; academic entries are explicitly unverified, and generated quiz/deck results are saved locally. Clearing browser data or changing devices loses access to these records. The UI and README disclose this, but product copy should keep the distinction visible wherever users enter or view grades.
+4. **Most study and academic data is device-local.** `workspace-section.tsx` writes learning tools and academic entries to `localStorage`; uploaded transcript content is sent to Gemini for extraction, but extracted grades are saved only after the student reviews and confirms them. Clearing browser data or changing devices loses locally saved records. The interface keeps this distinction clear and now provides an explicit account-save path. Account sync requires migration 0011; browser-local results remain intact unless the user chooses to sync them.
 
 5. **No self-service account deletion is implemented.** Several records reference `profiles` without `ON DELETE CASCADE` or a cleanup workflow (for example group creators, messages, and invite creators). Deleting an Auth user may be blocked by these references. A complete deletion process needs an explicit policy for groups, chat authorship, and files.
 
@@ -68,7 +72,7 @@ The highest-priority findings were in group deletion and database access. A Post
 
 ### Product roadmap gaps (not code defects)
 
-- Transcript upload/OCR, institution grading schemes, verified GPA records, and persistent predictions are not implemented. The current GPA math is an estimate from user-entered local data.
+- Academic Intelligence supports transcript extraction, editable confirmation, configurable scales, repeat rules, trend charts, and hypothetical simulations. Its account sync is opt-in and does not imply institution verification. Apply migration 0011 before using it.
 - Database-backed courses, resources, tasks, flashcards, quizzes, and study sessions are not connected to their UI pages yet.
 - The AI assistant currently answers only from text typed into the conversation; it does not retrieve course files or academic records.
 - Notifications are an empty-state popover, not a delivered notification system.
@@ -81,6 +85,10 @@ The highest-priority findings were in group deletion and database access. A Post
 - Changed group chat loading to retrieve the latest 100 posts.
 - Corrected invalid correct-answer selection when optional quiz choices are left empty.
 - Replaced the stale dashboard assistant “being set up” copy.
+- Added a dashboard quick-actions strip and a source-aware academic summary that combines Supabase metrics with browser-local results without substituting local-only groups for shared rooms.
+- Extracted Academic Intelligence from the large workspace component into a dedicated module with grading settings, term-grouped results, transcript preview/review/confirm, performance charts, future-course simulations, and evidence-linked planner suggestions.
+- Added an authenticated `/api/academic-extract` route for structured CSV/text parsing and Gemini-assisted PDF/image/text extraction. Transcript entries require review and confirmation before they are saved in localStorage.
+- Added responsive layouts for phone, tablet/iPad, and laptop widths; added authenticated opt-in account save/load/delete for academic results plus forward migration 0011; and documented the academic data flow in `outputs/COLOSSEUM_ACADEMIC_INTELLIGENCE_STRUCTURE.md`.
 
 ## Recommended next steps
 
@@ -90,3 +98,4 @@ The highest-priority findings were in group deletion and database access. A Post
 4. Build account deletion and Storage cleanup as an explicit, verified workflow.
 5. Move learning tools and academic records from browser storage to Supabase only after the data model and migration path are settled.
 6. Before wider release, add RLS/quiz security checks with separate student/admin accounts, review accessibility contrast and mobile layouts, and verify migrations on a staging Supabase project.
+7. Add per-user limits and usage logging for transcript extraction. Account sync for academic course results is now available after migration 0011; other learning data still needs an account-backed migration path.

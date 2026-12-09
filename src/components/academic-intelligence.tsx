@@ -1,0 +1,346 @@
+"use client";
+
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import {
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  FileUp,
+  Plus,
+  Settings2,
+  ShieldCheck,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  AcademicSettings,
+  CourseStatus,
+  DEFAULT_ACADEMIC_SETTINGS,
+  evaluateAcademicRecords,
+  GRADING_SCHEMES,
+  isTargetFeasible,
+  projectCgpa,
+  requiredFutureGpa,
+  resolveGradePoints,
+} from "@/lib/academic";
+import { LocalResult, newId } from "@/lib/local-workspace";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+type Props = {
+  results: LocalResult[];
+  settings: AcademicSettings;
+  onChange: (results: LocalResult[], settings: AcademicSettings) => void;
+  onCreateTask: (title: string, course: string) => void;
+};
+
+type Tab = "Overview" | "My results" | "Performance" | "Predictions" | "Improvement plan" | "Settings";
+type ExtractedRow = {
+  term: string;
+  code: string;
+  course: string;
+  credits: number;
+  grade: string;
+  points: number;
+  confidence: "high" | "medium" | "low";
+};
+type ScenarioCourse = { id: string; name: string; credits: number; points: number | null };
+
+const tabs: Tab[] = ["Overview", "My results", "Performance", "Predictions", "Improvement plan", "Settings"];
+const statuses: CourseStatus[] = ["completed", "repeated", "resit", "withdrawn", "incomplete"];
+
+function formatDelta(value: number | null) {
+  if (value === null) return "Not enough terms to compare";
+  return `${value > 0 ? "+" : ""}${value.toFixed(2)} from the previous term`;
+}
+
+function createScenarioCourse(): ScenarioCourse {
+  return { id: newId(), name: "", credits: 3, points: null };
+}
+
+export function AcademicIntelligence({ results, settings, onChange, onCreateTask }: Props) {
+  const [tab, setTab] = useState<Tab>("Overview");
+  const [showManual, setShowManual] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [extracting, setExtracting] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [pastedText, setPastedText] = useState("");
+  const [extracted, setExtracted] = useState<ExtractedRow[]>([]);
+  const [extractNote, setExtractNote] = useState("");
+  const [selectedTerm, setSelectedTerm] = useState("");
+  const [target, setTarget] = useState("");
+  const [remainingCredits, setRemainingCredits] = useState("");
+  const [scenario, setScenario] = useState<ScenarioCourse[]>([]);
+  const [customGradeRows, setCustomGradeRows] = useState<Array<{ label: string; points: number }>>(() => settings.customGrades ?? []);
+  const [accountResults, setAccountResults] = useState<LocalResult[]>([]);
+  const [accountStatus, setAccountStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [accountMessage, setAccountMessage] = useState("");
+  const [savingToAccount, setSavingToAccount] = useState(false);
+
+  async function loadAccountRecords(signal?: AbortSignal) {
+    try {
+      const response = await fetch("/api/academic-records", { signal, cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(String(payload.error || "Could not load account records."));
+      setAccountResults(Array.isArray(payload.records) ? payload.records as LocalResult[] : []);
+      setAccountStatus("ready");
+      setAccountMessage("");
+    } catch (reason) {
+      if (reason instanceof DOMException && reason.name === "AbortError") return;
+      setAccountStatus("error");
+      setAccountMessage(reason instanceof Error ? reason.message : "Could not load account records.");
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => void loadAccountRecords(controller.signal), 0);
+    return () => { window.clearTimeout(timeoutId); controller.abort(); };
+  }, []);
+
+  const combinedResults = useMemo(() => {
+    const localIds = new Set(results.map((item) => item.id));
+    return [...results, ...accountResults.filter((item) => !localIds.has(item.id))];
+  }, [results, accountResults]);
+  const report = useMemo(() => evaluateAcademicRecords(combinedResults, settings), [combinedResults, settings]);
+  const targetValue = target ? Number(target) : settings.targetCgpa;
+  const required = report.cgpa !== null && targetValue !== null && remainingCredits
+    ? requiredFutureGpa(report.cgpa, report.totalCredits, Number(remainingCredits), targetValue)
+    : null;
+  const feasible = required === null ? null : isTargetFeasible(required, settings.scaleMax);
+  const scenarioCredits = scenario.reduce((sum, item) => sum + (Number(item.credits) || 0), 0);
+  const scenarioQuality = scenario.reduce((sum, item) => sum + (Number(item.credits) || 0) * (item.points ?? 0), 0);
+  const scenarioReady = scenario.length > 0 && scenario.every((item) => item.name.trim() && item.credits > 0 && item.points !== null && item.points >= 0 && item.points <= settings.scaleMax);
+  const futureGpa = scenarioReady && scenarioCredits > 0 ? scenarioQuality / scenarioCredits : null;
+  const projectedCgpa = report.cgpa !== null && futureGpa !== null
+    ? projectCgpa(report.cgpa, report.totalCredits, futureGpa, scenarioCredits)
+    : null;
+  const terms = report.terms;
+  const selectedSummary = terms.find((term) => term.term === selectedTerm) ?? terms.at(-1) ?? null;
+
+  function updateSettings(patch: Partial<AcademicSettings>) {
+    onChange(results, { ...settings, ...patch });
+  }
+
+  async function saveToAccount() {
+    if (!results.length) {
+      setAccountMessage("Add or review a result before saving it to your account.");
+      return;
+    }
+    setSavingToAccount(true);
+    setAccountMessage("");
+    const evaluated = new Map(report.evaluatedCourses.map((item) => [item.id, item]));
+    try {
+      const response = await fetch("/api/academic-records", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ records: results.map((record) => ({
+          id: record.id,
+          term: record.term,
+          code: record.code ?? "",
+          course: record.course,
+          credits: record.credits,
+          grade: record.grade,
+          points: record.points,
+          status: record.status ?? "completed",
+          included: evaluated.get(record.id)?.includedInGpa ?? true,
+          createdAt: record.createdAt,
+        })) }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(String(payload.error || "Could not save results to your account."));
+      await loadAccountRecords();
+      setNotice(`${payload.count ?? 0} result${payload.count === 1 ? "" : "s"} saved to your private account. Your school has not verified them.`);
+    } catch (reason) {
+      setAccountMessage(reason instanceof Error ? reason.message : "Could not save results to your account.");
+    } finally {
+      setSavingToAccount(false);
+    }
+  }
+
+  function addManual(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const course = String(form.get("course") || "").trim();
+    const term = String(form.get("term") || "").trim();
+    const code = String(form.get("code") || "").trim();
+    const grade = String(form.get("grade") || "").trim();
+    const credits = Number(form.get("credits"));
+    const pointField = String(form.get("points") || "").trim();
+    const points = pointField ? Number(pointField) : resolveGradePoints(grade, settings);
+    const status = String(form.get("status") || "completed") as CourseStatus;
+    if (!course || !term || !Number.isFinite(credits) || credits <= 0 || points === null || !Number.isFinite(points) || points < 0 || points > settings.scaleMax) {
+      setError(`Add a course, term, valid credits, and either a recognized grade or grade points from 0 to ${settings.scaleMax}.`);
+      return;
+    }
+    const result: LocalResult = {
+      id: newId(), course, term, code, credits, grade, points, status,
+      verified: false, source: "manual", createdAt: new Date().toISOString(),
+    };
+    onChange([...results, result], settings);
+    setError("");
+    setNotice("Saved as a personal entry. It has not been checked against an official record.");
+    setShowManual(false);
+    event.currentTarget.reset();
+  }
+
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files?.[0] ?? null;
+    event.target.value = "";
+    setError("");
+    setExtracted([]);
+    if (!selected) return;
+    if (selected.size > 15 * 1024 * 1024) {
+      setError("Transcript files can be up to 15 MB.");
+      return;
+    }
+    setFile(selected);
+  }
+
+  async function extractTranscript(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setExtracting(true);
+    setError("");
+    setExtracted([]);
+    try {
+      const form = new FormData();
+      if (file) form.set("file", file);
+      if (pastedText.trim()) form.set("text", pastedText.trim());
+      form.set("defaultTerm", settings.currentSemester);
+      form.set("scaleMax", String(settings.scaleMax));
+      const response = await fetch("/api/academic-extract", { method: "POST", body: form });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(String(payload.error || "Could not read those results."));
+      setExtracted(Array.isArray(payload.rows) ? payload.rows : []);
+      setExtractNote(String(payload.note || "Review each extracted field before saving."));
+      if (!payload.rows?.length) setError("No course rows were found. Try a clearer transcript, paste the details, or enter results manually.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Transcript reading failed. Try again or enter results manually.");
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  function updateExtracted(index: number, patch: Partial<ExtractedRow>) {
+    setExtracted((current) => current.map((row, position) => position === index ? { ...row, ...patch } : row));
+  }
+
+  function confirmExtracted() {
+    const valid = extracted.filter((row) => row.course.trim() && row.term.trim() && row.credits > 0 && row.points >= 0 && row.points <= settings.scaleMax);
+    if (valid.length !== extracted.length) {
+      setError(`Check every row. Course, term, credits, and points up to ${settings.scaleMax} are required.`);
+      return;
+    }
+    const confirmedAt = new Date().toISOString();
+    const newResults: LocalResult[] = valid.map((row) => ({
+      id: newId(), term: row.term.trim(), code: row.code.trim(), course: row.course.trim(),
+      credits: Number(row.credits), grade: row.grade.trim(), points: Number(row.points),
+      status: "completed", verified: true, source: "transcript", createdAt: confirmedAt,
+    }));
+    onChange([...results, ...newResults], settings);
+    setExtracted([]);
+    setFile(null);
+    setPastedText("");
+    setShowImport(false);
+    setError("");
+    setNotice(`${newResults.length} transcript entr${newResults.length === 1 ? "y" : "ies"} saved after your review. Your school has not verified them.`);
+  }
+
+  function patchResult(id: string, patch: Partial<LocalResult>) {
+    onChange(results.map((item) => item.id === id ? { ...item, ...patch } : item), settings);
+  }
+
+  function removeResult(id: string) {
+    if (!window.confirm("Remove this academic result from this browser?")) return;
+    onChange(results.filter((item) => item.id !== id), settings);
+  }
+
+  async function removeAccountResult(id: string) {
+    if (!window.confirm("Remove this course result from your private account?")) return;
+    try {
+      const response = await fetch("/api/academic-records", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [id] }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(String(payload.error || "Could not remove this account result."));
+      await loadAccountRecords();
+      setNotice("The account result was removed.");
+    } catch (reason) {
+      setAccountMessage(reason instanceof Error ? reason.message : "Could not remove this account result.");
+    }
+  }
+
+  function addScenario() {
+    setScenario((current) => [...current, createScenarioCourse()]);
+  }
+
+  function updateScenario(id: string, patch: Partial<ScenarioCourse>) {
+    setScenario((current) => current.map((course) => course.id === id ? { ...course, ...patch } : course));
+  }
+
+  return (
+    <div className="ai-workspace">
+      <div className="ai-privacy-note"><ShieldCheck size={16}/><span>Browser results stay on this device until you choose to save them to your private account. If you use transcript extraction, the selected file or pasted text is sent to Google Gemini through Colosseum to read course rows. “Reviewed” means you checked an entry; it does not mean your school verified it.</span></div>
+      <div className="ai-account-sync" role="status">
+        <div><strong>{accountStatus === "loading" ? "Checking your private account record…" : accountStatus === "error" ? "Account record unavailable" : `${accountResults.length} result${accountResults.length === 1 ? "" : "s"} saved to your account`}</strong><small>{accountStatus === "error" ? accountMessage : "Browser results stay on this device until you choose to save them. Account records are private to your signed-in account."}</small></div>
+        <button className="button button-secondary" onClick={saveToAccount} disabled={savingToAccount || accountStatus !== "ready" || results.length === 0}>{savingToAccount ? "Saving…" : "Save browser results to account"}</button>
+      </div>
+      {notice && <div className="ai-alert ai-alert-success" role="status"><Check size={15}/><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={15}/></button></div>}
+      {error && <div className="ai-alert ai-alert-error" role="alert"><ShieldCheck size={15}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={15}/></button></div>}
+
+      <div className="ai-tabs" role="tablist" aria-label="Academic intelligence sections">
+        {tabs.map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? "is-active" : ""} onClick={() => setTab(item)}>{item}</button>)}
+      </div>
+
+      {tab === "Overview" && <section className="ai-panel" role="tabpanel">
+        <div className="ai-panel-heading"><div><span className="panel-kicker">YOUR ACADEMIC RECORD</span><h2>Where things stand</h2><p>Based on the course results you have saved.</p></div><button className="button button-primary" onClick={() => { setShowManual(true); setShowImport(false); setTab("My results"); }}><Plus size={15}/> Add a result</button></div>
+        {report.cgpa === null ? <div className="ai-empty"><div className="ai-empty-mark"><BookOpen size={19}/></div><div><strong>No course results yet</strong><p>Add a result yourself, or upload a transcript and review the extracted rows before saving.</p></div><div className="ai-empty-actions"><button className="button button-primary" onClick={() => { setShowImport(true); setTab("My results"); }}><Upload size={14}/> Review a transcript</button><button className="button button-secondary" onClick={() => { setShowManual(true); setTab("My results"); }}>Enter manually</button></div></div> : <>
+          <div className="ai-metric-grid">
+            <article><span>Estimated CGPA</span><strong>{report.cgpa.toFixed(2)}<small> / {settings.scaleMax}</small></strong><small>Across {report.totalCredits} included credits</small></article>
+            <article><span>Target CGPA</span><strong>{settings.targetCgpa?.toFixed(2) ?? "—"}</strong><small>{settings.targetCgpa === null ? "Set a goal in Settings" : report.cgpa >= settings.targetCgpa ? "At or above your entered target" : `${(settings.targetCgpa - report.cgpa).toFixed(2)} points to target`}</small></article>
+            <article><span>Latest term GPA</span><strong>{terms.at(-1)?.termGpa?.toFixed(2) ?? "—"}</strong><small>{terms.at(-1)?.term ?? "No graded term"}</small></article>
+            <article><span>Performance direction</span><strong className={`ai-direction ai-${report.direction}`}>{report.direction === "improving" ? <><TrendingUp size={17}/> Improving</> : report.direction === "declining" ? <><TrendingDown size={17}/> Declining</> : report.direction === "steady" ? "Steady" : "Need another term"}</strong><small>{formatDelta(report.latestTermDelta)}</small></article>
+          </div>
+          <p className="ai-evidence-summary">{report.direction === "insufficient_data" ? `You have ${report.totalCredits} credits in ${terms.length} recorded term${terms.length === 1 ? "" : "s"}. Add another completed term to compare performance over time.` : `Your latest recorded term ${report.direction === "improving" ? "rose" : report.direction === "declining" ? "fell" : "was close"} by ${Math.abs(report.latestTermDelta ?? 0).toFixed(2)} GPA points compared with the previous term. This describes the entered results only.`}</p>
+          <details className="ai-breakdown"><summary>How your GPA is calculated</summary><div><p><strong>GPA = total quality points ÷ included credit hours.</strong> Quality points are credits × grade points for each included course.</p><div className="ai-equation">{report.evaluatedCourses.filter((course) => course.includedInGpa).slice(0, 5).map((course) => <span key={course.id}>{course.course}: {course.credits} × {course.points.toFixed(2)} = {course.qualityPoints.toFixed(2)}</span>)}<strong>{report.totalQualityPoints.toFixed(2)} quality points ÷ {report.totalCredits} credits = {report.cgpa.toFixed(2)}</strong></div><small>Withdrawn and incomplete courses are excluded. Repeat treatment follows your setting. Confirm the rules used by your institution.</small></div></details>
+          <div className="ai-two-column"><article className="ai-subpanel"><div className="ai-subpanel-heading"><h3>Semester snapshot</h3><button className="text-button" onClick={() => setTab("Performance")}>View performance <ArrowRight size={13}/></button></div>{terms.slice(-4).reverse().map((term) => <div className="ai-term-row" key={term.term}><div><strong>{term.term}</strong><small>{term.termCredits} credits · {term.termQualityPoints.toFixed(1)} quality points</small></div><b>{term.termGpa?.toFixed(2) ?? "—"}</b></div>)}</article><article className="ai-subpanel"><div className="ai-subpanel-heading"><h3>Current focus</h3><button className="text-button" onClick={() => setTab("Improvement plan")}>See suggestions <ArrowRight size={13}/></button></div>{report.recommendations.slice(0, 2).map((item) => <div className="ai-focus-row" key={item.id}><strong>{item.title}</strong><small>{item.evidence}</small></div>)}</article></div>
+        </>}
+      </section>}
+
+      {tab === "My results" && <section className="ai-panel" role="tabpanel">
+        <div className="ai-panel-heading"><div><span className="panel-kicker">RESULTS YOU ENTER</span><h2>Course results</h2><p>Organized by term; review every value before relying on the estimates.</p></div><div className="ai-button-row"><button className="button button-secondary" onClick={() => { setShowImport((value) => !value); setShowManual(false); }}><FileUp size={14}/> Transcript</button><button className="button button-primary" onClick={() => { setShowManual((value) => !value); setShowImport(false); }}><Plus size={15}/> Add result</button></div></div>
+        {showImport && <div className="ai-import-card"><div className="ai-panel-heading compact"><div><h3>Upload → review → save</h3><p>The transcript file isn’t saved to your Colosseum account. Extracted grades are only saved after you review and confirm them.</p></div><button className="icon-button" onClick={() => { setShowImport(false); setExtracted([]); setError(""); }} aria-label="Close transcript import"><X size={16}/></button></div><form onSubmit={extractTranscript} className="ai-import-form"><label className="ai-upload-box"><Upload size={18}/><span>{file ? file.name : "Choose a transcript file"}</span><small>PDF, PNG, JPG, WEBP, CSV or TXT · up to 15 MB</small><input type="file" accept="application/pdf,image/png,image/jpeg,image/webp,text/csv,text/plain,.pdf,.png,.jpg,.jpeg,.webp,.csv,.txt" onChange={chooseFile} disabled={Boolean(pastedText.trim())}/></label><label className="ai-field"><span>Or paste transcript text</span><textarea value={pastedText} onChange={(event) => setPastedText(event.target.value)} rows={3} maxLength={12000} placeholder="Term, course code, course, credits, grade, grade points" disabled={Boolean(file)}/></label><div className="ai-form-foot"><small>Choose a file or paste text. When you select Extract rows, it is sent to Google Gemini. CSV and structured text can be parsed without Gemini.</small><button className="button button-primary" disabled={extracting || (!file && !pastedText.trim())}>{extracting ? "Reading transcript…" : "Extract rows"}</button></div></form>
+          {extracted.length > 0 && <div className="ai-preview"><div className="ai-preview-intro"><strong>Review {extracted.length} extracted rows</strong><span>{extractNote} Nothing is saved until you confirm below.</span></div><div className="ai-table-scroll"><table className="ai-result-table ai-extract-table"><thead><tr><th>Term</th><th>Code</th><th>Course</th><th>Credits</th><th>Grade</th><th>Points</th><th>Read quality</th><th/></tr></thead><tbody>{extracted.map((row, index) => <tr key={`${row.course}-${index}`}><td><input aria-label={`Term for row ${index + 1}`} value={row.term} onChange={(event) => updateExtracted(index, { term: event.target.value })}/></td><td><input aria-label={`Course code for row ${index + 1}`} value={row.code} onChange={(event) => updateExtracted(index, { code: event.target.value })}/></td><td><input aria-label={`Course name for row ${index + 1}`} value={row.course} onChange={(event) => updateExtracted(index, { course: event.target.value })}/></td><td><input aria-label={`Credits for row ${index + 1}`} type="number" min="0.1" step="0.1" value={row.credits} onChange={(event) => updateExtracted(index, { credits: Number(event.target.value) })}/></td><td><input aria-label={`Grade for row ${index + 1}`} value={row.grade} onChange={(event) => updateExtracted(index, { grade: event.target.value })}/></td><td><input aria-label={`Grade points for row ${index + 1}`} type="number" min="0" step="0.01" value={row.points} onChange={(event) => updateExtracted(index, { points: Number(event.target.value) })}/></td><td><span className={`ai-confidence confidence-${row.confidence}`}>{row.confidence}</span></td><td><button className="ai-icon-button" onClick={() => setExtracted((current) => current.filter((_, position) => position !== index))} aria-label={`Remove extracted row ${index + 1}`}><Trash2 size={14}/></button></td></tr>)}</tbody></table></div><button className="button button-primary" onClick={confirmExtracted}><Check size={15}/> Confirm and save reviewed results</button></div>}
+        </div>}
+        {showManual && <form className="ai-manual-form" onSubmit={addManual}><div className="ai-panel-heading compact"><div><h3>Add one course</h3><p>Keep the grade and credit values consistent with your selected scale.</p></div><button type="button" className="icon-button" onClick={() => setShowManual(false)} aria-label="Close form"><X size={16}/></button></div><div className="ai-form-grid"><label className="ai-field"><span>Course title</span><input name="course" required maxLength={160} placeholder="e.g. Cell biology"/></label><label className="ai-field"><span>Course code</span><input name="code" maxLength={30} placeholder="e.g. BIO 204"/></label><label className="ai-field"><span>Term / semester</span><input name="term" required defaultValue={settings.currentSemester} maxLength={80}/></label><label className="ai-field"><span>Status</span><select name="status">{statuses.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label><label className="ai-field"><span>Credits</span><input name="credits" type="number" min="0.1" step="0.1" required/></label><label className="ai-field"><span>Grade</span><input name="grade" maxLength={12} placeholder="e.g. A-" required/></label><label className="ai-field"><span>Grade points (0–{settings.scaleMax})</span><input name="points" type="number" min="0" max={settings.scaleMax} step="0.01" placeholder="Optional if grade maps"/></label></div><div className="ai-form-foot"><small>Grade can map to points using the selected scheme. Confirm it matches your school rules.</small><button className="button button-primary"><Plus size={14}/> Save result</button></div></form>}
+        {combinedResults.length === 0 && !showImport && !showManual ? <div className="ai-empty"><div className="ai-empty-mark"><BookOpen size={19}/></div><div><strong>No results added</strong><p>Add a course result or upload a transcript to start your private record.</p></div><button className="button button-secondary" onClick={() => setShowImport(true)}><Upload size={14}/> Upload transcript</button></div> : <div className="ai-terms-list">{terms.slice().reverse().map((term) => <article className="ai-term-card" key={term.term}><div className="ai-term-card-heading"><div><h3>{term.term}</h3><span>{term.termCredits} included credits · {term.termQualityPoints.toFixed(2)} quality points</span></div><div><strong>GPA {term.termGpa?.toFixed(2) ?? "—"}</strong><small>CGPA {term.cumulativeGpa?.toFixed(2) ?? "—"}</small></div></div><div className="ai-table-scroll"><table className="ai-result-table"><thead><tr><th>Course</th><th>Credits</th><th>Grade</th><th>Points</th><th>Quality points</th><th>Status</th><th>Entry</th><th/></tr></thead><tbody>{term.courses.map((course) => <tr key={course.id} className={!course.includedInGpa ? "is-excluded" : ""}><td><strong>{course.course}</strong><small>{course.code || "No course code"}{course.exclusionReason ? ` · ${course.exclusionReason}` : ""}</small></td><td>{course.credits}</td><td>{course.grade}</td><td>{course.points.toFixed(2)}</td><td>{course.qualityPoints.toFixed(2)}</td><td><select aria-label={`Status for ${course.course}`} value={course.status ?? "completed"} disabled={course.source === "account"} onChange={(event) => patchResult(course.id, { status: event.target.value as CourseStatus })}>{statuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></td><td>{course.source === "account" ? <span className="ai-entry-badge">Saved to account · not verified</span> : course.verified ? <span className="ai-entry-badge">Reviewed by you</span> : <button className="ai-review-button" onClick={() => patchResult(course.id, { verified: true })}>Mark reviewed</button>}</td><td>{course.source === "account" ? <button className="ai-icon-button" onClick={() => void removeAccountResult(course.id)} aria-label={`Remove saved ${course.course}`}><Trash2 size={14}/></button> : <button className="ai-icon-button" onClick={() => removeResult(course.id)} aria-label={`Remove ${course.course}`}><Trash2 size={14}/></button>}</td></tr>)}</tbody></table></div></article>)}</div>}
+      </section>}
+
+      {tab === "Performance" && <section className="ai-panel" role="tabpanel"><div className="ai-panel-heading"><div><span className="panel-kicker">THE PATTERN IN YOUR RESULTS</span><h2>Performance over time</h2><p>Term GPAs and cumulative GPA use your selected repeat and grading rules.</p></div></div>{terms.length < 1 ? <div className="ai-empty"><div><strong>Add results to see a trend</strong><p>A chart appears when your record includes course results.</p></div><button className="button button-secondary" onClick={() => { setShowManual(true); setTab("My results"); }}>Add a result</button></div> : <><div className="ai-chart-grid"><article className="ai-chart-card"><h3>Term GPA and cumulative GPA</h3><div className="ai-chart"><ResponsiveContainer width="100%" height="100%"><LineChart data={terms} margin={{ top: 12, right: 12, bottom: 5, left: -16 }}><CartesianGrid strokeDasharray="3 3" stroke="#e8ece8"/><XAxis dataKey="term" tick={{ fontSize: 11 }} tickLine={false}/><YAxis domain={[0, settings.scaleMax]} tick={{ fontSize: 10 }} tickLine={false} axisLine={false}/><Tooltip formatter={(value) => Number(value).toFixed(2)} contentStyle={{ borderRadius: 8, borderColor: "#e2e9e2", fontSize: 12 }}/><Line type="monotone" dataKey="termGpa" name="Term GPA" stroke="#244f3b" strokeWidth={2.5} dot={{ r: 4 }}/><Line type="monotone" dataKey="cumulativeGpa" name="Cumulative GPA" stroke="#91ab97" strokeWidth={2.5} dot={{ r: 4 }}/></LineChart></ResponsiveContainer></div><p className="ai-chart-note">{terms.length > 1 ? `Your latest term is ${formatDelta(report.latestTermDelta).toLowerCase()}. Cumulative GPA changes more gradually because it includes every counted credit.` : "One term is recorded so far. Add another to compare how your results change."}</p></article><article className="ai-chart-card"><div className="ai-chart-heading"><h3>Course comparison</h3><label><span>Term</span><select value={selectedSummary?.term ?? ""} onChange={(event) => setSelectedTerm(event.target.value)}>{terms.map((term) => <option key={term.term}>{term.term}</option>)}</select></label></div><div className="ai-chart ai-course-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={(selectedSummary?.courses ?? []).filter((course) => course.includedInGpa)} layout="vertical" margin={{ top: 6, right: 20, bottom: 0, left: 12 }}><CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e8ece8"/><XAxis type="number" domain={[0, settings.scaleMax]} tick={{ fontSize: 10 }} tickLine={false}/><YAxis type="category" dataKey="course" width={95} tick={{ fontSize: 10 }} tickLine={false} axisLine={false}/><Tooltip formatter={(value) => Number(value).toFixed(2)} contentStyle={{ borderRadius: 8, borderColor: "#e2e9e2", fontSize: 12 }}/><Bar dataKey="points" name="Grade points" fill="#52785d" radius={[0, 4, 4, 0]}/></BarChart></ResponsiveContainer></div><p className="ai-chart-note">This compares the grade points entered for each included course in the selected term.</p></article></div><div className="ai-performance-callout">{report.latestTermDelta !== null ? <>{report.latestTermDelta >= 0 ? <ArrowUpRight size={17}/> : <ArrowDownRight size={17}/>} <span>Most recent term changed by <strong>{report.latestTermDelta > 0 ? "+" : ""}{report.latestTermDelta.toFixed(2)}</strong> GPA points. A term-to-term change is a description of recorded grades, not a prediction.</span></> : <><ShieldCheck size={17}/><span>Term comparisons need at least two terms with graded courses.</span></>}</div></>}</section>}
+
+      {tab === "Predictions" && <section className="ai-panel" role="tabpanel"><div className="ai-panel-heading"><div><span className="panel-kicker">TEST A POSSIBILITY</span><h2>Plan toward a target</h2><p>These are hypothetical calculations, not promises about future results.</p></div></div><div className="ai-prediction-grid"><article className="ai-subpanel"><h3>Average needed to reach a CGPA goal</h3>{report.cgpa === null ? <p>Add at least one course result before using this calculation.</p> : <><div className="ai-form-grid"><label className="ai-field"><span>Target CGPA</span><input type="number" min="0" max={settings.scaleMax} step="0.01" value={target !== "" ? target : settings.targetCgpa ?? ""} onChange={(event) => { setTarget(event.target.value); updateSettings({ targetCgpa: event.target.value ? Number(event.target.value) : null }); }} placeholder="Set a target"/></label><label className="ai-field"><span>Credits remaining</span><input type="number" min="0.1" step="0.1" value={remainingCredits} onChange={(event) => setRemainingCredits(event.target.value)} placeholder="e.g. 30"/></label></div>{required !== null && <div className={`ai-prediction-result ${feasible === false ? "is-unlikely" : ""}`}><span>Required average over remaining credits</span><strong>{required.toFixed(2)} / {settings.scaleMax}</strong><small>{required <= 0 ? "Your current average is already above this target under the assumptions entered." : feasible === null ? "Add a target and remaining credits." : feasible ? "Within the maximum on your selected scale." : "Above the maximum on your selected scale. Try another target or credit assumption."}</small></div>}</>}</article><article className="ai-subpanel"><div className="ai-subpanel-heading"><div><h3>Future-term simulator</h3><p>Compare a possible set of courses and grades.</p></div><span className="ai-simulation-label">Hypothetical</span></div>{scenario.map((course) => <div className="ai-scenario-row" key={course.id}><input aria-label="Course name" value={course.name} onChange={(event) => updateScenario(course.id, { name: event.target.value })} placeholder="Course name"/><input aria-label="Credits" type="number" min="0.1" step="0.1" value={course.credits} onChange={(event) => updateScenario(course.id, { credits: Number(event.target.value) })}/><input aria-label="Expected grade points" type="number" min="0" max={settings.scaleMax} step="0.01" value={course.points ?? ""} onChange={(event) => updateScenario(course.id, { points: event.target.value === "" ? null : Number(event.target.value) })}/><button className="ai-icon-button" onClick={() => setScenario((items) => items.filter((item) => item.id !== course.id))} aria-label="Remove simulated course"><Trash2 size={14}/></button></div>)}<button className="button button-secondary" onClick={addScenario}><Plus size={14}/> Add a future course</button>{projectedCgpa !== null && <div className="ai-prediction-result"><span>Projected CGPA if these assumptions happen</span><strong>{projectedCgpa.toFixed(2)} / {settings.scaleMax}</strong><small>{report.totalCredits} current credits plus {scenarioCredits} simulated credits at {futureGpa?.toFixed(2)} average.</small></div>}<small className="ai-assumption-note">Assumes the same grading scale and credit-weighted calculation. Repeat, resit, and institution-specific rules may change the result.</small></article></div></section>}
+
+      {tab === "Improvement plan" && <section className="ai-panel" role="tabpanel"><div className="ai-panel-heading"><div><span className="panel-kicker">SMALL, PRACTICAL NEXT STEPS</span><h2>Study focus</h2><p>Suggestions are based on your entered credits and grades. They are study prompts, not academic guarantees.</p></div></div>{report.recommendations.length ? <div className="ai-recommendations">{report.recommendations.map((item, index) => <article className="ai-recommendation" key={item.id}><span className="ai-recommendation-index">{String(index + 1).padStart(2, "0")}</span><div><span className={`ai-priority priority-${item.priority}`}>{item.priority} priority</span><h3>{item.title}</h3><p>{item.detail}</p><small>Evidence: {item.evidence}</small></div><button className="button button-secondary" onClick={() => onCreateTask(item.title, item.courseTitle ?? "")}><Plus size={14}/> Add to planner</button></article>)}</div> : <div className="ai-empty"><div className="ai-empty-mark"><BookOpen size={19}/></div><div><strong>Add course results to build a study focus</strong><p>Colosseum will use your own grades, credits, and term history to suggest a few next steps.</p></div><button className="button button-secondary" onClick={() => { setShowManual(true); setTab("My results"); }}>Add a result</button></div>}</section>}
+
+      {tab === "Settings" && <section className="ai-panel" role="tabpanel"><div className="ai-panel-heading"><div><span className="panel-kicker">MAKE THE ESTIMATE FIT YOUR SCHOOL</span><h2>Grading settings</h2><p>Check your transcript or school handbook before choosing a grading rule.</p></div><Settings2 size={19}/></div><div className="ai-settings-grid"><label className="ai-field"><span>Grade scale</span><select value={settings.schemeId} onChange={(event) => { const scheme = GRADING_SCHEMES.find((item) => item.id === event.target.value); if (scheme) updateSettings({ schemeId: scheme.id, scaleMax: scheme.scaleMax, customGrades: scheme.id === "custom" ? [] : undefined }); setCustomGradeRows(scheme?.id === "custom" ? (settings.customGrades ?? []) : []); }}>{GRADING_SCHEMES.map((scheme) => <option key={scheme.id} value={scheme.id}>{scheme.name}</option>)}</select></label>{settings.schemeId === "custom" && <label className="ai-field"><span>Maximum grade points</span><input type="number" min="0.1" max="1000" step="0.1" value={settings.scaleMax} onChange={(event) => updateSettings({ scaleMax: Number(event.target.value) || 4 })}/></label>}<label className="ai-field"><span>Repeated course rule</span><select value={settings.repeatPolicy} onChange={(event) => updateSettings({ repeatPolicy: event.target.value as AcademicSettings["repeatPolicy"] })}><option value="latest_only">Latest attempt counts</option><option value="highest_only">Highest attempt counts</option><option value="all_attempts">Count every attempt</option></select></label><label className="ai-field"><span>Current semester</span><input value={settings.currentSemester} maxLength={80} onChange={(event) => updateSettings({ currentSemester: event.target.value })} placeholder="e.g. Spring 2027"/></label><label className="ai-field"><span>Target CGPA</span><input type="number" min="0" max={settings.scaleMax} step="0.01" value={settings.targetCgpa ?? ""} onChange={(event) => updateSettings({ targetCgpa: event.target.value ? Number(event.target.value) : null })} placeholder="Optional goal"/></label></div>{settings.schemeId === "custom" && <div className="ai-custom-grades"><div className="ai-subpanel-heading"><div><h3>Custom grade map</h3><p>Add the grade labels your institution uses.</p></div><button className="button button-secondary" onClick={() => setCustomGradeRows((rows) => [...rows, { label: "", points: 0 }])}><Plus size={13}/> Add grade</button></div>{customGradeRows.map((row, index) => <div className="ai-scenario-row" key={index}><input aria-label="Grade label" value={row.label} maxLength={12} placeholder="e.g. A+" onChange={(event) => { const rows = [...customGradeRows]; rows[index] = { ...row, label: event.target.value }; setCustomGradeRows(rows); updateSettings({ customGrades: rows }); }}/><input aria-label="Grade point value" type="number" min="0" max={settings.scaleMax} step="0.01" value={row.points} onChange={(event) => { const rows = [...customGradeRows]; rows[index] = { ...row, points: Number(event.target.value) }; setCustomGradeRows(rows); updateSettings({ customGrades: rows }); }}/><button className="ai-icon-button" onClick={() => { const rows = customGradeRows.filter((_, i) => i !== index); setCustomGradeRows(rows); updateSettings({ customGrades: rows }); }} aria-label="Remove custom grade"><Trash2 size={14}/></button></div>)}</div>}<div className="ai-settings-note"><ShieldCheck size={16}/><span>These settings and course results are stored in this browser only. The grading scale changes how entries are interpreted; it doesn’t convert points you already entered.</span></div><button className="button button-secondary" onClick={() => { onChange(results, DEFAULT_ACADEMIC_SETTINGS); setNotice("Academic settings restored to the default 4.0 scale."); }}>Restore defaults</button></section>}
+    </div>
+  );
+}
