@@ -10,6 +10,7 @@ import "./academic-intelligence.css";
 export const metadata: Metadata = {
   title: "Colosseum — Academic workspace",
   description: "Study groups, course materials, and private academic tracking in one workspace.",
+  icons: { icon: "/colosseum-mark.png", shortcut: "/colosseum-mark.png" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

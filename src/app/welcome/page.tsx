@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowRight, BookOpen, ChartNoAxesCombined, ShieldCheck, UsersRound } from "lucide-react";
 
 const pillars = [
@@ -23,9 +24,8 @@ export default function WelcomePage() {
   return (
     <main className="welcome-page">
       <nav className="welcome-nav">
-        <Link href="/welcome" className="welcome-brand">
-          <span className="brand-mark">C</span>
-          <span>colosseum</span>
+        <Link href="/welcome" className="welcome-brand" aria-label="Colosseum home">
+          <Image src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
         </Link>
         <div className="welcome-nav-actions">
           <Link className="welcome-nav-link" href="/login">

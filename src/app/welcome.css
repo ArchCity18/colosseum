@@ -27,6 +27,8 @@
   letter-spacing: -0.02em;
 }
 
+.welcome-brand img { display: block; width: min(196px, 44vw); height: auto; }
+
 .welcome-nav-actions {
   display: flex;
   align-items: center;

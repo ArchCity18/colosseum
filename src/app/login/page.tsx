@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { FormEvent, Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -200,9 +201,8 @@ function LoginForm() {
 
       <div className="auth-layout">
         <aside className="auth-story">
-          <Link href="/" className="auth-brand">
-            <span className="brand-mark">C</span>
-            <span>colosseum</span>
+          <Link href="/" className="auth-brand" aria-label="Colosseum home">
+            <Image src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
           </Link>
           <div className="auth-story-copy">
             <h2>Study groups, coursework, and grades in one workspace.</h2>
@@ -218,8 +218,7 @@ function LoginForm() {
 
         <div className="auth-card-premium">
           <div className="auth-mobile-brand">
-            <span className="brand-mark">C</span>
-            <span>colosseum</span>
+            <Image src="/colosseum-logo.png" width={1265} height={304} alt="Colosseum — Learn, Collaborate, Excel" />
           </div>
           <h1>{copy.title}</h1>
           <p>{copy.description}</p>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -191,9 +192,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
-          <Link href="/" className="brand-home">
-            <div className="brand-mark">C</div>
-            <span className="brand-name">colosseum</span>
+          <Link href="/" className="brand-home" aria-label="Colosseum home">
+            <Image className="brand-wordmark" src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
+            <Image className="brand-symbol" src="/colosseum-mark.png" width={389} height={292} alt="" />
           </Link>
           <button
             className="mobile-close icon-button"

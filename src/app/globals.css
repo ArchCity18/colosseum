@@ -121,6 +121,11 @@ summary:focus-visible {
   color: var(--ink);
 }
 
+.brand-wordmark { display: block; width: min(100%, 220px); height: auto; }
+.brand-symbol { display: none; width: 34px; height: 34px; object-fit: contain; }
+:root[data-theme="dark"] .brand-wordmark,
+:root[data-theme="dark"] .brand-symbol { filter: brightness(0) invert(1); }
+
 .brand-mark {
   width: 28px;
   height: 28px;
@@ -574,6 +579,7 @@ summary:focus-visible {
 }
 
 .sidebar-collapsed .brand-name,
+.sidebar-collapsed .brand-wordmark,
 .sidebar-collapsed .nav-heading,
 .sidebar-collapsed .nav-item span,
 .sidebar-collapsed .sidebar-create span,
@@ -581,6 +587,8 @@ summary:focus-visible {
 .sidebar-collapsed .profile-button svg:last-child {
   display: none;
 }
+
+.sidebar-collapsed .brand-symbol { display: block; }
 
 .sidebar-collapsed .nav-item,
 .sidebar-collapsed .profile-button {
