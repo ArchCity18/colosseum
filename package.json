@@ -10,6 +10,9 @@
     "typecheck": "tsc --noEmit",
     "check:academic": "tsx src/lib/academic.check.ts"
   },
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "dependencies": {
     "@google/genai": "2.8.0",
     "@supabase/ssr": "0.8.0",

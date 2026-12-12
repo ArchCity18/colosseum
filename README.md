@@ -62,6 +62,16 @@ Admin role changes are managed through Supabase SQL Editor; there is no public a
 
 Without Supabase credentials, sign-in cannot complete and protected workspace routes redirect to `/login`. Google sign-in also needs the provider setup described above. Gemini features require a valid server-only API key. Chat sends the conversation text; PDF study-set generation sends the selected PDF to Google only after the user requests it. Neither feature reads academic records. Apply suitable usage limits to your Gemini API key in its provider settings before sharing a deployment widely.
 
+## Deploy to Render
+
+Colosseum is a full-stack Next.js application, so deploy it as a **Render Web Service** (Node runtime), not a static site. The root `render.yaml` Blueprint configures the build, start command, Frankfurt region, `/welcome` health check, and automatic deployment from `main`. It prompts for the Supabase URL, Supabase anon key, and optional Gemini key. The service does not need `SUPABASE_SERVICE_ROLE_KEY`.
+
+To create the service, connect `ArchCity18/colosseum` in the Render dashboard and choose **New → Blueprint**, then select the repository and confirm the Blueprint settings. Add the prompted environment values, leave the Gemini key blank if you do not use Gemini features, and deploy. The first successful deploy will show the app's `onrender.com` URL.
+
+Before inviting students, update Supabase **Authentication → URL Configuration**: set the Site URL to the Render production URL and add `https://YOUR-RENDER-SERVICE.onrender.com/auth/callback` to Redirect URLs. Keep the existing Google OAuth provider callback URI as the Supabase callback (`https://YOUR-PROJECT.supabase.co/auth/v1/callback`); in Google Auth Platform, add the Render origin under Authorized JavaScript origins, and do not replace the Supabase callback with the app callback. For local development, retain `http://localhost:3000/auth/callback` in Supabase Redirect URLs.
+
+The Blueprint currently selects Render's Free web-service plan, which is intended for testing and hobby use: Render may spin it down after 15 minutes idle, and waking it can take about a minute. Supabase remains the app's persistent database and storage; do not store user uploads on the Render filesystem. See [Render's free-service limits](https://render.com/docs/free).
+
 ## Build sequence
 
 1. Foundation and environment configuration.
