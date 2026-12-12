@@ -33,6 +33,8 @@ This workspace contains a dashboard shell, Supabase clients, database/security m
 - `supabase/migrations/0007_group_creator_admin_upsert.sql` makes group creation compatible with the creator-admin trigger by safely reusing the creator membership.
 - `supabase/migrations/0008_schema_audit_fixes.sql` allows group deletion cascades, prevents quiz answer-key reads through the client, and disables message updates until an authorized edit workflow exists.
 - `supabase/migrations/0012_ai_request_limits.sql` adds private, atomic hourly usage counters for the assistant (40), textbook PDF generation (5), and transcript extraction (8) per account. Counters are unavailable to direct table access; the signed-in RPC applies the fixed quotas.
+- `supabase/migrations/0013_sql_execution_hardening.sql` removes schema object creation from API roles and pins the privileged group RPC search paths to trusted schemas before `pg_temp`.
+- Database reads and writes in application code use Supabase's parameterized query builder or fixed RPC names and typed arguments. Do not add string-built SQL or accept client-provided table, column, or SQL fragments.
 - Older groups made before live group rooms were added remain in the browser-only workspace and do not sync into Supabase. Tasks, courses, resource listings, flashcards, quizzes, and manually entered academic results still use browser storage. The Supabase service-role key is not used; normal student requests use the signed-in user's session and database policies.
 - `supabase/migrations/` defines the database schema and row-level security policies. Apply and review these against a Supabase project before treating the database workflows as production-ready.
 
