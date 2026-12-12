@@ -2,6 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { consumeAiRequest } from "@/lib/ai-rate-limit";
 
 export const runtime = "nodejs";
 const GEMINI_TIMEOUT_MS = 25_000;
@@ -29,6 +30,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Please sign in again to use the study assistant." }, { status: 401 });
   }
 
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (contentLength > 64 * 1024) return NextResponse.json({ error: "That conversation is too large. Start a shorter chat." }, { status: 413 });
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "The study assistant is not configured yet." }, { status: 503 });
 
@@ -46,6 +50,10 @@ export async function POST(request: NextRequest) {
   if (messages.at(-1)?.role !== "user" || messages.filter((item) => item.role === "user").length < messages.filter((item) => item.role === "model").length || messages.reduce((sum, item) => sum + item.content.length, 0) > 12000) {
     return NextResponse.json({ error: "Please send a new question with a shorter conversation." }, { status: 400 });
   }
+
+  const limit = await consumeAiRequest(supabase, "assistant");
+  if (limit === "unavailable") return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
+  if (limit === "limited") return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
 
   try {
     const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });

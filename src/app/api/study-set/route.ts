@@ -2,6 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
+import { consumeAiRequest } from "@/lib/ai-rate-limit";
 
 export const runtime = "nodejs";
 
@@ -51,6 +52,9 @@ export async function POST(request: NextRequest) {
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData.user) return NextResponse.json({ error: "Please sign in again to create a study set." }, { status: 401 });
 
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (contentLength > 8 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
+
   let body: unknown;
   try {
     body = await request.json();
@@ -69,6 +73,10 @@ export async function POST(request: NextRequest) {
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "The study assistant is not configured yet." }, { status: 503 });
+
+  const limit = await consumeAiRequest(supabase, "textbook_pdf");
+  if (limit === "unavailable") return NextResponse.json({ error: "PDF study tools are temporarily unavailable. Please try again shortly." }, { status: 503 });
+  if (limit === "limited") return NextResponse.json({ error: "You’ve reached the PDF study tool’s hourly limit. Please try again later." }, { status: 429 });
 
   const { data: pdf, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
   if (downloadError || !pdf) {

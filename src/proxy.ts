@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const publicPaths = new Set(["/login", "/auth/callback", "/mfa", "/welcome"]);
+const publicPaths = new Set(["/login", "/auth/callback", "/mfa", "/welcome", "/privacy"]);
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

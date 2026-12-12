@@ -100,6 +100,7 @@ export default function WelcomePage() {
 
       <footer className="welcome-footer">
         <span>Colosseum</span>
+        <Link href="/privacy">Privacy</Link>
         <Link href="/login?mode=signup">
           Create an account <ArrowRight size={14} />
         </Link>

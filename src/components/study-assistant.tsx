@@ -92,6 +92,6 @@ export function StudyAssistant() {
       <textarea aria-label="Your question" placeholder="Ask a question or describe what you’re studying…" rows={2} maxLength={3000} value={draft} onChange={(event) => setDraft(event.target.value)} disabled={loading}/>
       <div><span>{draft.length}/3000</span><button type="submit" aria-label="Send message" disabled={loading || !draft.trim()}><ArrowUp size={16}/></button></div>
     </form>
-    <p className="assistant-privacy">Your message is sent to Google Gemini to generate a reply. It isn’t saved as a Gemini conversation. Don’t include private grades, contact details, or other sensitive information.</p>
+    <p className="assistant-privacy">Your message is sent to Google Gemini to generate a reply. Colosseum doesn’t save it as a Gemini conversation, but Google may retain API prompts for abuse monitoring; product improvement data use depends on the API project’s free or paid tier. Don’t include private grades, contact details, or other sensitive information. <a href="/privacy">Privacy details</a></p>
   </section>;
 }

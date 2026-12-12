@@ -400,7 +400,7 @@ function LoginForm() {
             <span>·</span>
             <Link href="/help">Help</Link>
             <span>·</span>
-            <Link href="/settings">Privacy</Link>
+            <Link href="/privacy">Privacy</Link>
           </div>
         </div>
       </div>

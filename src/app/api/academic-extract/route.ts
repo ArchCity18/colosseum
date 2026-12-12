@@ -2,6 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { consumeAiRequest } from "@/lib/ai-rate-limit";
 
 export const runtime = "nodejs";
 
@@ -200,8 +201,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const limit = await consumeAiRequest(supabase, "transcript_extract");
+  if (limit === "unavailable") return NextResponse.json({ error: "Transcript extraction is temporarily unavailable. Please try again shortly." }, { status: 503 });
+  if (limit === "limited") return NextResponse.json({ error: "You’ve reached the transcript extraction hourly limit. Please try again later." }, { status: 429 });
+
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 45_000 } });
     const contents: Array<string | { inlineData: { data: string; mimeType: string } }> = [
       `Extract academic course results from this student transcript. Return JSON matching the schema.
 For each course:

@@ -176,7 +176,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }
 
-  if (pathname === "/login" || pathname === "/mfa" || pathname === "/welcome") {
+  if (pathname === "/login" || pathname === "/mfa" || pathname === "/welcome" || pathname === "/privacy") {
     return <main className="auth-app-shell">{children}</main>;
   }
 
@@ -431,6 +431,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div>
               <Link href="/settings">Settings</Link>
               <Link href="/help">Help</Link>
+              <Link href="/privacy">Privacy</Link>
             </div>
           </footer>
         </div>

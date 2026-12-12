@@ -1,0 +1,15 @@
+.privacy-page{min-height:100vh;padding:34px 22px 64px;background:var(--bg);color:var(--ink)}
+.privacy-content{max-width:790px;margin:0 auto}
+.privacy-back{display:inline-flex;align-items:center;gap:8px;color:var(--muted);text-decoration:none;font-size:13px}
+.privacy-back:hover,.privacy-content a:hover{color:var(--green)}
+.privacy-heading-icon{display:grid;place-items:center;width:44px;height:44px;margin-top:46px;border-radius:11px;background:var(--green-soft);color:var(--green)}
+.privacy-eyebrow{margin:22px 0 8px;color:var(--green);font-size:11px;font-weight:700;letter-spacing:.12em}
+.privacy-content h1{margin:0;color:var(--ink);font-size:clamp(32px,5vw,46px);line-height:1.1;letter-spacing:-.04em}
+.privacy-lede{max-width:650px;margin:15px 0 35px;color:var(--muted);font-size:15px;line-height:1.75}
+.privacy-content section{padding:23px 0;border-top:1px solid var(--line)}
+.privacy-content section h2{margin:0 0 10px;color:var(--ink);font-size:18px;letter-spacing:-.02em}
+.privacy-content section p{margin:9px 0;color:var(--ink-secondary);font-size:14px;line-height:1.8}
+.privacy-content section a{color:var(--green);text-underline-offset:3px}
+.privacy-actions{display:flex;gap:18px;padding-top:22px;border-top:1px solid var(--line)}
+.privacy-actions a{color:var(--green);font-size:13px;font-weight:650;text-decoration:none}
+@media(max-width:560px){.privacy-page{padding:24px 20px 44px}.privacy-heading-icon{margin-top:35px}.privacy-lede{font-size:14px}.privacy-content section p{font-size:13px}}
