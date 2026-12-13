@@ -1,0 +1,353 @@
+/* Phone-first finishing layer for the shared workspace shell. */
+html,
+body {
+  min-width: 320px;
+  overflow-x: clip;
+}
+
+.main-area,
+.page-content,
+.section-page {
+  min-width: 0;
+}
+
+.mobile-tabbar {
+  display: none;
+}
+
+.mobile-brand {
+  display: none;
+}
+
+@media (min-width: 791px) and (max-width: 1120px) {
+  .sidebar {
+    width: 208px;
+  }
+
+  .main-area {
+    margin-left: 208px;
+    width: calc(100% - 208px);
+  }
+
+  .topbar,
+  .page-content {
+    padding-left: 22px;
+    padding-right: 22px;
+  }
+
+  .topbar-search {
+    width: min(240px, 24vw);
+  }
+}
+
+@media (max-width: 790px) {
+  .app-shell {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  .mobile-nav-trigger {
+    top: 8px;
+    left: 10px;
+    width: 42px;
+    height: 42px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    box-shadow: var(--shadow-sm);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .sidebar {
+    width: min(310px, calc(100vw - 54px));
+    padding-left: 14px;
+    padding-right: 14px;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .side-nav {
+    overscroll-behavior: contain;
+  }
+
+  .nav-item {
+    min-height: 46px;
+    font-size: 14px;
+  }
+
+  .main-area {
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  .topbar {
+    height: 60px;
+    padding: 0 12px 0 62px;
+    gap: 8px;
+  }
+
+  .topbar-left {
+    flex: 1;
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .mobile-brand {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 27px;
+    height: 30px;
+  }
+
+  .mobile-brand img {
+    display: block;
+    width: 27px;
+    height: 25px;
+    object-fit: contain;
+  }
+
+  .breadcrumb {
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .breadcrumb strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-actions {
+    flex: none;
+    gap: 2px;
+  }
+
+  .topbar-actions > .icon-button,
+  .topbar-menu summary {
+    width: 40px;
+    height: 40px;
+  }
+
+  .page-content {
+    padding: 20px 18px calc(104px + env(safe-area-inset-bottom));
+  }
+
+  .mobile-tabbar {
+    position: fixed;
+    z-index: 3;
+    inset: auto 0 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
+    box-shadow: 0 -8px 24px rgb(25 45 32 / 6%);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+
+  .mobile-tab {
+    min-width: 0;
+    min-height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 4px;
+    border-radius: 10px;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 10px;
+    font-weight: 550;
+    letter-spacing: .01em;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-tab.is-active {
+    background: var(--green-soft);
+    color: var(--green);
+  }
+
+  .mobile-tab:active {
+    transform: scale(.97);
+  }
+
+  .page-footer {
+    margin-top: 18px;
+  }
+
+  .group-chat-panel {
+    min-height: min(640px, calc(100dvh - 245px));
+  }
+
+  .group-chat-feed {
+    min-height: 260px;
+    max-height: max(260px, calc(100dvh - 430px));
+    overscroll-behavior: contain;
+  }
+}
+
+@media (max-width: 540px) {
+  .topbar {
+    height: 56px;
+    padding-right: 8px;
+  }
+
+  .breadcrumb a,
+  .crumb-sep {
+    display: none;
+  }
+
+  .breadcrumb {
+    font-size: 13px;
+    flex: 1;
+  }
+
+  .topbar-actions > .icon-button,
+  .topbar-menu summary {
+    width: 36px;
+    height: 40px;
+  }
+
+  .topbar-search {
+    width: 36px;
+    height: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .topbar-search:focus-within {
+    position: fixed;
+    z-index: 10;
+    top: 7px;
+    left: 58px;
+    right: 8px;
+    width: auto;
+    height: 42px;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
+  }
+
+  .page-content {
+    padding: 17px 14px calc(102px + env(safe-area-inset-bottom));
+  }
+
+  .dashboard-header {
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .dashboard-header h1 {
+    font-size: clamp(22px, 6vw, 27px);
+    line-height: 1.2;
+  }
+
+  .dashboard-date {
+    font-size: 12px;
+  }
+
+  .section-heading {
+    gap: 10px;
+  }
+
+  .section-heading h1 {
+    font-size: 22px;
+  }
+
+  .section-description {
+    margin-top: 7px;
+    margin-bottom: 16px;
+    font-size: 13px;
+  }
+
+  .workspace-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .workspace-toolbar > .button,
+  .section-heading-actions > .button {
+    min-height: 42px;
+  }
+
+  .item-card,
+  .panel {
+    border-radius: 10px;
+  }
+
+  .workflow-modal {
+    width: 100%;
+    max-height: calc(100dvh - 24px);
+    padding: 17px;
+    border-radius: 14px;
+  }
+
+  .workflow-field input,
+  .workflow-field select,
+  .workflow-field textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .workflow-field textarea {
+    min-height: 96px;
+  }
+
+  .group-chat-panel {
+    min-height: min(600px, calc(100dvh - 205px));
+    border-radius: 11px;
+  }
+
+  .group-chat-feed {
+    min-height: 240px;
+    max-height: max(240px, calc(100dvh - 405px));
+    padding: 14px 10px;
+  }
+
+  .group-composer {
+    margin: 0 6px 6px;
+    padding: 8px;
+  }
+
+  .group-composer textarea {
+    min-height: 76px;
+    font-size: 16px;
+  }
+
+  .group-composer button,
+  .group-attach-button {
+    min-width: 42px;
+    min-height: 42px;
+  }
+
+  .group-message {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 370px) {
+  .topbar-actions > .icon-button,
+  .topbar-menu summary {
+    width: 33px;
+  }
+
+  .page-content {
+    padding-right: 11px;
+    padding-left: 11px;
+  }
+
+  .mobile-tab {
+    font-size: 9px;
+  }
+
+  .mobile-tabbar {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-tab:active {
+    transform: none;
+  }
+}

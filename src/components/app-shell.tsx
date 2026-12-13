@@ -148,6 +148,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (event.key === "Escape") {
         setQuickOpen(false);
         setProfileOpen(false);
+        setMenuOpen(false);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -184,13 +185,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <main className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <button
         className="mobile-nav-trigger"
-        aria-label="Open navigation"
-        onClick={() => setMenuOpen(true)}
+        aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+        aria-controls="app-sidebar"
+        aria-expanded={menuOpen}
+        onClick={() => setMenuOpen((open) => !open)}
       >
         <Menu size={18} />
       </button>
 
-      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
+      <aside id="app-sidebar" className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
           <Link href="/" className="brand-home" aria-label="Colosseum home">
             <Image className="brand-wordmark" src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
@@ -348,6 +351,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <section className="main-area">
         <header className="topbar">
           <div className="topbar-left">
+            <Link href="/" className="mobile-brand" aria-label="Colosseum home">
+              <Image src="/colosseum-mark.png" width={389} height={292} alt="" />
+            </Link>
             <button
               className="icon-button collapse-toggle"
               aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -436,6 +442,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </footer>
         </div>
       </section>
+
+      <nav className="mobile-tabbar" aria-label="Primary navigation">
+        {[
+          { label: "Home", href: "/", icon: LayoutDashboard },
+          { label: "Groups", href: "/groups", icon: UsersRound },
+          { label: "Courses", href: "/courses", icon: BookOpen },
+          { label: "Academic", href: "/academic", icon: ChartNoAxesCombined },
+        ].map(({ label, href, icon: Icon }) => {
+          const selected = href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+          return (
+            <Link key={href} href={href} className={`mobile-tab ${selected ? "is-active" : ""}`} aria-current={selected ? "page" : undefined}>
+              <Icon size={19} strokeWidth={selected ? 2.2 : 1.8} />
+              <span>{label}</span>
+            </Link>
+          );
+        })}
+      </nav>
     </main>
   );
 }
