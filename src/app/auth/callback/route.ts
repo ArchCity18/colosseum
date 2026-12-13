@@ -11,16 +11,9 @@ export async function GET(request: NextRequest) {
   const code=requestUrl.searchParams.get("code");
   const next=safeNextPath(requestUrl.searchParams.get("next"));
   const hasNext=requestUrl.searchParams.has("next");
-  const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL;
-  let baseUrl = requestUrl.origin;
-  if (configuredAppUrl) {
-    try {
-      const parsedAppUrl = new URL(configuredAppUrl);
-      if (parsedAppUrl.protocol === "https:" || parsedAppUrl.hostname === "localhost") baseUrl = parsedAppUrl.origin;
-    } catch {
-      // Use the incoming request origin when the optional deployment URL is invalid.
-    }
-  }
+  // The callback request's origin is the public host that initiated OAuth.
+  // Avoid redirecting users to a stale NEXT_PUBLIC_APP_URL from a build env.
+  const baseUrl = requestUrl.origin;
   const cookieStore=await cookies();
   const projectUrl=process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

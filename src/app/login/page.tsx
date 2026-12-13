@@ -19,15 +19,9 @@ import {
 type Mode = "signin" | "signup" | "reset" | "new-password";
 
 function getAppOrigin() {
-  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configuredOrigin) {
-    try {
-      const parsed = new URL(configuredOrigin);
-      if (parsed.protocol === "https:" || parsed.hostname === "localhost") return parsed.origin;
-    } catch {
-      // Fall back to the origin serving the page if the optional setting is malformed.
-    }
-  }
+  // Use the origin the student is actually visiting. NEXT_PUBLIC_* values are
+  // baked into the client bundle at build time and can accidentally point users
+  // to a developer's localhost URL in production.
   return window.location.origin;
 }
 
