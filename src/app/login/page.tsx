@@ -18,11 +18,26 @@ import {
 
 type Mode = "signin" | "signup" | "reset" | "new-password";
 
+const PRODUCTION_APP_ORIGIN = "https://colosseum-mrle.onrender.com";
+
 function getAppOrigin() {
-  // Use the origin the student is actually visiting. NEXT_PUBLIC_* values are
-  // baked into the client bundle at build time and can accidentally point users
-  // to a developer's localhost URL in production.
-  return window.location.origin;
+  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configuredOrigin) {
+    try {
+      const parsed = new URL(configuredOrigin);
+      if (parsed.protocol === "https:" && !isLocalHostname(parsed.hostname)) return parsed.origin;
+    } catch {
+      // Ignore malformed or local deployment values.
+    }
+  }
+
+  const current = new URL(window.location.origin);
+  if (isLocalHostname(current.hostname)) return current.origin;
+  return PRODUCTION_APP_ORIGIN;
+}
+
+function isLocalHostname(hostname: string) {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname.endsWith(".localhost");
 }
 
 export default function LoginPage() {
