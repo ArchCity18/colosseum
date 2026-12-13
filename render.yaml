@@ -9,6 +9,8 @@ services:
     healthCheckPath: /welcome
     autoDeployTrigger: commit
     envVars:
+      - key: NEXT_PUBLIC_APP_URL
+        value: https://colosseum-mrle.onrender.com
       - key: NEXT_PUBLIC_SUPABASE_URL
         sync: false
       - key: NEXT_PUBLIC_SUPABASE_ANON_KEY

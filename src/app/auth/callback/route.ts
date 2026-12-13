@@ -11,7 +11,16 @@ export async function GET(request: NextRequest) {
   const code=requestUrl.searchParams.get("code");
   const next=safeNextPath(requestUrl.searchParams.get("next"));
   const hasNext=requestUrl.searchParams.has("next");
-  const baseUrl=requestUrl.origin;
+  const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+  let baseUrl = requestUrl.origin;
+  if (configuredAppUrl) {
+    try {
+      const parsedAppUrl = new URL(configuredAppUrl);
+      if (parsedAppUrl.protocol === "https:" || parsedAppUrl.hostname === "localhost") baseUrl = parsedAppUrl.origin;
+    } catch {
+      // Use the incoming request origin when the optional deployment URL is invalid.
+    }
+  }
   const cookieStore=await cookies();
   const projectUrl=process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

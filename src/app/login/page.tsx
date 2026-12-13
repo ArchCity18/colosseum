@@ -18,6 +18,19 @@ import {
 
 type Mode = "signin" | "signup" | "reset" | "new-password";
 
+function getAppOrigin() {
+  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configuredOrigin) {
+    try {
+      const parsed = new URL(configuredOrigin);
+      if (parsed.protocol === "https:" || parsed.hostname === "localhost") return parsed.origin;
+    } catch {
+      // Fall back to the origin serving the page if the optional setting is malformed.
+    }
+  }
+  return window.location.origin;
+}
+
 export default function LoginPage() {
   return (
     <Suspense
@@ -82,7 +95,7 @@ function LoginForm() {
       setBusy(false);
       return;
     }
-    const callbackUrl = `${window.location.origin}/auth/callback`;
+    const callbackUrl = `${getAppOrigin()}/auth/callback`;
     try {
       if (mode === "signin") {
         const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
@@ -154,7 +167,7 @@ function LoginForm() {
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}/auth/callback?next=%2F` },
+        options: { redirectTo: `${getAppOrigin()}/auth/callback?next=%2F` },
       });
       if (error) {
         show("Google sign-in could not start. Check your Supabase Auth configuration.", "error");
