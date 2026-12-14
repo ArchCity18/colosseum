@@ -1,10 +1,13 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { getRequestAppOrigin } from "@/lib/app-origin";
 
 const publicPaths = new Set(["/login", "/auth/callback", "/mfa", "/welcome", "/privacy"]);
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const appOrigin = getRequestAppOrigin(new URL(request.url));
+  const redirectTo = (path: string) => NextResponse.redirect(new URL(path, appOrigin));
   if (pathname === "/auth/callback") return NextResponse.next();
   const isPublic = publicPaths.has(pathname);
   const projectUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -12,8 +15,8 @@ export async function proxy(request: NextRequest) {
 
   if (!projectUrl || !anonKey) {
     if (isPublic) return NextResponse.next();
-    if (pathname === "/") return NextResponse.redirect(new URL("/welcome", request.url));
-    return NextResponse.redirect(new URL("/login", request.url));
+    if (pathname === "/") return redirectTo("/welcome");
+    return redirectTo("/login");
   }
 
   let response = NextResponse.next({ request });
@@ -36,33 +39,33 @@ export async function proxy(request: NextRequest) {
     : { data: null };
   const needsMfa = assurance?.currentLevel === "aal1" && assurance.nextLevel === "aal2";
 
-  if (pathname === "/mfa" && !isSignedIn) return NextResponse.redirect(new URL("/login", request.url));
+  if (pathname === "/mfa" && !isSignedIn) return redirectTo("/login");
 
   if (!isPublic && !isSignedIn) {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
-    if (pathname === "/") return NextResponse.redirect(new URL("/welcome", request.url));
-    return NextResponse.redirect(new URL("/login", request.url));
+    if (pathname === "/") return redirectTo("/welcome");
+    return redirectTo("/login");
   }
 
   if (needsMfa && pathname !== "/mfa" && pathname !== "/auth/callback") {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
-    return NextResponse.redirect(new URL("/mfa", request.url));
+    return redirectTo("/mfa");
   }
 
   if (pathname === "/mfa" && isSignedIn && !needsMfa) {
-    return NextResponse.redirect(new URL("/", request.url));
+    return redirectTo("/");
   }
 
   if (pathname === "/login" && isSignedIn) {
-    return NextResponse.redirect(new URL(needsMfa ? "/mfa" : "/", request.url));
+    return redirectTo(needsMfa ? "/mfa" : "/");
   }
 
   if (pathname === "/welcome" && isSignedIn) {
-    return NextResponse.redirect(new URL("/", request.url));
+    return redirectTo("/");
   }
 
   if (pathname === "/" && !isSignedIn) {
-    return NextResponse.redirect(new URL("/welcome", request.url));
+    return redirectTo("/welcome");
   }
 
   return response;

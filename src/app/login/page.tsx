@@ -5,6 +5,7 @@ import Image from "next/image";
 import { FormEvent, Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getBrowserAppOrigin } from "@/lib/app-origin";
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,26 +19,8 @@ import {
 
 type Mode = "signin" | "signup" | "reset" | "new-password";
 
-const PRODUCTION_APP_ORIGIN = "https://colosseum-mrle.onrender.com";
-
 function getAppOrigin() {
-  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configuredOrigin) {
-    try {
-      const parsed = new URL(configuredOrigin);
-      if (parsed.protocol === "https:" && !isLocalHostname(parsed.hostname)) return parsed.origin;
-    } catch {
-      // Ignore malformed or local deployment values.
-    }
-  }
-
-  const current = new URL(window.location.origin);
-  if (isLocalHostname(current.hostname)) return current.origin;
-  return PRODUCTION_APP_ORIGIN;
-}
-
-function isLocalHostname(hostname: string) {
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname.endsWith(".localhost");
+  return getBrowserAppOrigin(window.location.origin);
 }
 
 export default function LoginPage() {
