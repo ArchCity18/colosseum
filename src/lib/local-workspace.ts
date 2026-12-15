@@ -35,11 +35,23 @@ export type LocalResource = {
   size: number;
   createdAt: string;
 };
+export type FlashcardRating = "again" | "hard" | "good";
+export type LocalFlashcardReview = {
+  rating: FlashcardRating;
+  reviewedAt: string;
+  nextReviewAt: string;
+  intervalDays: number;
+};
 export type LocalDeck = {
   id: string;
   title: string;
   course: string;
-  cards: { id: string; front: string; back: string }[];
+  cards: {
+    id: string;
+    front: string;
+    back: string;
+    review?: { intervalDays: number; nextReviewAt: string; history: LocalFlashcardReview[] };
+  }[];
   createdAt: string;
 };
 export type LocalQuiz = {
