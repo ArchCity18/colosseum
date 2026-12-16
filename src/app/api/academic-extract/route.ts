@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { consumeAiRequest } from "@/lib/ai-rate-limit";
 import { isAllowedRequestOrigin } from "@/lib/app-origin";
+import { withModelFallback } from "@/lib/gemini";
 
 export const runtime = "nodejs";
 
@@ -261,14 +262,14 @@ Never invent courses, grades, credits, or grade points that are not present or d
       contents.push(pastedText.slice(0, 12000));
     }
 
-    const result = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+    const result = await withModelFallback((model) => ai.models.generateContent({
+      model,
       contents,
       config: {
         responseMimeType: "application/json",
         responseSchema: geminiOutputSchema,
       },
-    });
+    }));
 
     const json = JSON.parse(result.text || "{}");
     const validated = responseSchema.parse(json);
