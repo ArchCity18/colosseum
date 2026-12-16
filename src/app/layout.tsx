@@ -1,4 +1,8 @@
 import type { Metadata } from "next";
+import { Fraunces, Inter } from "next/font/google";
+
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+const fraunces = Fraunces({ subsets: ["latin"], variable: "--font-display", display: "swap" });
 import { AppShell } from "@/components/app-shell";
 import "./globals.css";
 import "./sections.css";
@@ -17,7 +21,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${inter.variable} ${fraunces.variable}`}>
       <body>
         <AppShell>{children}</AppShell>
       </body>
