@@ -367,3 +367,135 @@ tbody tr:hover { background: var(--surface-subtle); }
   color: #c3cec5;
 }
 .app-loading .brand-mark { color: #d3a24f; }
+
+/* ---------- Dark auth: same canvas as the landing page ---------- */
+.auth-app-shell:has(.auth-page-premium),
+.auth-app-shell:has(.mfa-page) {
+  background: #0a0f0c;
+}
+.auth-page-premium,
+.mfa-page {
+  --bg: #0a0f0c;
+  --panel: #111713;
+  --surface-subtle: #161e19;
+  --ink: #f2f5f2;
+  --ink-secondary: #c3cec5;
+  --muted: #8d9a90;
+  --line: #212b24;
+  --line-strong: #2e3a32;
+  --green: #8fd0a4;
+  --green-dark: #a8dcb8;
+  --green-soft: #18251c;
+  --green-border: #2c4634;
+  --danger: #e2837b;
+  --danger-soft: #311f1e;
+  --danger-border: #553230;
+  color-scheme: dark;
+  color: var(--ink);
+}
+.auth-page-premium {
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  margin: 0;
+  padding: 28px clamp(16px, 4vw, 48px) 56px;
+  background:
+    radial-gradient(1000px 540px at 50% -12%, rgba(64, 145, 92, 0.3), transparent 62%),
+    radial-gradient(760px 420px at 90% 8%, rgba(176, 125, 43, 0.15), transparent 60%),
+    #0a0f0c;
+}
+.auth-page-premium::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(760px 520px at 50% 30%, black, transparent 80%);
+  pointer-events: none;
+}
+.auth-page-premium > * {
+  position: relative;
+  max-width: 920px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.auth-back-link { color: var(--ink-secondary); font-weight: 550; }
+.auth-back-link:hover { color: var(--ink); }
+.auth-layout {
+  margin-top: 22px;
+  background: rgba(17, 23, 19, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 22px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.03), 0 40px 100px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(12px);
+  animation: welcome-rise 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.auth-story {
+  background:
+    radial-gradient(420px 300px at 10% 0%, rgba(211, 162, 79, 0.25), transparent 60%),
+    linear-gradient(160deg, #173b26, #0f2417);
+}
+.auth-card-premium { background: transparent; border: 0; box-shadow: none; }
+.auth-card-premium h1 {
+  font-family: var(--sans);
+  font-size: 28px;
+  letter-spacing: -0.03em;
+}
+.auth-mode-switch {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 10px 16px;
+}
+.auth-mode-switch button { color: var(--green); }
+.google-auth-button {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+  min-height: 46px;
+}
+.google-auth-button:hover { background: rgba(255, 255, 255, 0.09); }
+.auth-page-premium input {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.13);
+  color: var(--ink);
+}
+.auth-page-premium input::placeholder { color: var(--muted); }
+.auth-page-premium .auth-submit {
+  background: #eef3ee;
+  border-color: #eef3ee;
+  color: #0d1510;
+  font-weight: 650;
+}
+.auth-page-premium .auth-submit:hover { background: #ffffff; border-color: #ffffff; }
+.auth-divider { color: var(--muted); }
+.auth-privacy-note, .auth-connection-note, .auth-card-footer, .auth-field-hint { color: var(--muted); }
+.auth-forgot-link, .auth-return-link { color: var(--green); }
+.password-visibility { color: var(--muted); }
+
+.mfa-page {
+  min-height: 100vh;
+  background:
+    radial-gradient(900px 500px at 50% -12%, rgba(64, 145, 92, 0.3), transparent 62%),
+    #0a0f0c;
+}
+.mfa-challenge-card {
+  background: rgba(17, 23, 19, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 22px;
+  box-shadow: 0 40px 100px rgba(0, 0, 0, 0.6);
+  color: var(--ink);
+}
+.mfa-page input {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.13);
+  color: var(--ink);
+}
+.mfa-page .button-primary { background: #eef3ee; border-color: #eef3ee; color: #0d1510; font-weight: 650; }
+.mfa-muted, .mfa-signout-link { color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-layout { animation: none; }
+}
