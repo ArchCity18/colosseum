@@ -359,3 +359,11 @@ tbody tr:hover { background: var(--surface-subtle); }
   .learning-tile, .learning-review-bar span { transition: none; }
   .learning-tile:hover { transform: none; }
 }
+
+/* Loading screen matches the dark landing instead of flashing cream */
+.app-loading {
+  min-height: 100vh;
+  background: #0a0f0c;
+  color: #c3cec5;
+}
+.app-loading .brand-mark { color: #d3a24f; }
