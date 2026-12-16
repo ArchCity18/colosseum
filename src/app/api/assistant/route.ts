@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { consumeAiRequest } from "@/lib/ai-rate-limit";
 import { isAllowedRequestOrigin } from "@/lib/app-origin";
+import { withModelFallback } from "@/lib/gemini";
 
 export const runtime = "nodejs";
 const GEMINI_TIMEOUT_MS = 25_000;
@@ -57,15 +58,15 @@ export async function POST(request: NextRequest) {
 
   try {
     const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
-    const interaction = await ai.interactions.create({
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+    const interaction = await withModelFallback((model) => ai.interactions.create({
+      model,
       store: false,
       system_instruction: "You are Colosseum’s study tutor. Help the student understand and practice academic ideas with clear, age-appropriate explanations. Break difficult topics into steps, ask guiding questions when useful, and encourage the student to do their own work. Be supportive and respectful. Do not claim to have seen course files, grades, or school records unless they are included in the current conversation. If unsure, say so.",
       input: messages.map((message) => ({
         type: message.role === "user" ? "user_input" as const : "model_output" as const,
         content: [{ type: "text" as const, text: message.content }],
       })),
-    }, { timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 });
+    }, { timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 }));
     const answer = interaction.output_text?.trim();
     if (!answer) return NextResponse.json({ error: "I couldn’t make a useful reply this time. Try asking in a different way." }, { status: 502 });
     return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
