@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   AcademicSettings,
   CourseStatus,
@@ -86,39 +87,160 @@ export type WorkspaceData = {
   academicSettings?: AcademicSettings;
 };
 
-const KEY = "colosseum.local-workspace.v1";
-const empty: WorkspaceData = {
-  groups: [],
-  tasks: [],
-  courses: [],
-  resources: [],
-  decks: [],
-  quizzes: [],
-  results: [],
-  academicSettings: DEFAULT_ACADEMIC_SETTINGS,
-};
+const OWNER_KEY = "colosseum.local-workspace.owner.v1";
+const LEGACY_KEY = "colosseum.local-workspace.v1";
+const KEY_PREFIX = "colosseum.local-workspace.v2";
+export const WORKSPACE_EVENT = "colosseum:workspace";
+
+const stringField = z.string().max(10_000);
+const idField = z.string().min(1).max(200);
+const dateField = z.string().max(100);
+
+const localGroupSchema = z.object({
+  id: idField, name: stringField, code: stringField, description: stringField,
+  createdAt: dateField, inviteCode: stringField,
+});
+const localTaskSchema = z.object({
+  id: idField, title: stringField, course: stringField, dueAt: dateField,
+  completed: z.boolean(), createdAt: dateField,
+});
+const localCourseSchema = z.object({
+  id: idField, name: stringField, code: stringField, description: stringField, createdAt: dateField,
+});
+const localResourceSchema = z.object({
+  id: idField, name: stringField, course: stringField, fileName: stringField,
+  size: z.number().finite().min(0), createdAt: dateField,
+});
+const flashcardReviewSchema = z.object({
+  rating: z.enum(["again", "hard", "good"]), reviewedAt: dateField,
+  nextReviewAt: dateField, intervalDays: z.number().finite().min(0).max(36_500),
+});
+const localDeckSchema = z.object({
+  id: idField, title: stringField, course: stringField, createdAt: dateField,
+  cards: z.array(z.object({
+    id: idField, front: stringField, back: stringField,
+    review: z.object({
+      intervalDays: z.number().finite().min(0).max(36_500),
+      nextReviewAt: dateField,
+      history: z.array(flashcardReviewSchema).max(10_000),
+    }).optional(),
+  })).max(10_000),
+});
+const localQuizSchema = z.object({
+  id: idField, title: stringField, course: stringField, createdAt: dateField,
+  questions: z.array(z.object({
+    prompt: stringField,
+    options: z.array(stringField).min(2).max(20),
+    answer: z.number().int().min(0).max(19),
+  })).max(1_000),
+});
+const localResultSchema = z.object({
+  id: idField, term: stringField, code: stringField.optional(), course: stringField,
+  credits: z.number().finite().positive().max(1_000), grade: stringField,
+  points: z.number().finite().min(0).max(1_000),
+  status: z.enum(["completed", "repeated", "resit", "withdrawn", "incomplete"]).optional(),
+  verified: z.boolean().optional(),
+  source: z.enum(["manual", "transcript", "account"]).optional(),
+  forceExcluded: z.boolean().optional(),
+  createdAt: dateField,
+});
+const academicSettingsSchema = z.object({
+  schemeId: z.enum(["us-4.0", "scale-5.0", "scale-4.3", "percentage-100", "custom"]),
+  scaleMax: z.number().finite().positive().max(1_000),
+  repeatPolicy: z.enum(["latest_only", "highest_only", "all_attempts"]),
+  targetCgpa: z.number().finite().min(0).max(1_000).nullable(),
+  currentSemester: z.string().max(200),
+  customGrades: z.array(z.object({
+    label: z.string().max(100), points: z.number().finite().min(0).max(1_000),
+  })).max(100).optional(),
+});
+
+function validItems<T>(value: unknown, schema: z.ZodType<T>): T[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const parsed = schema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
+export function emptyWorkspace(): WorkspaceData {
+  return {
+    groups: [], tasks: [], courses: [], resources: [], decks: [], quizzes: [], results: [],
+    academicSettings: { ...DEFAULT_ACADEMIC_SETTINGS },
+  };
+}
+
+/** Validate untrusted browser storage instead of trusting its shape. */
+export function parseWorkspaceData(value: unknown): WorkspaceData {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return emptyWorkspace();
+  const raw = value as Record<string, unknown>;
+  const settings = academicSettingsSchema.safeParse(raw.academicSettings);
+  return {
+    groups: validItems(raw.groups, localGroupSchema),
+    tasks: validItems(raw.tasks, localTaskSchema),
+    courses: validItems(raw.courses, localCourseSchema),
+    resources: validItems(raw.resources, localResourceSchema),
+    decks: validItems(raw.decks, localDeckSchema),
+    quizzes: validItems(raw.quizzes, localQuizSchema),
+    results: validItems(raw.results, localResultSchema),
+    academicSettings: settings.success ? settings.data : { ...DEFAULT_ACADEMIC_SETTINGS },
+  };
+}
+
+function storageKeyFor(userId: string) {
+  return `${KEY_PREFIX}.${encodeURIComponent(userId)}`;
+}
+
+export function activeWorkspaceUserId(): string | null {
+  if (typeof window === "undefined") return null;
+  const userId = window.localStorage.getItem(OWNER_KEY);
+  return userId && /^[A-Za-z0-9_-]{1,128}$/.test(userId) ? userId : null;
+}
+
+/**
+ * Bind browser-only data to the signed-in account. Signing out removes the
+ * active-owner pointer, so the next account on this browser gets its own
+ * workspace instead of inheriting the previous student's local records.
+ * Legacy unscoped data is deliberately not auto-migrated: there is no safe
+ * way to prove which account it belonged to.
+ */
+export function setActiveWorkspaceUser(userId: string | null) {
+  if (typeof window === "undefined") return;
+  const current = activeWorkspaceUserId();
+  if (userId && /^[A-Za-z0-9_-]{1,128}$/.test(userId)) {
+    window.localStorage.setItem(OWNER_KEY, userId);
+  } else {
+    window.localStorage.removeItem(OWNER_KEY);
+  }
+  if (current !== userId) window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
+}
 
 export function readWorkspace(): WorkspaceData {
-  if (typeof window === "undefined") return empty;
+  if (typeof window === "undefined") return emptyWorkspace();
+  const userId = activeWorkspaceUserId();
+  if (!userId) return emptyWorkspace();
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(KEY) || "{}");
-    return {
-      ...empty,
-      ...parsed,
-      academicSettings: {
-        ...DEFAULT_ACADEMIC_SETTINGS,
-        ...(parsed.academicSettings || {}),
-      },
-    };
+    return parseWorkspaceData(JSON.parse(window.localStorage.getItem(storageKeyFor(userId)) || "{}"));
   } catch {
-    return empty;
+    return emptyWorkspace();
   }
 }
 
 export function writeWorkspace(data: WorkspaceData) {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(KEY, JSON.stringify(data));
-  window.dispatchEvent(new CustomEvent("colosseum:workspace"));
+  const userId = activeWorkspaceUserId();
+  if (!userId) return;
+  window.localStorage.setItem(storageKeyFor(userId), JSON.stringify(parseWorkspaceData(data)));
+  window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
+}
+
+/** Clear the current account's browser workspace and any legacy unscoped data. */
+export function clearWorkspace() {
+  if (typeof window === "undefined") return;
+  const userId = activeWorkspaceUserId();
+  if (userId) window.localStorage.removeItem(storageKeyFor(userId));
+  window.localStorage.removeItem(LEGACY_KEY);
+  window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
 }
 
 export function newId() {
@@ -129,5 +251,7 @@ export function newId() {
 }
 
 export function localInviteCode() {
-  return Math.random().toString(36).slice(2, 8).toUpperCase();
+  const bytes = new Uint8Array(6);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[byte % 32]).join("");
 }
