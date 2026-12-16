@@ -653,3 +653,99 @@ tbody tr:hover { background: var(--surface-subtle); }
   border-top-color: rgba(255, 255, 255, 0.08);
 }
 :root[data-theme="dark"] .avatar { color: #0d1510; }
+
+/* ============================================================
+   Contrast & UX pass — synchronized tokens, readable text.
+   Light gold was 3.4:1 (fails AA for small text); muted text
+   and 10-11px labels were the main visibility complaints.
+   ============================================================ */
+:root {
+  --bg: #f5f3ec;
+  --panel: #fffefa;
+  --surface-subtle: #efede3;
+  --ink: #17201a;
+  --ink-secondary: #3f4c43;
+  --muted: #525f55;
+  --line: #e0ded0;
+  --line-strong: #c9c6b4;
+  --green: #1c4631;
+  --green-dark: #143626;
+  --green-soft: #e9f0e7;
+  --green-border: #c3d4c2;
+  --gold: #8a5f1d;
+  --gold-soft: #f3e8cf;
+  --success: #1e6b3c;
+  --warning: #8a5f1d;
+}
+:root[data-theme="dark"] {
+  --ink-secondary: #d2dbd4;
+  --muted: #a9b7ad;
+  --success: #8fd0a4;
+  --warning: #d3a24f;
+}
+
+/* Type: slightly larger base, no more 10px body text */
+body { font-size: 15px; line-height: 1.55; }
+.panel-kicker, .flashcard-eyebrow, .stat-label, .nav-heading { font-size: 11.5px; }
+.panel-subtitle, .dashboard-date, .group-sub, .stat-foot, .stat-context,
+.form-footnote, .auth-privacy-note, .auth-connection-note, .auth-field-hint,
+.learning-tile small, .learning-review small, .welcome-proof {
+  font-size: 13px;
+  color: var(--muted);
+}
+.breadcrumb, .page-footer, .auth-card-footer { font-size: 13.5px; }
+small { font-size: 12.5px; }
+input, textarea, select { font-size: 15px; }
+@media (max-width: 640px) {
+  input, textarea, select { font-size: 16px; } /* stops iOS focus zoom */
+}
+
+/* Links, focus, disabled — consistent in both modes */
+a { text-underline-offset: 3px; }
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--gold-soft);
+}
+button:disabled, .button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none !important;
+  box-shadow: none !important;
+}
+::placeholder { color: var(--muted); opacity: 1; }
+
+/* Touch targets */
+.button { min-height: 40px; }
+.nav-item { min-height: 40px; }
+.icon-button { min-width: 38px; min-height: 38px; }
+.mobile-tab { min-height: 52px; }
+
+/* Pills & badges read clearly in both modes */
+.pill {
+  border: 1px solid var(--green-border);
+  background: var(--green-soft);
+  color: var(--green);
+  font-weight: 600;
+}
+:root[data-theme="dark"] .pill { color: #b9e6c6; }
+
+/* Headings get full ink; secondary copy steps up one level */
+h1, h2, h3, .panel-heading h2 { color: var(--ink); }
+.item-card p, .welcome-feature p, .welcome-steps p { color: var(--ink-secondary); }
+
+/* Light mode surfaces harmonize with the stone/bronze identity */
+:root:not([data-theme="dark"]) .sidebar {
+  background: linear-gradient(180deg, #fffefa, #f1efe4);
+}
+:root:not([data-theme="dark"]) .panel,
+:root:not([data-theme="dark"]) .item-card,
+:root:not([data-theme="dark"]) .stat-card {
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(60, 52, 28, 0.05), 0 10px 28px rgba(60, 52, 28, 0.05);
+}
+:root:not([data-theme="dark"]) .nav-item.selected {
+  background: var(--green-soft);
+  color: var(--green);
+  box-shadow: inset 0 0 0 1px var(--green-border);
+}
