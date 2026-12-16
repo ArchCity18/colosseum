@@ -166,7 +166,7 @@ export default function WelcomePage() {
 
       <section className="welcome-hero">
         <div className="welcome-copy">
-          <p className="welcome-eyebrow"><Sparkles size={14} /> The student workspace</p>
+          <p className="welcome-eyebrow"><Sparkles size={14} /> COLOSSEUM 2.0 — THE STUDENT WORKSPACE</p>
           <h1>Study together.<br /><span>Keep your grades yours.</span></h1>
           <p className="welcome-lede">
             Colosseum brings your classes, study groups, flashcards, and academic record into one
@@ -182,9 +182,15 @@ export default function WelcomePage() {
             <li><Check size={14} /> Free to use</li>
             <li><Check size={14} /> No API key needed</li>
             <li><Check size={14} /> Free starter library</li>
+            <li className="welcome-kbd-hint">Press <kbd>Ctrl</kbd><kbd>K</kbd> anywhere in the app</li>
           </ul>
         </div>
         <ProductPreview />
+      </section>
+
+      <section className="welcome-sources" aria-label="Free learning material sources">
+        <span>Free material from</span>
+        <strong>OpenStax</strong><strong>LibreTexts</strong><strong>MIT OpenCourseWare</strong><strong>Open Textbook Library</strong>
       </section>
 
       <section className="welcome-section" id="how">
