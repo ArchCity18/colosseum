@@ -13,6 +13,7 @@ import {
   Target,
   UsersRound,
 } from "lucide-react";
+import { WelcomeMotion } from "@/components/welcome-motion";
 
 const steps = [
   {
@@ -128,9 +129,11 @@ function ProductPreview() {
           </div>
           <div className="welcome-preview-side">
             <p className="welcome-preview-side-title"><MessageSquare size={13} /> BIO 201 study room</p>
-            <div className="welcome-bubble">Chapter 4 summary is up 📄</div>
+            <div className="welcome-bubble">Chapter 4 summary is up</div>
             <div className="welcome-bubble is-mine">Quiz me on respiration?</div>
-            <div className="welcome-bubble">On it — deck shared ✓</div>
+            <div className="welcome-bubble">On it — deck shared</div>
+            <div className="welcome-bubble is-mine">You are a lifesaver</div>
+            <div className="welcome-bubble">Review session at 7?</div>
             <p className="welcome-preview-lock"><Lock size={12} /> Grades stay private</p>
           </div>
         </div>
@@ -146,10 +149,14 @@ function ProductPreview() {
 export default function WelcomePage() {
   return (
     <main className="welcome-page">
+      <WelcomeMotion />
       <header className="welcome-nav-wrap">
         <nav className="welcome-nav">
           <Link href="/welcome" className="welcome-brand" aria-label="Colosseum home">
-            <Image src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
+            <span className="welcome-brand-mark">
+              <Image src="/colosseum-mark.png" width={389} height={292} alt="" priority />
+            </span>
+            <span className="welcome-brand-name">Colosseum</span>
           </Link>
           <div className="welcome-nav-links">
             <a href="#how">How it works</a>
@@ -222,6 +229,7 @@ export default function WelcomePage() {
               <span className="welcome-feature-icon"><Icon size={18} /></span>
               <h3>{title}</h3>
               <p>{copy}</p>
+              <div className="welcome-vignette" aria-hidden="true"><span /><span /><span /></div>
             </article>
           ))}
         </div>
