@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { consumeAiRequest } from "@/lib/ai-rate-limit";
+import { isAllowedRequestOrigin } from "@/lib/app-origin";
 
 export const runtime = "nodejs";
 
@@ -102,8 +103,27 @@ function parseCsvOrTextLines(raw: string, defaultTerm: string) {
   return rows;
 }
 
+/** Verify the file signature instead of trusting its name or declared type. */
+async function hasValidSignature(file: File, mimeType: string): Promise<boolean> {
+  const header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  const startsWith = (bytes: number[]) => bytes.every((byte, index) => header[index] === byte);
+  switch (mimeType) {
+    case "application/pdf":
+      return new TextDecoder().decode(header.subarray(0, 5)) === "%PDF-";
+    case "image/png":
+      return startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    case "image/jpeg":
+      return startsWith([0xff, 0xd8, 0xff]);
+    case "image/webp":
+      return new TextDecoder().decode(header.subarray(0, 4)) === "RIFF" &&
+        new TextDecoder().decode(header.subarray(8, 12)) === "WEBP";
+    default:
+      return true;
+  }
+}
+
 export async function POST(request: NextRequest) {
-  if (request.headers.get("origin") !== request.nextUrl.origin) {
+  if (!isAllowedRequestOrigin(request)) {
     return NextResponse.json(
       { error: "This request could not be verified. Refresh and try again." },
       { status: 403 }
@@ -152,6 +172,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Pasted transcript text must be 12,000 characters or less." }, { status: 400 });
   }
 
+  let validatedMimeType = "";
   if (file instanceof File) {
     if (file.size > maxBytes) {
       return NextResponse.json({ error: "File exceeds the 15 MB limit." }, { status: 400 });
@@ -169,6 +190,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!(await hasValidSignature(file, mimeType))) {
+      return NextResponse.json(
+        { error: "That file does not match its type. Choose a valid PDF, PNG, JPG, WEBP, CSV, or TXT file." },
+        { status: 400 }
+      );
+    }
+    validatedMimeType = mimeType;
+
     if (mimeType === "text/csv" || mimeType === "text/plain") {
       const text = await file.text();
       const parsedRows = parseCsvOrTextLines(text, defaultTerm).filter((row) => row.points <= scaleMax);
@@ -179,13 +208,13 @@ export async function POST(request: NextRequest) {
         });
       }
     }
-    formData.set("_validatedMimeType", mimeType);
   } else if (pastedText) {
-    const parsedRows = parseCsvOrTextLines(pastedText, defaultTerm);
-    if (parsedRows.length > 0 && !process.env.GEMINI_API_KEY) {
+    // Structured lines are parsed on this server and never sent to Gemini.
+    const parsedRows = parseCsvOrTextLines(pastedText, defaultTerm).filter((row) => row.points <= scaleMax);
+    if (parsedRows.length > 0) {
       return NextResponse.json({
         rows: parsedRows,
-        note: "Parsed from structured lines. Review every row before saving.",
+        note: "Parsed from structured lines on this server. Review every row before saving.",
       });
     }
   }
@@ -225,7 +254,7 @@ Never invent courses, grades, credits, or grade points that are not present or d
       contents.push({
         inlineData: {
           data: buffer.toString("base64"),
-          mimeType: String(formData.get("_validatedMimeType") || "application/pdf"),
+          mimeType: validatedMimeType || "application/pdf",
         },
       });
     } else if (pastedText) {
@@ -233,7 +262,7 @@ Never invent courses, grades, credits, or grade points that are not present or d
     }
 
     const result = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
       contents,
       config: {
         responseMimeType: "application/json",
@@ -251,7 +280,15 @@ Never invent courses, grades, credits, or grade points that are not present or d
       rows: validated.rows,
       note: "Extracted automatically. Verify every grade, credit, and point value before saving.",
     });
-  } catch {
+  } catch (error) {
+    const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
+    console.error("Transcript extraction failed", { name: error instanceof Error ? error.name : "UnknownError", status });
+    if (status === 429) {
+      return NextResponse.json({ error: "Transcript extraction has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
+    }
+    if (status === 503 || status === 504) {
+      return NextResponse.json({ error: "The extraction service is busy right now. Please try again in a minute." }, { status: 503 });
+    }
     return NextResponse.json(
       {
         error:
