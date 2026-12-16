@@ -119,9 +119,12 @@ export function DashboardOverview(props: DashboardProps) {
     <>
       <header className="dashboard-header">
         <div>
+          <p className="panel-kicker">{settings.currentSemester} · {props.dateText}</p>
           <h1>{props.greeting}</h1>
           <p className="dashboard-date">
-            {settings.currentSemester} · {props.dateText}
+            {dueCards > 0
+              ? `${dueCards} flashcard${dueCards === 1 ? "" : "s"} due for review — a few minutes now beats cramming later.`
+              : "Your arena for today: groups, practice, and progress in one place."}
           </p>
         </div>
         <div className="dashboard-actions">
