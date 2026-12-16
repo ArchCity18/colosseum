@@ -749,3 +749,64 @@ h1, h2, h3, .panel-heading h2 { color: var(--ink); }
   color: var(--green);
   box-shadow: inset 0 0 0 1px var(--green-border);
 }
+
+/* Examination-style quizzes */
+.exam-format-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.exam-format-switch button {
+  display: grid; gap: 3px; text-align: left; padding: 14px 16px;
+  border: 1px solid var(--line-strong); border-radius: 14px;
+  background: var(--panel); color: var(--ink); cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+}
+.exam-format-switch button small { color: var(--muted); font-size: 12.5px; }
+.exam-format-switch button:hover { transform: translateY(-1px); }
+.exam-format-switch button.is-active {
+  border-color: var(--green); background: var(--green-soft);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+:root[data-theme="dark"] .exam-format-switch button { background: rgba(255,255,255,.04); }
+:root[data-theme="dark"] .exam-format-switch button.is-active { background: rgba(143,208,164,.13); border-color: var(--green); }
+.exam-paper-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.exam-total-marks { font-weight: 700; color: var(--gold); }
+.exam-instructions { color: var(--muted); font-style: italic; }
+.exam-progress { height: 6px; border-radius: 999px; background: var(--surface-subtle); overflow: hidden; margin: 14px 0; }
+.exam-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--green), var(--gold)); transition: width 300ms ease; }
+.exam-question-marks { float: right; font-weight: 700; color: var(--gold); }
+.exam-option-letter {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none;
+  border-radius: 50%; border: 1px solid var(--line-strong);
+  font-weight: 700; font-size: 12.5px; margin-right: 4px;
+}
+.quiz-option.is-correct { border-color: var(--success); background: var(--green-soft); }
+.quiz-option.is-wrong { border-color: var(--danger); background: var(--danger-soft); }
+.exam-essay-field { display: grid; gap: 8px; margin: 12px 0; }
+.exam-essay-field span { display: flex; gap: 6px; align-items: center; font-weight: 650; }
+.exam-essay-field small { color: var(--muted); text-align: right; }
+.exam-model-answer {
+  border: 1px solid var(--green-border); background: var(--green-soft);
+  border-radius: 14px; padding: 16px; margin: 14px 0; white-space: pre-wrap;
+}
+.exam-self-mark-label { font-weight: 650; }
+.exam-self-mark { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0 16px; }
+.exam-self-mark button {
+  padding: 10px 18px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); font-weight: 600;
+}
+.exam-self-mark button.is-active { background: var(--green); border-color: var(--green); color: #fff; }
+:root[data-theme="dark"] .exam-self-mark button { background: rgba(255,255,255,.05); }
+:root[data-theme="dark"] .exam-self-mark button.is-active { background: #eef3ee; color: #0d1510; border-color: #eef3ee; }
+.exam-review { display: grid; gap: 14px; margin: 16px 0; }
+.exam-review article { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.exam-review-answer span { font-weight: 700; color: var(--green); }
+@media (max-width: 560px) { .exam-format-switch { grid-template-columns: 1fr; } }
+
+/* Academic Intelligence polish */
+.ai-cgpa-progress { height: 8px; border-radius: 999px; background: var(--surface-subtle); overflow: hidden; margin-top: 10px; }
+.ai-cgpa-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--green), var(--gold)); }
+.ai-grade-distribution { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.ai-grade-distribution span {
+  padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 650;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink-secondary);
+}
+.ai-results-tools { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.ai-results-tools input { flex: 1 1 220px; }

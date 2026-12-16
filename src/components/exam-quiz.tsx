@@ -1,0 +1,244 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Check, PenLine } from "lucide-react";
+import type { LocalQuiz } from "@/lib/local-workspace";
+
+type SelfMark = "full" | "partial" | "missed";
+
+/**
+ * Examination-style player. Multiple choice is marked instantly;
+ * essay answers are written under exam conditions, then compared
+ * against the model answer / marking guide and self-marked.
+ */
+export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void }) {
+  const isEssay = quiz.format === "essay";
+  const [index, setIndex] = useState(0);
+  const [choice, setChoice] = useState<number | null>(null);
+  const [choices, setChoices] = useState<number[]>([]);
+  const [essayText, setEssayText] = useState("");
+  const [essays, setEssays] = useState<string[]>([]);
+  const [selfMarks, setSelfMarks] = useState<SelfMark[]>([]);
+  const [checked, setChecked] = useState(false);
+
+  const totalMarks = useMemo(
+    () => quiz.questions.reduce((sum, question) => sum + (question.marks ?? 1), 0),
+    [quiz.questions]
+  );
+  const finished = index >= quiz.questions.length;
+  const item = quiz.questions[index];
+
+  const earned = isEssay
+    ? selfMarks.reduce((sum, mark, position) => {
+        const marks = quiz.questions[position]?.marks ?? 1;
+        return sum + (mark === "full" ? marks : mark === "partial" ? marks / 2 : 0);
+      }, 0)
+    : choices.reduce(
+        (sum, given, position) =>
+          sum + (given === quiz.questions[position]?.answer ? quiz.questions[position]?.marks ?? 1 : 0),
+        0
+      );
+
+  function restart() {
+    setIndex(0);
+    setChoice(null);
+    setChoices([]);
+    setEssayText("");
+    setEssays([]);
+    setSelfMarks([]);
+    setChecked(false);
+  }
+
+  function next() {
+    setIndex((current) => current + 1);
+    setChoice(null);
+    setEssayText("");
+    setChecked(false);
+  }
+
+  const wordCount = essayText.trim() ? essayText.trim().split(/\s+/).length : 0;
+
+  return (
+    <div className="item-card quiz-run exam-paper">
+      <button className="back-link" onClick={onExit}>← Back to your quizzes</button>
+      <div className="exam-paper-head">
+        <span className="pill">{isEssay ? "ESSAY EXAMINATION" : "MULTIPLE-CHOICE EXAMINATION"}</span>
+        <span className="exam-total-marks">Total: {totalMarks} marks</span>
+      </div>
+      <h2>{quiz.title}</h2>
+      <p className="exam-instructions">
+        {isEssay
+          ? "Answer each question in your own words, as you would in the examination hall. Submit to compare with the marking guide, then mark yourself honestly."
+          : "Choose the one best answer for each question. Marks are shown beside each question."}
+      </p>
+      <div className="exam-progress" aria-hidden="true">
+        <span style={{ width: `${Math.min(100, (index / Math.max(1, quiz.questions.length)) * 100)}%` }} />
+      </div>
+
+      {finished ? (
+        <>
+          <p className="quiz-prompt">
+            You scored {Number.isInteger(earned) ? earned : earned.toFixed(1)} of {totalMarks} marks
+            ({totalMarks ? Math.round((earned / totalMarks) * 100) : 0}%).
+          </p>
+          <div className={`quiz-feedback ${earned === totalMarks ? "correct" : "incorrect"}`}>
+            {earned === totalMarks
+              ? "Full marks. Examination ready."
+              : "Review the questions where you dropped marks, then sit the paper again."}
+          </div>
+          <div className="exam-review">
+            {quiz.questions.map((question, position) => (
+              <article key={position}>
+                <strong>Question {position + 1} · {question.marks ?? 1} marks</strong>
+                <p>{question.prompt}</p>
+                {isEssay ? (
+                  <>
+                    <p className="exam-review-answer"><span>Your answer:</span> {essays[position] || "—"}</p>
+                    <p className="exam-review-answer"><span>Marking guide:</span> {question.modelAnswer}</p>
+                    <small>Self-mark: {selfMarks[position] ?? "—"}</small>
+                  </>
+                ) : (
+                  <small>
+                    {choices[position] === question.answer
+                      ? "Correct."
+                      : `Correct answer: ${String.fromCharCode(65 + question.answer)} · ${question.options[question.answer]}`}
+                  </small>
+                )}
+              </article>
+            ))}
+          </div>
+          <div className="quiz-run-actions">
+            <button className="button button-primary" onClick={restart}>Sit the paper again</button>
+            <button className="button button-secondary" onClick={onExit}>Back to quizzes</button>
+          </div>
+        </>
+      ) : item ? (
+        <>
+          <p className="quiz-progress">
+            Question {index + 1} of {quiz.questions.length}
+            <span className="exam-question-marks">[{item.marks ?? 1} marks]</span>
+          </p>
+          <p className="quiz-prompt">{item.prompt}</p>
+
+          {isEssay ? (
+            !checked ? (
+              <>
+                <label className="exam-essay-field">
+                  <span><PenLine size={14} /> Your answer</span>
+                  <textarea
+                    rows={9}
+                    value={essayText}
+                    onChange={(event) => setEssayText(event.target.value)}
+                    placeholder="Write as you would in the examination hall…"
+                  />
+                  <small>{wordCount} words</small>
+                </label>
+                <button
+                  className="button button-primary"
+                  disabled={wordCount < 10}
+                  onClick={() => {
+                    setEssays((current) => {
+                      const nextEssays = [...current];
+                      nextEssays[index] = essayText.trim();
+                      return nextEssays;
+                    });
+                    setChecked(true);
+                  }}
+                >
+                  Submit for marking
+                </button>
+                {wordCount < 10 && <p className="form-footnote">Write at least a short paragraph before submitting.</p>}
+              </>
+            ) : (
+              <>
+                <div className="exam-model-answer">
+                  <strong>Model answer / marking guide</strong>
+                  <p>{item.modelAnswer || "No model answer was saved for this question."}</p>
+                </div>
+                <p className="exam-self-mark-label">Mark yourself against the guide:</p>
+                <div className="exam-self-mark" role="radiogroup" aria-label="Self mark">
+                  {(
+                    [
+                      ["full", "Full marks"],
+                      ["partial", "Partial"],
+                      ["missed", "Missed it"],
+                    ] as [SelfMark, string][]
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selfMarks[index] === value}
+                      className={selfMarks[index] === value ? "is-active" : ""}
+                      onClick={() =>
+                        setSelfMarks((current) => {
+                          const nextMarks = [...current];
+                          nextMarks[index] = value;
+                          return nextMarks;
+                        })
+                      }
+                    >
+                      {selfMarks[index] === value && <Check size={14} />} {label}
+                    </button>
+                  ))}
+                </div>
+                <button className="button button-primary" disabled={!selfMarks[index]} onClick={next}>
+                  {index + 1 === quiz.questions.length ? "See my result" : "Next question"}
+                </button>
+              </>
+            )
+          ) : (
+            <>
+              {item.options.map((option, optionIndex) => (
+                <label
+                  className={`quiz-option ${choice === optionIndex ? "chosen" : ""} ${
+                    checked && optionIndex === item.answer ? "is-correct" : ""
+                  } ${checked && choice === optionIndex && optionIndex !== item.answer ? "is-wrong" : ""}`}
+                  key={optionIndex}
+                >
+                  <input
+                    type="radio"
+                    name="answer"
+                    checked={choice === optionIndex}
+                    disabled={checked}
+                    onChange={() => setChoice(optionIndex)}
+                  />
+                  <span className="exam-option-letter">{String.fromCharCode(65 + optionIndex)}</span>
+                  {option}
+                </label>
+              ))}
+              {!checked ? (
+                <button
+                  className="button button-primary"
+                  disabled={choice === null}
+                  onClick={() => {
+                    if (choice === null) return;
+                    setChoices((current) => {
+                      const nextChoices = [...current];
+                      nextChoices[index] = choice;
+                      return nextChoices;
+                    });
+                    setChecked(true);
+                  }}
+                >
+                  Check my answer
+                </button>
+              ) : (
+                <>
+                  <div className={`quiz-feedback ${choice === item.answer ? "correct" : "incorrect"}`}>
+                    {choice === item.answer
+                      ? `Correct — ${item.marks ?? 1} mark${(item.marks ?? 1) === 1 ? "" : "s"} earned.`
+                      : `Not quite. The correct answer is ${String.fromCharCode(65 + item.answer)} · ${item.options[item.answer]}.`}
+                  </div>
+                  <button className="button button-primary" onClick={next}>
+                    {index + 1 === quiz.questions.length ? "See my result" : "Next question"}
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}
