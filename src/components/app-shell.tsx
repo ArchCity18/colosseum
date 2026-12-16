@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { navigation } from "@/lib/navigation";
+import { setActiveWorkspaceUser } from "@/lib/local-workspace";
 
 const iconMap = {
   LayoutDashboard,
@@ -102,6 +103,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         user_metadata?: Record<string, unknown>;
         email?: string;
       }) => {
+        setActiveWorkspaceUser(user.id);
         setProfile({
           name: String(user.user_metadata?.display_name || user.email?.split("@")[0] || "Student"),
           email: user.email || "",
@@ -123,6 +125,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       } = supabase.auth.onAuthStateChange((_event, session) => {
         const user = session?.user;
         if (!user) {
+          setActiveWorkspaceUser(null);
           setProfile(null);
           setPlatformAdmin(false);
         } else {
@@ -170,6 +173,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     const { error } = await supabase.auth.signOut();
     if (!error) {
+      setActiveWorkspaceUser(null);
       setProfile(null);
       setProfileOpen(false);
       router.push("/login");
