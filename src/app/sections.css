@@ -2225,3 +2225,8 @@
     align-items: flex-start;
   }
 }
+
+/* Deck actions and multi-question quiz player */
+.flashcard-deck-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.quiz-progress { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+.quiz-run-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
