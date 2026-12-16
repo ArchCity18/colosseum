@@ -110,6 +110,10 @@ export function DashboardOverview(props: DashboardProps) {
     (total, deck) => total + deck.cards.reduce((sum, card) => sum + (card.review?.history.length ?? 0), 0),
     0
   );
+  const totalCards = local.decks.reduce((total, deck) => total + deck.cards.length, 0);
+  const totalQuestions = local.quizzes.reduce((total, quiz) => total + quiz.questions.length, 0);
+  const hasStudyTools = local.decks.length + local.quizzes.length + local.resources.length > 0;
+  const reviewPercent = totalCards > 0 ? Math.round(((totalCards - dueCards) / totalCards) * 100) : 0;
   const learningProgressValue =
     local.decks.length + local.quizzes.length > 0 ? `${local.decks.length + local.quizzes.length}` : "—";
   const learningProgressContext =
@@ -332,27 +336,86 @@ export function DashboardOverview(props: DashboardProps) {
             )}
           </article>
 
-          <article className="panel">
+          <article className="panel learning-panel">
             <div className="panel-heading">
-              <h2>Learning progress</h2>
+              <div>
+                <h2>Learning progress</h2>
+                <p className="panel-subtitle">
+                  {hasStudyTools
+                    ? dueCards > 0
+                      ? `${dueCards} card${dueCards === 1 ? "" : "s"} due for review today.`
+                      : "All caught up — nothing due right now."
+                    : "Your study tools will live here."}
+                </p>
+              </div>
               <Link className="subtle-button" href="/flashcards">
                 Study tools <ArrowRight size={14} />
               </Link>
             </div>
-            <div className="learning-progress-row">
-              <div>
-                <strong>{local.decks.length}</strong>
-                <span>Flashcard {local.decks.length === 1 ? "deck" : "decks"}</span>
+
+            {hasStudyTools ? (
+              <>
+                <div className="learning-tiles">
+                  <Link className="learning-tile" href="/flashcards">
+                    <span className="learning-tile-icon"><Layers3 size={17} /></span>
+                    <strong>{local.decks.length}</strong>
+                    <span>Flashcard {local.decks.length === 1 ? "deck" : "decks"}</span>
+                    <small>{totalCards} card{totalCards === 1 ? "" : "s"} · {dueCards} due</small>
+                  </Link>
+                  <Link className="learning-tile" href="/quizzes">
+                    <span className="learning-tile-icon"><BookOpen size={17} /></span>
+                    <strong>{local.quizzes.length}</strong>
+                    <span>Practice {local.quizzes.length === 1 ? "quiz" : "quizzes"}</span>
+                    <small>{totalQuestions} question{totalQuestions === 1 ? "" : "s"} ready</small>
+                  </Link>
+                  <Link className="learning-tile" href="/resources">
+                    <span className="learning-tile-icon"><Upload size={17} /></span>
+                    <strong>{local.resources.length}</strong>
+                    <span>Saved {local.resources.length === 1 ? "resource" : "resources"}</span>
+                    <small>Starter library included</small>
+                  </Link>
+                </div>
+                {totalCards > 0 && (
+                  <div className="learning-review">
+                    <div className="learning-review-head">
+                      <span>Review coverage</span>
+                      <strong>{reviewPercent}%</strong>
+                    </div>
+                    <div
+                      className="learning-review-bar"
+                      role="progressbar"
+                      aria-valuenow={reviewPercent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label="Flashcards not due for review"
+                    >
+                      <span style={{ width: `${reviewPercent}%` }} />
+                    </div>
+                    <small>
+                      {totalReviews} review{totalReviews === 1 ? "" : "s"} completed so far
+                      {dueCards > 0 ? ` · ${dueCards} waiting` : " · nicely done"}
+                    </small>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="learning-empty">
+                <span className="learning-empty-icon"><Sparkles size={20} /></span>
+                <strong>Start your first study set</strong>
+                <p>
+                  Turn a textbook chapter into flashcards and a quiz, or begin with the free
+                  sample deck and starter library.
+                </p>
+                <div className="learning-empty-actions">
+                  <Link className="button button-primary" href="/flashcards">
+                    <Upload size={14} /> Upload a chapter PDF
+                  </Link>
+                  <Link className="button button-secondary" href="/resources">
+                    Browse starter library
+                  </Link>
+                </div>
               </div>
-              <div>
-                <strong>{local.quizzes.length}</strong>
-                <span>Practice {local.quizzes.length === 1 ? "quiz" : "quizzes"}</span>
-              </div>
-              <div>
-                <strong>{local.resources.length}</strong>
-                <span>Saved {local.resources.length === 1 ? "resource" : "resources"}</span>
-              </div>
-            </div>
+            )}
           </article>
         </div>
 
