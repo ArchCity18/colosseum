@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { consumeAiRequest } from "@/lib/ai-rate-limit";
 import { isAllowedRequestOrigin } from "@/lib/app-origin";
 import { withModelFallback } from "@/lib/gemini";
+import { parseTranscriptText } from "@/lib/transcript-parse";
 
 export const runtime = "nodejs";
 
@@ -56,53 +57,6 @@ const geminiOutputSchema = {
   required: ["rows"],
   additionalProperties: false,
 };
-
-function parseCsvOrTextLines(raw: string, defaultTerm: string) {
-  const lines = raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  const rows: z.infer<typeof extractedRowSchema>[] = [];
-  for (const line of lines) {
-    // Skip header lines
-    if (/^(term|semester|course|code)\b/i.test(line) && /,|\t/.test(line)) continue;
-    const parts = line.split(/[\t,|]/).map((p) => p.trim());
-    if (parts.length >= 4) {
-      // Support: Term, Code, Course, Credits, Grade, Points OR Course, Credits, Grade, Points
-      if (parts.length >= 6) {
-        const credits = Number(parts[3]);
-        const points = Number(parts[5]);
-        if (Number.isFinite(credits) && credits > 0 && Number.isFinite(points) && points >= 0) {
-          rows.push({
-            term: parts[0] || defaultTerm,
-            code: parts[1] || "",
-            course: parts[2] || "Untitled course",
-            credits,
-            grade: parts[4] || "—",
-            points,
-            confidence: "medium",
-          });
-        }
-      } else {
-        const credits = Number(parts[1]);
-        const points = Number(parts[3]);
-        if (Number.isFinite(credits) && credits > 0 && Number.isFinite(points) && points >= 0) {
-          rows.push({
-            term: defaultTerm,
-            code: "",
-            course: parts[0] || "Untitled course",
-            credits,
-            grade: parts[2] || "—",
-            points,
-            confidence: "medium",
-          });
-        }
-      }
-    }
-  }
-  return rows;
-}
 
 /** Verify the file signature instead of trusting its name or declared type. */
 async function hasValidSignature(file: File, mimeType: string): Promise<boolean> {
@@ -201,21 +155,21 @@ export async function POST(request: NextRequest) {
 
     if (mimeType === "text/csv" || mimeType === "text/plain") {
       const text = await file.text();
-      const parsedRows = parseCsvOrTextLines(text, defaultTerm).filter((row) => row.points <= scaleMax);
+      const parsedRows = parseTranscriptText(text, defaultTerm).filter((row) => row.points <= scaleMax);
       if (parsedRows.length > 0) {
         return NextResponse.json({
           rows: parsedRows,
-          note: "Extracted from tabular text. Review every row before saving.",
+          note: "Parsed locally from your transcript table. Review every row before saving.",
         });
       }
     }
   } else if (pastedText) {
     // Structured lines are parsed on this server and never sent to Gemini.
-    const parsedRows = parseCsvOrTextLines(pastedText, defaultTerm).filter((row) => row.points <= scaleMax);
+    const parsedRows = parseTranscriptText(pastedText, defaultTerm).filter((row) => row.points <= scaleMax);
     if (parsedRows.length > 0) {
       return NextResponse.json({
         rows: parsedRows,
-        note: "Parsed from structured lines on this server. Review every row before saving.",
+        note: "Parsed locally from your pasted transcript — it was not sent to any AI service. Review every row before saving.",
       });
     }
   }
