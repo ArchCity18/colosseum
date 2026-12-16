@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "check:academic": "tsx src/lib/academic.check.ts",
-    "test": "tsx --test src/lib/academic.test.ts src/lib/local-workspace.test.ts src/lib/app-origin.test.ts"
+    "test": "tsx --test src/lib/academic.test.ts src/lib/local-workspace.test.ts src/lib/app-origin.test.ts src/lib/gemini.test.ts"
   },
   "engines": {
     "node": ">=20.9.0"

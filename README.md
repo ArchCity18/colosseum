@@ -51,7 +51,7 @@ The migrations should be reviewed against a real Supabase project before product
 
 1. Install Node.js 20.9 or newer.
 2. Run `npm install`.
-3. Copy `.env.example` to `.env.local` and add the Supabase project URL and anon key. Add your Gemini API key to `GEMINI_API_KEY` to enable the study assistant. Set `NEXT_PUBLIC_APP_URL` for a custom domain, staging, or preview deployment; leave it unset for the production Render URL. `GEMINI_MODEL` optionally overrides the model for all Gemini features. Keep `.env.local` private and out of Git. `SUPABASE_SERVICE_ROLE_KEY` is optional and should stay unset unless a trusted admin workflow needs it.
+3. Copy `.env.example` to `.env.local` and add the Supabase project URL and anon key. Add your Gemini API key to `GEMINI_API_KEY` to enable the study assistant. Set `NEXT_PUBLIC_APP_URL` for a custom domain, staging, or preview deployment; leave it unset for the production Render URL. `GEMINI_MODEL` optionally overrides the model for all Gemini features, and `GEMINI_FALLBACK_MODEL` is retried automatically when the primary model is rate-limited or unavailable (both default to Flash-Lite models, which carry the most free-tier quota). Keep `.env.local` private and out of Git. `SUPABASE_SERVICE_ROLE_KEY` is optional and should stay unset unless a trusted admin workflow needs it.
 4. In Supabase Auth settings, allow the local callback URL `http://localhost:3000/auth/callback` (and your deployed `/auth/callback` URL when deploying). Configure email confirmation and recovery templates to preserve the callback `code` parameter.
 5. Apply the migrations with the Supabase CLI: `supabase db push`. To set up manually, run the migrations in `supabase/migrations/` in numeric order using the Supabase SQL Editor. In Supabase Storage settings, ensure the global file size limit is at least 50 MB; both PDF and group resource buckets are capped at 50 MiB.
 6. To grant the first platform owner after applying migration 0005 and signing in to that account once, run this in Supabase SQL Editor with the account email you control:
@@ -66,6 +66,8 @@ on conflict (user_id) do update set role = 'owner';
 
 Admin role changes are managed through Supabase SQL Editor; there is no public admin sign-up form.
 7. Run `npm run dev` and open `http://localhost:3000`.
+
+Colosseum does not host textbooks. Students bring their own PDFs, and the Resources page links a starter library of free, openly licensed material (OpenStax, LibreTexts, Open Textbook Library, MIT OpenCourseWare) plus a sample deck and quiz.
 
 ## Checks
 

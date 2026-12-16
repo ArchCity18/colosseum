@@ -2230,3 +2230,14 @@
 .flashcard-deck-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .quiz-progress { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
 .quiz-run-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+/* Starter library */
+.starter-library { margin: 0 0 18px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); }
+.starter-library-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.starter-library-heading h2 { margin: 0 0 4px; font-size: 17px; }
+.starter-library-heading p { margin: 0; color: var(--muted); max-width: 560px; }
+.starter-library-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.starter-library-card { display: flex; flex-direction: column; gap: 3px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md, 12px); background: var(--surface-subtle); color: inherit; text-decoration: none; }
+.starter-library-card:hover { border-color: var(--line-strong); }
+.starter-library-card small { color: var(--muted); }
+.starter-library-card span { color: var(--muted); font-size: 13px; }
