@@ -55,11 +55,22 @@ export type LocalDeck = {
   }[];
   createdAt: string;
 };
+export type QuizFormat = "multiple-choice" | "essay";
+export type LocalQuizQuestion = {
+  prompt: string;
+  options: string[];
+  answer: number;
+  /** Essay format: marking guide / model answer shown after submitting. */
+  modelAnswer?: string;
+  /** Examination marks for this question. */
+  marks?: number;
+};
 export type LocalQuiz = {
   id: string;
   title: string;
   course: string;
-  questions: { prompt: string; options: string[]; answer: number }[];
+  format?: QuizFormat;
+  questions: LocalQuizQuestion[];
   createdAt: string;
 };
 export type LocalResult = {
@@ -128,10 +139,13 @@ const localDeckSchema = z.object({
 });
 const localQuizSchema = z.object({
   id: idField, title: stringField, course: stringField, createdAt: dateField,
+  format: z.enum(["multiple-choice", "essay"]).optional(),
   questions: z.array(z.object({
     prompt: stringField,
-    options: z.array(stringField).min(2).max(20),
+    options: z.array(stringField).max(20),
     answer: z.number().int().min(0).max(19),
+    modelAnswer: stringField.optional(),
+    marks: z.number().finite().positive().max(1_000).optional(),
   })).max(1_000),
 });
 const localResultSchema = z.object({
