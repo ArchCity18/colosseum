@@ -22,20 +22,15 @@ import { DEFAULT_ACADEMIC_SETTINGS, evaluateAcademicRecords } from "@/lib/academ
 import { readWorkspace, WorkspaceData } from "@/lib/local-workspace";
 
 type ServerGroup = { id: string; name: string; description: string | null; created_at: string };
-type ServerTask = { id: string; title: string; due_at: string | null; completed_at: string | null };
 type ServerActivity = { id: string; body: string; created_at: string; study_groups: { name: string } | null };
 
 type DashboardProps = {
   greeting: string;
   dateText: string;
   groups: ServerGroup[];
-  tasks: ServerTask[];
   activities: ServerActivity[];
-  courseCount: number;
-  studyHours: number;
-  flashcardMastery: number | null;
-  verifiedCgpa: number | null;
-  verifiedCredits: number | null;
+  accountCgpa: number | null;
+  accountCredits: number;
   dataError: boolean;
 };
 
@@ -84,11 +79,11 @@ export function DashboardOverview(props: DashboardProps) {
     [local.results, settings]
   );
 
-  const totalCourses = props.courseCount + local.courses.length;
-  const displayCgpa = props.verifiedCgpa ?? academicReport.cgpa;
+  const totalCourses = local.courses.length;
+  const displayCgpa = props.accountCgpa ?? academicReport.cgpa;
   const cgpaLabel =
-    props.verifiedCgpa !== null
-      ? "verified CGPA"
+    props.accountCgpa !== null
+      ? "account record"
       : academicReport.cgpa !== null
         ? academicReport.verifiedCount > 0
           ? "saved record"
@@ -96,26 +91,29 @@ export function DashboardOverview(props: DashboardProps) {
         : "no results yet";
 
   const openLocalTasks = local.tasks.filter((t) => !t.completed);
-  const combinedTasks = [
-    ...props.tasks.map((t) => ({ id: t.id, title: t.title, dueAt: t.due_at })),
-    ...openLocalTasks.map((t) => ({ id: t.id, title: t.title, dueAt: t.dueAt || null })),
-  ].slice(0, 5);
+  const combinedTasks = openLocalTasks
+    .map((t) => ({ id: t.id, title: t.title, dueAt: t.dueAt || null }))
+    .slice(0, 5);
 
-  const displayCredits = props.verifiedCgpa !== null ? props.verifiedCredits ?? 0 : academicReport.totalCredits;
-  const hasAcademicRecord = props.verifiedCgpa !== null || local.results.length > 0;
+  const displayCredits = props.accountCgpa !== null ? props.accountCredits : academicReport.totalCredits;
+  const hasAcademicRecord = props.accountCgpa !== null || local.results.length > 0;
 
+  const dueCards = local.decks.reduce(
+    (total, deck) =>
+      total +
+      deck.cards.filter(
+        (card) => !card.review?.nextReviewAt || new Date(card.review.nextReviewAt).getTime() <= Date.now()
+      ).length,
+    0
+  );
+  const totalReviews = local.decks.reduce(
+    (total, deck) => total + deck.cards.reduce((sum, card) => sum + (card.review?.history.length ?? 0), 0),
+    0
+  );
   const learningProgressValue =
-    props.flashcardMastery !== null
-      ? `${props.flashcardMastery}%`
-      : local.decks.length + local.quizzes.length > 0
-        ? `${local.decks.length + local.quizzes.length}`
-        : "—";
+    local.decks.length + local.quizzes.length > 0 ? `${local.decks.length + local.quizzes.length}` : "—";
   const learningProgressContext =
-    props.flashcardMastery !== null
-      ? "retained"
-      : local.decks.length + local.quizzes.length > 0
-        ? "study sets"
-        : "no reviews yet";
+    local.decks.length + local.quizzes.length > 0 ? "study sets" : "no study sets yet";
 
   return (
     <>
@@ -163,7 +161,7 @@ export function DashboardOverview(props: DashboardProps) {
             <span className="stat-context">{totalCourses === 1 ? "course" : "courses"}</span>
           </div>
           <div className="stat-foot">
-            <span>Groups &amp; personal</span>
+            <span>Saved on this device</span>
             <span className="inline-arrow">
               <ArrowRight size={14} />
             </span>
@@ -172,15 +170,15 @@ export function DashboardOverview(props: DashboardProps) {
 
         <Link className="stat-card" href="/planner">
           <div className="stat-label">
-            <span>Study activity</span>
+            <span>Cards due</span>
             <Clock3 size={15} />
           </div>
           <div className="stat-value">
-            {props.studyHours.toFixed(1)}
-            <span className="stat-context">hrs / 30d</span>
+            {dueCards}
+            <span className="stat-context">{dueCards === 1 ? "card" : "cards"}</span>
           </div>
           <div className="stat-foot">
-            <span>Completed sessions</span>
+            <span>{totalReviews} reviews completed</span>
             <span className="inline-arrow">
               <ArrowRight size={14} />
             </span>
@@ -214,7 +212,7 @@ export function DashboardOverview(props: DashboardProps) {
             <span className="stat-context">{cgpaLabel}</span>
           </div>
           <div className="stat-foot">
-            <span>{props.verifiedCgpa !== null ? "Verified record" : academicReport.cgpa !== null ? "Saved on this device" : "Add grades to begin"}</span>
+            <span>{props.accountCgpa !== null ? "Saved to your account" : academicReport.cgpa !== null ? "Saved on this device" : "Add grades to begin"}</span>
             <span className="inline-arrow">
               <ArrowRight size={14} />
             </span>
@@ -293,8 +291,8 @@ export function DashboardOverview(props: DashboardProps) {
                 <div className="academic-dashboard-metrics">
                   <div>
                     <span>Current CGPA</span>
-                    <strong>{displayCgpa === null ? "—" : `${displayCgpa.toFixed(2)}${props.verifiedCgpa !== null ? "" : ` / ${settings.scaleMax.toFixed(settings.scaleMax % 1 ? 1 : 0)}`}`}</strong>
-                    <small>{props.verifiedCgpa !== null ? "Verified Supabase record" : "Estimate from this browser"}</small>
+                    <strong>{displayCgpa === null ? "—" : `${displayCgpa.toFixed(2)}${props.accountCgpa !== null ? "" : ` / ${settings.scaleMax.toFixed(settings.scaleMax % 1 ? 1 : 0)}`}`}</strong>
+                    <small>{props.accountCgpa !== null ? "Saved to your private account" : "Estimate from this browser"}</small>
                   </div>
                   <div>
                     <span>Included credits</span>
@@ -315,7 +313,7 @@ export function DashboardOverview(props: DashboardProps) {
                 <p className="academic-dashboard-note">
                   {academicReport.recommendations[0]?.title
                     ? `Local study suggestion: ${academicReport.recommendations[0].title}.`
-                    : props.verifiedCgpa !== null ? "Your verified CGPA is shown above. Add course details in Academic Intelligence to see term trends and study suggestions." : "Add a second completed term to compare performance over time."}
+                    : props.accountCgpa !== null ? "Your account CGPA is shown above. Open Academic Intelligence to see term trends and study suggestions." : "Add a second completed term to compare performance over time."}
                 </p>
               </div>
             ) : (

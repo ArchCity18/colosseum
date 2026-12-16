@@ -9,6 +9,7 @@ import { readWorkspace } from "@/lib/local-workspace";
 
 type Group = { id: string; name: string; description: string; course_code: string; created_at: string; role?: string };
 type Reaction = { id: string; message_id: string; user_id: string; emoji: string };
+type GroupMember = { user_id: string; role: string; display_name: string };
 type ChatMessage = { id: string; group_id: string; sender_id: string; body: string; message_type: "chat" | "feedback"; attachment_path: string | null; attachment_name: string | null; attachment_mime_type: string | null; created_at: string; sender_name: string; attachment_url?: string };
 const reactions = ["👍", "❤️", "💡"];
 const maxAttachmentBytes = 50 * 1024 * 1024;
@@ -130,6 +131,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
   const [userId, setUserId] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactionRows, setReactionRows] = useState<Reaction[]>([]);
+  const [members, setMembers] = useState<GroupMember[]>([]);
   const [inviteCode, setInviteCode] = useState("");
   const [body, setBody] = useState("");
   const [kind, setKind] = useState<"chat" | "feedback">("chat");
@@ -141,11 +143,14 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [live, setLive] = useState(false);
+  const [messageLimit, setMessageLimit] = useState(100);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const signedUrlCache = useRef(new Map<string, { url: string; expiresAt: number }>());
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const loadMessages = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {
-    const { data, error: queryError } = await supabase.from("messages").select("id,group_id,sender_id,body,message_type,attachment_path,attachment_name,attachment_mime_type,created_at,sender:profiles!messages_sender_id_fkey(display_name)").eq("group_id", groupId).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(100);
+  const loadMessages = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>, limit = 100): Promise<ChatMessage[]> => {
+    const { data, error: queryError } = await supabase.from("messages").select("id,group_id,sender_id,body,message_type,attachment_path,attachment_name,attachment_mime_type,created_at,sender:profiles!messages_sender_id_fkey(display_name)").eq("group_id", groupId).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(limit + 1);
     if (queryError) {
       const code = queryError.code ? ` (${queryError.code})` : "";
       const message = queryError.code === "42501"
@@ -157,23 +162,51 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
             : "We couldn’t load this group’s messages from Supabase.";
       console.error("Study-group message query failed", { code: queryError.code });
       setError(`${message}${code}`);
-      return;
+      return [];
     }
-    const rows = await Promise.all((data ?? []).map(async (row) => {
+    setHasOlderMessages((data ?? []).length > limit);
+    const rows = await Promise.all((data ?? []).slice(0, limit).map(async (row) => {
       const sender = row.sender as unknown as { display_name?: string } | null;
       let attachmentUrl: string | undefined;
       if (row.attachment_path) {
-        const { data: signed } = await supabase.storage.from("colosseum-resources").createSignedUrl(row.attachment_path, 3600);
-        attachmentUrl = signed?.signedUrl;
+        const cached = signedUrlCache.current.get(row.attachment_path);
+        if (cached && cached.expiresAt > Date.now()) {
+          attachmentUrl = cached.url;
+        } else {
+          const { data: signed } = await supabase.storage.from("colosseum-resources").createSignedUrl(row.attachment_path, 3600);
+          attachmentUrl = signed?.signedUrl;
+          if (attachmentUrl) {
+            signedUrlCache.current.set(row.attachment_path, { url: attachmentUrl, expiresAt: Date.now() + 55 * 60_000 });
+          }
+        }
       }
       return { ...row, sender_name: sender?.display_name?.trim() || "Classmate", attachment_url: attachmentUrl } as ChatMessage;
     }));
-    setMessages(rows.reverse());
+    const ordered = rows.reverse();
+    setMessages(ordered);
+    return ordered;
   }, [groupId]);
 
-  const loadReactions = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {
-    const { data } = await supabase.from("message_reactions").select("id,message_id,user_id,emoji").eq("group_id", groupId);
+  const loadReactions = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>, messageIds: string[]) => {
+    if (!messageIds.length) { setReactionRows([]); return; }
+    const { data } = await supabase.from("message_reactions").select("id,message_id,user_id,emoji").eq("group_id", groupId).in("message_id", messageIds);
     setReactionRows((data ?? []) as Reaction[]);
+  }, [groupId]);
+
+  const refreshRoom = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>, limit = 100) => {
+    const rows = await loadMessages(supabase, limit);
+    await loadReactions(supabase, rows.map((row) => row.id));
+  }, [loadMessages, loadReactions]);
+
+  const loadMembers = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {
+    const { data } = await supabase.from("group_members")
+      .select("user_id,role,profiles(display_name)")
+      .eq("group_id", groupId)
+      .order("joined_at", { ascending: true });
+    setMembers((data ?? []).map((row) => {
+      const profile = row.profiles as unknown as { display_name?: string } | null;
+      return { user_id: row.user_id, role: row.role, display_name: profile?.display_name?.trim() || "Classmate" };
+    }));
   }, [groupId]);
 
   useEffect(() => {
@@ -208,22 +241,32 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
         if (pending?.group_id === groupId) { setInviteCode(pending.invite_code); sessionStorage.removeItem("colosseum.pending-group-invite"); }
       } catch { sessionStorage.removeItem("colosseum.pending-group-invite"); }
       channel = client.channel(`study-group:${groupId}`)
-        .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: `group_id=eq.${groupId}` }, () => { void loadMessages(client); })
-        .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions", filter: `group_id=eq.${groupId}` }, () => { void loadReactions(client); })
+        .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: `group_id=eq.${groupId}` }, () => { void refreshRoom(client, messageLimit); })
+        .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions", filter: `group_id=eq.${groupId}` }, () => { void refreshRoom(client, messageLimit); })
         .subscribe((status) => {
           if (!active) return;
           setLive(status === "SUBSCRIBED");
-          if (status === "SUBSCRIBED") { void loadMessages(client); void loadReactions(client); }
+          if (status === "SUBSCRIBED") { void refreshRoom(client, messageLimit); }
           if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setError("Live updates are reconnecting. You can still send messages; refresh if new ones don’t appear.");
         });
-      await loadMessages(client);
-      await loadReactions(client);
+      await refreshRoom(client, messageLimit);
+      await loadMembers(client);
       setLoading(false);
     })();
     return () => { active = false; if (channel && supabase) void supabase.removeChannel(channel); };
-  }, [groupId, loadMessages, loadReactions]);
+  }, [groupId, messageLimit, refreshRoom, loadMembers]);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: loading ? "instant" : "smooth", block: "end" }); }, [messages, loading]);
+
+  async function changeMemberRole(memberId: string, role: string) {
+    const supabase = createClient();
+    if (!supabase) return;
+    const { error: roleError } = await supabase.rpc("set_group_member_role", {
+      p_group_id: groupId, p_user_id: memberId, p_role: role,
+    });
+    if (roleError) setError(roleError.message || "That member role could not be changed.");
+    else { setNotice("Member role updated."); await loadMembers(supabase); }
+  }
 
   async function issueInvite() {
     const supabase = createClient();
@@ -235,10 +278,19 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
     setMakingInvite(false);
   }
 
+  async function revokeInvites() {
+    if (!window.confirm("Revoke every outstanding invite code for this group? Classmates who already joined keep their access.")) return;
+    const supabase = createClient();
+    if (!supabase) return;
+    const { error: revokeError } = await supabase.rpc("revoke_group_invites", { p_group_id: groupId });
+    if (revokeError) setError("Invite codes could not be revoked. Apply the latest database migration, then try again.");
+    else { setInviteCode(""); setNotice("All outstanding invite codes for this group have been revoked."); }
+  }
+
   async function copyInvite() {
     if (!inviteCode) return;
     await navigator.clipboard.writeText(inviteCode);
-    setNotice("Invitation code copied. It can be used for 90 days; share it with classmates you trust.");
+    setNotice("Invitation code copied. It can be used for 30 days; share it with classmates you trust.");
   }
 
   function acceptFile(selected: File | null) {
@@ -278,7 +330,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
     if (insertError) {
       if (storagePath) await supabase.storage.from("colosseum-resources").remove([storagePath]);
       setError("Your message didn’t send. Please try again.");
-    } else { setBody(""); setFile(null); setKind("chat"); if (live) void loadMessages(supabase); }
+    } else { setBody(""); setFile(null); setKind("chat"); if (live) void refreshRoom(supabase, messageLimit); }
     setSending(false);
   }
 
@@ -290,7 +342,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
       ? await supabase.from("message_reactions").delete().eq("id", existing.id)
       : await supabase.from("message_reactions").insert({ group_id: groupId, message_id: messageId, user_id: userId, emoji });
     if (result.error) setError("That reaction couldn’t be saved. Refresh and try again.");
-    else void loadReactions(supabase);
+    else void refreshRoom(supabase, messageLimit);
   }
 
   const countsByMessage = useMemo(() => {
@@ -306,12 +358,14 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
 
   return <section className="section-page group-room-page">
     <Link href="/groups" className="back-link"><ArrowLeft size={14}/> All study groups</Link>
-    <div className="section-heading group-room-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">STUDY GROUP{group?.role === "admin" ? " · GROUP ADMIN" : ""}</span><h1>{group?.name ?? "Group room"}</h1><p>{group?.description || (group?.course_code ? group.course_code : "Your group’s shared room")}</p></div><div className="section-heading-actions"><span className={`room-live-status ${live ? "is-live" : ""}`}><i/>{live ? "Live" : "Connecting"}</span>{group?.role === "admin" ? <button className="button button-secondary" onClick={() => inviteCode ? void copyInvite() : void issueInvite()} disabled={makingInvite}>{makingInvite ? <LoaderCircle size={14} className="group-spin"/> : <UsersRound size={14}/>} {inviteCode ? "Copy invite" : "Invite classmates"}</button> : <span className="group-admin-note">Ask a group admin for an invite code.</span>}</div></div>
-    {inviteCode && <div className="group-invite-ready"><span>Share this code with your classmates <small>It expires in 90 days and can be used up to 500 times.</small></span><strong>{inviteCode.match(/.{1,4}/g)?.join(" ")}</strong><button className="icon-button" onClick={() => void copyInvite()} aria-label="Copy invite code"><Check size={16}/></button></div>}
+    <div className="section-heading group-room-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">STUDY GROUP{group?.role === "admin" ? " · GROUP ADMIN" : ""}</span><h1>{group?.name ?? "Group room"}</h1><p>{group?.description || (group?.course_code ? group.course_code : "Your group’s shared room")}</p></div><div className="section-heading-actions"><span className={`room-live-status ${live ? "is-live" : ""}`}><i/>{live ? "Live" : "Connecting"}</span>{group?.role === "admin" ? <><button className="button button-secondary" onClick={() => inviteCode ? void copyInvite() : void issueInvite()} disabled={makingInvite}>{makingInvite ? <LoaderCircle size={14} className="group-spin"/> : <UsersRound size={14}/>} {inviteCode ? "Copy invite" : "Invite classmates"}</button><button className="button button-secondary" onClick={() => void revokeInvites()}>Revoke invites</button></> : <span className="group-admin-note">Ask a group admin for an invite code.</span>}</div></div>
+    {inviteCode && <div className="group-invite-ready"><span>Share this code with your classmates <small>It expires in 30 days and can be used up to 100 times.</small></span><strong>{inviteCode.match(/.{1,4}/g)?.join(" ")}</strong><button className="icon-button" onClick={() => void copyInvite()} aria-label="Copy invite code"><Check size={16}/></button></div>}
     {error && <div className="notice group-error" role="alert"><ShieldCheck size={15}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14}/></button></div>}
     {notice && <div className="notice group-error" role="status"><Check size={15}/><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={14}/></button></div>}
+    {members.length > 0 && <div className="group-members-panel"><strong>Members</strong><div className="group-members-list">{members.map((member) => <span className="group-member-chip" key={member.user_id}>{member.user_id === userId ? "You" : member.display_name}{group?.role === "admin" && member.user_id !== userId ? <select aria-label={`Role for ${member.display_name}`} value={member.role} onChange={(event) => void changeMemberRole(member.user_id, event.target.value)}><option value="student">Student</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select> : <small>{member.role}</small>}</span>)}</div></div>}
     <div className={`group-chat-panel ${dragging ? "is-dragging" : ""}`} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragOver={(event) => event.preventDefault()} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}>
-      <div className="group-chat-topline"><div><MessageCircle size={15}/><strong>Group conversation</strong><span>Messages and files are shared with group members.</span></div><span className="group-chat-count">{messages.length ? `Latest ${messages.length}` : "A fresh start"}</span></div>
+      <div className="group-chat-topline"><div><MessageCircle size={15}/><strong>Group conversation</strong><span>Messages and files are shared with group members.</span></div><span className="group-chat-count">{messages.length ? `Showing ${messages.length}` : "A fresh start"}</span></div>
+      {hasOlderMessages && <div className="group-load-older"><button className="button button-secondary" onClick={() => { const nextLimit = messageLimit + 100; setMessageLimit(nextLimit); const supabase = createClient(); if (supabase) void refreshRoom(supabase, nextLimit); }}>Load older messages</button></div>}
       <div className="group-chat-feed" aria-live="polite">
         {loading ? <div className="group-chat-empty"><LoaderCircle className="group-spin" size={19}/><span>Opening your group room…</span></div> : messages.length ? messages.map((message) => <article className={`group-message ${message.sender_id === userId ? "mine" : ""}`} key={message.id}><div className="group-message-avatar">{message.sender_name.slice(0, 1).toUpperCase()}</div><div className="group-message-content"><div className="group-message-meta"><strong>{message.sender_id === userId ? "You" : message.sender_name}</strong>{message.message_type === "feedback" && <span className="feedback-tag"><Smile size={11}/> Feedback</span>}<time dateTime={message.created_at}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.created_at))}</time></div>{message.body && <MessageBody body={message.body}/ >}{message.attachment_path && <Attachment message={message}/>}<div className="group-reactions">{reactions.map((emoji) => { const own = (countsByMessage.get(message.id) ?? []).some((reaction) => reaction.user_id === userId && reaction.emoji === emoji); const count = (countsByMessage.get(message.id) ?? []).filter((reaction) => reaction.emoji === emoji).length; return <button type="button" key={emoji} className={own ? "reaction-selected" : ""} aria-label={`${count} ${emoji} reactions`} onClick={() => void toggleReaction(message.id, emoji)}>{emoji}{count > 0 && <span>{count}</span>}</button>; })}</div></div></article>) : <div className="group-chat-empty"><span className="group-empty-icon"><MessageCircle size={20}/></span><strong>Start the conversation.</strong><span>Ask a question, share a useful link, or drop in a reading for everyone.</span></div>}
         <div ref={bottomRef}/>
@@ -342,7 +396,8 @@ function MessageBody({ body }: { body: string }) {
 
 function Attachment({ message }: { message: ChatMessage }) {
   if (!message.attachment_url || !message.attachment_name) return <div className="group-attachment-unavailable"><FileText size={15}/>Shared file unavailable</div>;
-  if (message.attachment_mime_type?.startsWith("image/")) return <a className="group-image-attachment" href={message.attachment_url} target="_blank" rel="noopener noreferrer"><img src={message.attachment_url} alt={message.attachment_name}/><span>{message.attachment_name}</span></a>;
+  if (message.attachment_mime_type?.startsWith("image/")) return <a className="group-image-attachment" href={message.attachment_url} target="_blank" rel="noopener noreferrer">{/* eslint-disable-next-line @next/next/no-img-element -- signed Supabase URLs have a project-specific host */}
+<img src={message.attachment_url} alt={message.attachment_name}/><span>{message.attachment_name}</span></a>;
   return <a className="group-pdf-attachment" href={message.attachment_url} target="_blank" rel="noopener noreferrer"><FileText size={17}/><span><strong>{message.attachment_name}</strong><small>PDF · Open in a new tab</small></span><ArrowDown size={15}/></a>;
 }
 

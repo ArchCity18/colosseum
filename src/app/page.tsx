@@ -3,7 +3,6 @@ import { createClient } from "@/lib/supabase/server";
 import { DashboardOverview } from "@/components/dashboard-overview";
 
 type Group = { id: string; name: string; description: string | null; created_at: string };
-type Task = { id: string; title: string; due_at: string | null; completed_at: string | null };
 type Activity = { id: string; body: string; created_at: string; study_groups: { name: string } | null };
 
 function dateLabel(date: Date) {
@@ -33,25 +32,26 @@ export default async function Home() {
     /[ ._-]/
   )[0];
 
-  const [groupRows, taskRows, memberships] = await Promise.all([
-    supabase.from("group_members").select("study_groups(id,name,description,created_at)").eq("user_id", user.id),
-    supabase
-      .from("study_tasks")
-      .select("id,title,due_at,completed_at")
-      .eq("user_id", user.id)
-      .is("completed_at", null)
-      .order("due_at", { ascending: true })
-      .limit(4),
-    supabase.from("group_members").select("group_id").eq("user_id", user.id),
-  ]);
+  // Server-owned data only: shared groups, their activity, and academic
+  // records saved to the account. Planner tasks, courses, decks, and quizzes
+  // are browser-owned today and are read by the dashboard from local storage,
+  // so the two sources are never silently mixed for the same domain.
+  const memberships = await supabase
+    .from("group_members")
+    .select("group_id, study_groups(id,name,description,created_at)")
+    .eq("user_id", user.id);
+  const membershipRows = (memberships.data ?? []) as unknown as {
+    group_id: string;
+    study_groups: Group | null;
+  }[];
+  const groupIds = [...new Set(membershipRows.map((row) => row.group_id))];
+  const groups = membershipRows
+    .flatMap((row) => (row.study_groups ? [row.study_groups] : []))
+    .slice(0, 4);
 
-  const groupIds = [...new Set((memberships.data ?? []).map((row) => row.group_id))];
   const [
     { data: activityData, error: activityError },
-    { count: courseTotal, error: courseError },
     { data: academicRows, error: academicError },
-    { data: sessions, error: sessionError },
-    { data: reviews, error: reviewError },
   ] = await Promise.all([
     groupIds.length
       ? supabase
@@ -61,85 +61,32 @@ export default async function Home() {
           .order("created_at", { ascending: false })
           .limit(4)
       : Promise.resolve({ data: [], error: null }),
-    groupIds.length
-      ? supabase.from("courses").select("id", { count: "exact", head: true }).in("group_id", groupIds)
-      : Promise.resolve({ count: 0, error: null }),
     supabase
       .from("academic_courses")
-      .select("credits,grade_points,is_included,academic_terms!inner(status)")
+      .select("credits,grade_points,is_included,course_status")
       .eq("user_id", user.id)
-      .eq("academic_terms.status", "verified")
       .not("grade_points", "is", null),
-    supabase
-      .from("study_sessions")
-      .select("started_at,ended_at")
-      .eq("user_id", user.id)
-      .not("ended_at", "is", null)
-      .gte("started_at", new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString())
-      .limit(500),
-    supabase
-      .from("flashcard_reviews")
-      .select("flashcard_id,rating,reviewed_at")
-      .eq("user_id", user.id)
-      .order("reviewed_at", { ascending: false })
-      .limit(1000),
   ]);
 
-  const groups = ((groupRows.data ?? []) as unknown as { study_groups: Group | null }[])
-    .flatMap((row) => (row.study_groups ? [row.study_groups] : []))
-    .slice(0, 4);
-  const tasks = (taskRows.data ?? []) as Task[];
   const activities = (activityData ?? []) as unknown as Activity[];
-  const courseCount = courseTotal ?? 0;
-
-  const verifiedCourses = academicRows ?? [];
-  const verifiedCredits = verifiedCourses
-    .filter((row) => row.is_included)
-    .reduce((sum, row) => sum + Number(row.credits), 0);
-  const verifiedCgpa = verifiedCredits
-    ? verifiedCourses
-        .filter((row) => row.is_included)
-        .reduce((sum, row) => sum + Number(row.credits) * Number(row.grade_points), 0) / verifiedCredits
-    : null;
-
-  const studyHours =
-    (sessions ?? []).reduce(
-      (sum, row) => sum + Math.max(0, new Date(row.ended_at as string).getTime() - new Date(row.started_at).getTime()),
-      0
-    ) / 3600000;
-
-  const latestReviews = new Map<string, number>();
-  for (const review of reviews ?? []) {
-    if (!latestReviews.has(review.flashcard_id)) latestReviews.set(review.flashcard_id, review.rating);
-  }
-  const flashcardMastery = latestReviews.size
-    ? Math.round(([...latestReviews.values()].filter((rating) => rating >= 2).length / latestReviews.size) * 100)
-    : null;
-
-  const dataError = !!(
-    groupRows.error ||
-    taskRows.error ||
-    memberships.error ||
-    activityError ||
-    courseError ||
-    academicError ||
-    sessionError ||
-    reviewError
+  const accountCourses = (academicRows ?? []).filter(
+    (row) => row.is_included && row.course_status !== "withdrawn" && row.course_status !== "incomplete"
   );
+  const accountCredits = accountCourses.reduce((sum, row) => sum + Number(row.credits), 0);
+  const accountCgpa = accountCredits
+    ? accountCourses.reduce((sum, row) => sum + Number(row.credits) * Number(row.grade_points), 0) /
+      accountCredits
+    : null;
 
   return (
     <DashboardOverview
       greeting={greetingLabel(now, greetingName)}
       dateText={dateLabel(now)}
       groups={groups}
-      tasks={tasks}
       activities={activities}
-      courseCount={courseCount}
-      studyHours={studyHours}
-      flashcardMastery={flashcardMastery}
-      verifiedCgpa={verifiedCgpa}
-      verifiedCredits={verifiedCredits}
-      dataError={dataError}
+      accountCgpa={accountCgpa}
+      accountCredits={accountCredits}
+      dataError={Boolean(memberships.error || activityError || academicError)}
     />
   );
 }

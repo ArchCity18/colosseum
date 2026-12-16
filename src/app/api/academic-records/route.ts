@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { isAllowedRequestOrigin } from "@/lib/app-origin";
 import type { LocalResult } from "@/lib/local-workspace";
 
 const recordSchema = z.object({
@@ -18,6 +19,7 @@ const recordSchema = z.object({
 
 const payloadSchema = z.object({ records: z.array(recordSchema).max(500) });
 const deleteSchema = z.object({ ids: z.array(z.string().min(1).max(120)).min(1).max(500) });
+const MAX_BODY_BYTES = 512 * 1024;
 
 async function getUser() {
   const supabase = await createClient();
@@ -27,8 +29,12 @@ async function getUser() {
   return { supabase, user };
 }
 
+function bodyTooLarge(request: NextRequest) {
+  return Number(request.headers.get("content-length") || 0) > MAX_BODY_BYTES;
+}
+
 export async function GET(request: NextRequest) {
-  if (request.headers.get("origin") && request.headers.get("origin") !== request.nextUrl.origin) {
+  if (request.headers.get("origin") && !isAllowedRequestOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
   }
   const auth = await getUser();
@@ -39,7 +45,10 @@ export async function GET(request: NextRequest) {
     .select("id,label,status,academic_courses(id,client_id,term_id,code,name,credits,grade,grade_points,is_included,course_status,created_at)")
     .eq("user_id", auth.user.id)
     .order("created_at", { ascending: true });
-  if (error) return NextResponse.json({ error: "Could not load academic account records. Apply migration 0011_academic_account_access.sql and confirm the academic RLS policies." }, { status: 403 });
+  if (error) {
+    console.error("Academic records load failed", { code: error.code });
+    return NextResponse.json({ error: "Could not load your academic account records. Please try again." }, { status: 500 });
+  }
 
   const records = (data ?? []).flatMap((term) => {
     const courses = term.academic_courses as unknown as Array<{
@@ -65,8 +74,11 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (request.headers.get("origin") !== request.nextUrl.origin) {
+  if (!isAllowedRequestOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
+  }
+  if (bodyTooLarge(request)) {
+    return NextResponse.json({ error: "That set of records is too large to save at once." }, { status: 413 });
   }
   const auth = await getUser();
   if ("error" in auth) return auth.error;
@@ -77,57 +89,30 @@ export async function POST(request: NextRequest) {
   const parsed = payloadSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Check the result values and try saving again." }, { status: 400 });
 
-  const grouped = new Map<string, typeof parsed.data.records>();
-  for (const record of parsed.data.records) {
-    const rows = grouped.get(record.term) ?? [];
-    rows.push(record);
-    grouped.set(record.term, rows);
+  const ids = parsed.data.records.map((record) => record.id);
+  if (new Set(ids).size !== ids.length) {
+    return NextResponse.json({ error: "The same record appears more than once. Refresh and try saving again." }, { status: 400 });
   }
 
-  const saved = new Set<string>();
-  for (const [label, records] of grouped) {
-    let { data: term, error: termError } = await auth.supabase
-      .from("academic_terms")
-      .select("id")
-      .eq("user_id", auth.user.id)
-      .eq("label", label)
-      .maybeSingle();
-    if (!term && !termError) {
-      const inserted = await auth.supabase.from("academic_terms")
-        .insert({ user_id: auth.user.id, label, status: "draft" })
-        .select("id")
-        .single();
-      term = inserted.data;
-      termError = inserted.error;
-    }
-    if (termError || !term) {
-      return NextResponse.json({ error: `Could not save the term “${label}”. Check migration 0011 and academic table access.` }, { status: 403 });
-    }
-
-    const rows = records.map((record) => ({
-      user_id: auth.user.id,
-      term_id: term.id,
-      client_id: record.id,
-      code: record.code,
-      name: record.course,
-      credits: record.credits,
-      grade: record.grade,
-      grade_points: record.points,
-      is_included: record.included,
-      course_status: record.status,
-    }));
-    const { error } = await auth.supabase.from("academic_courses")
-      .upsert(rows, { onConflict: "user_id,client_id" });
-    if (error) return NextResponse.json({ error: `Could not save courses for “${label}”. Check migration 0011 and academic table access.` }, { status: 403 });
-    records.forEach((record) => saved.add(record.id));
+  // One RPC = one database transaction, so a failure cannot leave half the
+  // terms saved. See migration 0014_review_hardening.sql.
+  const { data: savedCount, error } = await auth.supabase.rpc("save_academic_records", {
+    p_records: parsed.data.records,
+  });
+  if (error) {
+    console.error("Academic records save failed", { code: error.code });
+    return NextResponse.json({ error: "Could not save those records to your account. Please try again." }, { status: 500 });
   }
 
-  return NextResponse.json({ saved: [...saved], count: saved.size });
+  return NextResponse.json({ saved: ids, count: typeof savedCount === "number" ? savedCount : ids.length });
 }
 
 export async function DELETE(request: NextRequest) {
-  if (request.headers.get("origin") !== request.nextUrl.origin) {
+  if (!isAllowedRequestOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
+  }
+  if (bodyTooLarge(request)) {
+    return NextResponse.json({ error: "That deletion request is too large." }, { status: 413 });
   }
   const auth = await getUser();
   if ("error" in auth) return auth.error;
@@ -136,8 +121,12 @@ export async function DELETE(request: NextRequest) {
   catch { return NextResponse.json({ error: "Could not read the deletion request." }, { status: 400 }); }
   const parsed = deleteSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Select valid account records to remove." }, { status: 400 });
-  const { error } = await auth.supabase.from("academic_courses")
-    .delete().eq("user_id", auth.user.id).in("client_id", parsed.data.ids);
-  if (error) return NextResponse.json({ error: "Could not remove those account records." }, { status: 403 });
-  return NextResponse.json({ deleted: parsed.data.ids.length });
+  const { data: deleted, error } = await auth.supabase.from("academic_courses")
+    .delete().eq("user_id", auth.user.id).in("client_id", parsed.data.ids)
+    .select("client_id");
+  if (error) {
+    console.error("Academic records delete failed", { code: error.code });
+    return NextResponse.json({ error: "Could not remove those account records." }, { status: 500 });
+  }
+  return NextResponse.json({ deleted: deleted?.length ?? 0 });
 }
