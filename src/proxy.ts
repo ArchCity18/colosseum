@@ -2,13 +2,15 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getRequestAppOrigin } from "@/lib/app-origin";
 
-const publicPaths = new Set(["/login", "/auth/callback", "/mfa", "/welcome", "/privacy"]);
+const publicPaths = new Set(["/login", "/auth/callback", "/mfa", "/welcome", "/privacy", "/api/ping"]);
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const appOrigin = getRequestAppOrigin(new URL(request.url));
   const redirectTo = (path: string) => NextResponse.redirect(new URL(path, appOrigin));
   if (pathname === "/auth/callback") return NextResponse.next();
+  // Health ping must stay public and cheap: no session lookup, no MFA gate.
+  if (pathname === "/api/ping") return NextResponse.next();
   const isPublic = publicPaths.has(pathname);
   const projectUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
