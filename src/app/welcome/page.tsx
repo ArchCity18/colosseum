@@ -61,6 +61,12 @@ const features = [
     span: "",
   },
   {
+    icon: ShieldCheck,
+    title: "Security that holds up",
+    copy: "Two-step verification, hashed and revocable invite codes, and database-level privacy on every private record.",
+    span: "",
+  },
+  {
     icon: BookOpen,
     title: "Free starter library",
     copy: "OpenStax, LibreTexts, MIT OpenCourseWare and more — legal, free material from day one.",
@@ -101,7 +107,7 @@ function ProductPreview() {
             <div className="welcome-preview-stats">
               <div>
                 <strong>3.72</strong>
-                <small>CGPA · account record</small>
+                <small>CGPA</small>
               </div>
               <div>
                 <strong>14</strong>
