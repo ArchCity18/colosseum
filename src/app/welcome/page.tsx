@@ -1,96 +1,213 @@
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, BookOpen, ChartNoAxesCombined, ShieldCheck, UsersRound } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  ChartNoAxesCombined,
+  Check,
+  Layers3,
+  Lock,
+  MessageSquare,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  UsersRound,
+} from "lucide-react";
 
-const pillars = [
+const steps = [
   {
-    icon: UsersRound,
-    title: "Study with classmates",
-    copy: "Organize a group around a course, share files, and discuss tricky concepts in one room.",
+    title: "Bring your material",
+    copy: "Upload a textbook chapter PDF, or start from the free starter library of open textbooks.",
   },
   {
-    icon: BookOpen,
-    title: "Keep materials together",
-    copy: "Store course notes, flashcards, practice quizzes, and study tasks without switching tools.",
+    title: "Turn it into practice",
+    copy: "Generate flashcards and quizzes in seconds, then review with spaced repetition that adapts to you.",
+  },
+  {
+    title: "Study together, privately",
+    copy: "Share rooms and files with classmates while your grades and academic record stay yours alone.",
+  },
+];
+
+const features = [
+  {
+    icon: UsersRound,
+    title: "Shared study rooms",
+    copy: "Course groups with live chat, reactions, links, and PDF or image attachments. Invite classmates with a code you can revoke anytime.",
+    span: "wide",
+  },
+  {
+    icon: Sparkles,
+    title: "AI study assistant",
+    copy: "Ask questions and get step-by-step explanations, with automatic model fallback so it keeps answering.",
+    span: "",
+  },
+  {
+    icon: Layers3,
+    title: "Flashcards that schedule themselves",
+    copy: "Rate how well you remembered and Colosseum sets the next review date for every card.",
+    span: "",
   },
   {
     icon: ChartNoAxesCombined,
-    title: "Track your grades",
-    copy: "Calculate your GPA across terms and test how future credits affect your standing.",
+    title: "Academic Intelligence",
+    copy: "GPA and CGPA tracking, transcript extraction, repeat policies, and target projections across terms.",
+    span: "wide",
+  },
+  {
+    icon: Target,
+    title: "Planner & courses",
+    copy: "Tasks, courses, and resources in one calm workspace instead of five scattered apps.",
+    span: "",
+  },
+  {
+    icon: BookOpen,
+    title: "Free starter library",
+    copy: "OpenStax, LibreTexts, MIT OpenCourseWare and more — legal, free material from day one.",
+    span: "",
   },
 ];
+
+const faqs = [
+  {
+    q: "Do I need my own books?",
+    a: "You can bring your own course PDFs, and the starter library links free, openly licensed textbooks you can download. Colosseum turns a chapter PDF into flashcards and a quiz for you.",
+  },
+  {
+    q: "Can my classmates see my grades?",
+    a: "No. Study groups are shared, but your academic record is private to your account, enforced by database row-level security — not just hidden in the interface.",
+  },
+  {
+    q: "Do I need an AI API key?",
+    a: "No. The assistant runs on Colosseum's own keys, with automatic fallback between models so it keeps working when one hits its limit.",
+  },
+  {
+    q: "Is it free?",
+    a: "Yes. Colosseum is free to use, including study groups, flashcards, quizzes, academic tracking, and the AI assistant within fair-use limits.",
+  },
+];
+
+function ProductPreview() {
+  return (
+    <div className="welcome-preview" aria-hidden="true">
+      <div className="welcome-preview-window">
+        <div className="welcome-preview-bar">
+          <span /><span /><span />
+          <em>colosseum — dashboard</em>
+        </div>
+        <div className="welcome-preview-body">
+          <div className="welcome-preview-main">
+            <p className="welcome-preview-greeting">Good evening, Ama</p>
+            <div className="welcome-preview-stats">
+              <div>
+                <strong>3.72</strong>
+                <small>CGPA · account record</small>
+              </div>
+              <div>
+                <strong>14</strong>
+                <small>cards due today</small>
+              </div>
+              <div>
+                <strong>3</strong>
+                <small>study groups</small>
+              </div>
+            </div>
+            <div className="welcome-preview-card">
+              <span className="welcome-preview-eyebrow">FLASHCARD · BIOLOGY</span>
+              <p>What does the mitochondria produce?</p>
+              <div className="welcome-preview-ratings">
+                <span>Again</span><span>Hard</span><span className="is-good">Good</span>
+              </div>
+            </div>
+          </div>
+          <div className="welcome-preview-side">
+            <p className="welcome-preview-side-title"><MessageSquare size={13} /> BIO 201 study room</p>
+            <div className="welcome-bubble">Chapter 4 summary is up 📄</div>
+            <div className="welcome-bubble is-mine">Quiz me on respiration?</div>
+            <div className="welcome-bubble">On it — deck shared ✓</div>
+            <p className="welcome-preview-lock"><Lock size={12} /> Grades stay private</p>
+          </div>
+        </div>
+      </div>
+      <div className="welcome-preview-badge">
+        <ShieldCheck size={15} />
+        <span><strong>Private by design</strong><small>Row-level security on every record</small></span>
+      </div>
+    </div>
+  );
+}
 
 export default function WelcomePage() {
   return (
     <main className="welcome-page">
-      <nav className="welcome-nav">
-        <Link href="/welcome" className="welcome-brand" aria-label="Colosseum home">
-          <Image src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
-        </Link>
-        <div className="welcome-nav-actions">
-          <Link className="welcome-nav-link" href="/login">
-            Sign in
+      <header className="welcome-nav-wrap">
+        <nav className="welcome-nav">
+          <Link href="/welcome" className="welcome-brand" aria-label="Colosseum home">
+            <Image src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
           </Link>
-          <Link className="button button-primary" href="/login?mode=signup">
-            Create account
-          </Link>
-        </div>
-      </nav>
+          <div className="welcome-nav-links">
+            <a href="#how">How it works</a>
+            <a href="#features">Features</a>
+            <a href="#privacy">Privacy</a>
+            <a href="#faq">FAQ</a>
+          </div>
+          <div className="welcome-nav-actions">
+            <Link className="welcome-nav-link" href="/login">Sign in</Link>
+            <Link className="button button-primary" href="/login?mode=signup">Create account</Link>
+          </div>
+        </nav>
+      </header>
 
       <section className="welcome-hero">
         <div className="welcome-copy">
-          <h1>Keep your classes, study groups, and grades in one place.</h1>
-          <p>
-            Colosseum separates collaborative coursework from your private academic record, so you can
-            work with classmates while keeping your grades to yourself.
+          <p className="welcome-eyebrow"><Sparkles size={14} /> The student workspace</p>
+          <h1>Study together.<br /><span>Keep your grades yours.</span></h1>
+          <p className="welcome-lede">
+            Colosseum brings your classes, study groups, flashcards, and academic record into one
+            calm workspace — collaborative where it should be, private where it matters.
           </p>
           <div className="welcome-actions">
             <Link className="welcome-primary" href="/login?mode=signup">
-              Get started <ArrowRight size={16} />
+              Get started free <ArrowRight size={16} />
             </Link>
-            <Link className="welcome-secondary" href="/login">
-              Sign in to existing account
-            </Link>
+            <a className="welcome-secondary" href="#how">See how it works</a>
           </div>
-          <div className="welcome-privacy">
-            <ShieldCheck size={16} />
-            <span>Your academic entries are private to your account.</span>
-          </div>
+          <ul className="welcome-proof">
+            <li><Check size={14} /> Free to use</li>
+            <li><Check size={14} /> No API key needed</li>
+            <li><Check size={14} /> Free starter library</li>
+          </ul>
         </div>
-
-        <aside className="welcome-systems" aria-label="Workspace overview">
-          <article>
-            <h2>
-              <UsersRound size={17} /> Shared study rooms
-            </h2>
-            <p>
-              Create a group for a course, invite classmates with a code, and exchange messages, links,
-              and PDFs.
-            </p>
-          </article>
-          <article>
-            <h2>
-              <ChartNoAxesCombined size={17} /> Private academic record
-            </h2>
-            <p>
-              Log course grades, compare semester averages, and model target GPAs without sharing them.
-            </p>
-          </article>
-          <small>Course grades are entered and managed by you; they are not pulled from your school.</small>
-        </aside>
+        <ProductPreview />
       </section>
 
-      <section className="welcome-pillars">
+      <section className="welcome-section" id="how">
         <div className="welcome-section-intro">
-          <h2>Built for weekly coursework</h2>
-          <p>Everything needed between lectures, without extra clutter.</p>
+          <p className="welcome-eyebrow">How it works</p>
+          <h2>From textbook to top of the class</h2>
+          <p>Three steps between lectures. No setup, no clutter.</p>
         </div>
-        <div className="welcome-pillar-grid">
-          {pillars.map(({ icon: Icon, title, copy }) => (
-            <article className="welcome-pillar" key={title}>
-              <span className="welcome-pillar-icon">
-                <Icon size={18} />
-              </span>
+        <ol className="welcome-steps">
+          {steps.map((step, index) => (
+            <li key={step.title}>
+              <span className="welcome-step-number">{index + 1}</span>
+              <h3>{step.title}</h3>
+              <p>{step.copy}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="welcome-section" id="features">
+        <div className="welcome-section-intro">
+          <p className="welcome-eyebrow">Features</p>
+          <h2>Everything between lectures</h2>
+          <p>One workspace instead of a group chat, a notes app, a GPA calculator, and a flashcard tool.</p>
+        </div>
+        <div className="welcome-bento">
+          {features.map(({ icon: Icon, title, copy, span }) => (
+            <article className={`welcome-feature ${span ? `is-${span}` : ""}`} key={title}>
+              <span className="welcome-feature-icon"><Icon size={18} /></span>
               <h3>{title}</h3>
               <p>{copy}</p>
             </article>
@@ -98,12 +215,59 @@ export default function WelcomePage() {
         </div>
       </section>
 
-      <footer className="welcome-footer">
-        <span>Colosseum</span>
-        <Link href="/privacy">Privacy</Link>
-        <Link href="/login?mode=signup">
-          Create an account <ArrowRight size={14} />
+      <section className="welcome-privacy-band" id="privacy">
+        <div className="welcome-privacy-inner">
+          <div>
+            <p className="welcome-eyebrow is-light"><ShieldCheck size={14} /> Privacy first</p>
+            <h2>Shared rooms. Private record.</h2>
+            <p>
+              Most study apps make you choose between collaboration and privacy. Colosseum separates
+              them at the database level: classmates see the room, never your grades, transcript,
+              or academic history.
+            </p>
+            <Link className="welcome-primary is-light" href="/privacy">
+              Read how your data is handled <ArrowRight size={15} />
+            </Link>
+          </div>
+          <ul className="welcome-privacy-list">
+            <li><Check size={15} /> Row-level security on every private record</li>
+            <li><Check size={15} /> Invite codes hashed, expiring, and revocable</li>
+            <li><Check size={15} /> Two-step verification available</li>
+            <li><Check size={15} /> Browser data scoped to your account</li>
+          </ul>
+        </div>
+      </section>
+
+      <section className="welcome-section" id="faq">
+        <div className="welcome-section-intro">
+          <p className="welcome-eyebrow">FAQ</p>
+          <h2>Questions, answered</h2>
+        </div>
+        <div className="welcome-faq">
+          {faqs.map((faq) => (
+            <details key={faq.q}>
+              <summary>{faq.q}</summary>
+              <p>{faq.a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section className="welcome-cta">
+        <h2>Your arena for the semester.</h2>
+        <p>Create your free account and bring your first chapter.</p>
+        <Link className="welcome-primary is-light" href="/login?mode=signup">
+          Get started free <ArrowRight size={16} />
         </Link>
+      </section>
+
+      <footer className="welcome-footer">
+        <span>Colosseum — study together, keep your grades yours.</span>
+        <div>
+          <Link href="/privacy">Privacy</Link>
+          <Link href="/login">Sign in</Link>
+          <Link href="/login?mode=signup">Create account</Link>
+        </div>
       </footer>
     </main>
   );
