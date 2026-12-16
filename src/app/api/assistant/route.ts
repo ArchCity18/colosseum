@@ -4,10 +4,12 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { consumeAiRequest } from "@/lib/ai-rate-limit";
 import { isAllowedRequestOrigin } from "@/lib/app-origin";
-import { withModelFallback } from "@/lib/gemini";
+import { isModelFallbackError, withModelFallback } from "@/lib/gemini";
+import { askGroq } from "@/lib/groq";
 
 export const runtime = "nodejs";
 const GEMINI_TIMEOUT_MS = 25_000;
+const SYSTEM_INSTRUCTION = "You are Colosseum’s study tutor. Help the student understand and practice academic ideas with clear, age-appropriate explanations. Break difficult topics into steps, ask guiding questions when useful, and encourage the student to do their own work. Be supportive and respectful. Do not claim to have seen course files, grades, or school records unless they are included in the current conversation. If unsure, say so.";
 
 const messageSchema = z.object({
   role: z.enum(["user", "model"]),
@@ -35,7 +37,8 @@ export async function POST(request: NextRequest) {
   if (contentLength > 64 * 1024) return NextResponse.json({ error: "That conversation is too large. Start a shorter chat." }, { status: 413 });
 
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return NextResponse.json({ error: "The study assistant is not configured yet." }, { status: 503 });
+  const groqApiKey = process.env.GROQ_API_KEY;
+  if (!apiKey && !groqApiKey) return NextResponse.json({ error: "The study assistant is not configured yet." }, { status: 503 });
 
   let raw: unknown;
   try {
@@ -57,11 +60,12 @@ export async function POST(request: NextRequest) {
   if (limit === "limited") return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
 
   try {
+    if (!apiKey) throw Object.assign(new Error("Gemini is not configured"), { status: 503 });
     const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
     const interaction = await withModelFallback((model) => ai.interactions.create({
       model,
       store: false,
-      system_instruction: "You are Colosseum’s study tutor. Help the student understand and practice academic ideas with clear, age-appropriate explanations. Break difficult topics into steps, ask guiding questions when useful, and encourage the student to do their own work. Be supportive and respectful. Do not claim to have seen course files, grades, or school records unless they are included in the current conversation. If unsure, say so.",
+      system_instruction: SYSTEM_INSTRUCTION,
       input: messages.map((message) => ({
         type: message.role === "user" ? "user_input" as const : "model_output" as const,
         content: [{ type: "text" as const, text: message.content }],
@@ -71,6 +75,19 @@ export async function POST(request: NextRequest) {
     if (!answer) return NextResponse.json({ error: "I couldn’t make a useful reply this time. Try asking in a different way." }, { status: 502 });
     return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    // Invisible provider switch: Gemini quota/availability failures retry on
+    // Groq's free tier when a key is configured. Students see one assistant.
+    if (groqApiKey && isModelFallbackError(error)) {
+      try {
+        const answer = await askGroq({ apiKey: groqApiKey, messages, systemInstruction: SYSTEM_INSTRUCTION });
+        return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
+      } catch (groqError) {
+        console.error("Groq fallback failed", {
+          name: groqError instanceof Error ? groqError.name : "UnknownError",
+          status: groqError && typeof groqError === "object" && "status" in groqError ? groqError.status : null,
+        });
+      }
+    }
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     console.error("Study assistant request failed", { name: error instanceof Error ? error.name : "UnknownError", status });
     if (status === 429) {
