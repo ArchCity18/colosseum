@@ -1,5 +1,12 @@
 # Colosseum
 
+**Live demo:** https://colosseum-mrle.onrender.com
+
+A study platform for university students: turn course PDFs into flashcards and examination-style quizzes (multiple-choice or essay, with marks and marking guides), track academic results with GPA/CGPA analysis from pasted transcripts, and study in groups with shared resources and chat.
+
+**Stack:** Next.js / TypeScript, Supabase (Postgres, Auth, Storage, row-level security), Gemini + Groq AI with fallbacks, Render. CI runs lint, typecheck, tests, and build on every pull request.
+
+
 Colosseum brings together two connected systems in one student experience:
 
 - **Learning environment:** groups, group courses, shared resources, conversations, study tools and an AI learning assistant.
