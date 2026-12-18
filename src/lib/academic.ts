@@ -59,7 +59,7 @@ export function isTargetFeasible(requiredGpa: number | null, maximumGradePoint: 
   return requiredGpa <= maximumGradePoint;
 }
 
-export type GradeScaleId = "us-4.0" | "scale-5.0" | "scale-4.3" | "percentage-100";
+export type GradeScaleId = "us-4.0" | "ghana-4.0" | "scale-5.0" | "scale-4.3" | "percentage-100";
 
 export function gradePointsForGrade(grade: string, scale: GradeScaleId): number | null {
   const normalized = grade.trim().toUpperCase();
@@ -75,7 +75,8 @@ export function gradePointsForGrade(grade: string, scale: GradeScaleId): number 
 
 export type CourseStatus = "completed" | "repeated" | "resit" | "withdrawn" | "incomplete";
 export type RepeatPolicy = "latest_only" | "highest_only" | "all_attempts";
-export type GradingSchemeId = "us-4.0" | "scale-5.0" | "scale-4.3" | "percentage-100" | "custom";
+export type GradingSchemeId = "us-4.0" | "ghana-4.0" | "scale-5.0" | "scale-4.3" | "percentage-100" | "custom";
+export type ClassificationBasis = "cgpa" | "fgpa";
 
 export type GradingScheme = {
   id: GradingSchemeId;
@@ -85,6 +86,22 @@ export type GradingScheme = {
 };
 
 export const GRADING_SCHEMES: GradingScheme[] = [
+  {
+    id: "ghana-4.0",
+    name: "Ghana 4.0 Scale (A=4.0, B+=3.5)",
+    scaleMax: 4.0,
+    grades: [
+      { label: "A", points: 4.0 },
+      { label: "B+", points: 3.5 },
+      { label: "B", points: 3.0 },
+      { label: "C+", points: 2.5 },
+      { label: "C", points: 2.0 },
+      { label: "D+", points: 1.5 },
+      { label: "D", points: 1.0 },
+      { label: "E", points: 0.5 },
+      { label: "F", points: 0.0 },
+    ],
+  },
   {
     id: "us-4.0",
     name: "4.0 Scale (Standard)",
@@ -165,6 +182,7 @@ export type AcademicSettings = {
   repeatPolicy: RepeatPolicy;
   targetCgpa: number | null;
   currentSemester: string;
+  classificationBasis?: ClassificationBasis;
   customGrades?: { label: string; points: number }[];
 };
 
@@ -183,6 +201,7 @@ export const DEFAULT_ACADEMIC_SETTINGS: AcademicSettings = {
   repeatPolicy: "latest_only",
   targetCgpa: null,
   currentSemester: "Fall 2026",
+  classificationBasis: "cgpa",
 };
 
 export type CourseRecordInput = {
@@ -237,10 +256,45 @@ export type AcademicSummaryReport = {
   evaluatedCourses: EvaluatedCourse[];
   direction: PerformanceDirection;
   latestTermDelta: number | null;
+  levels: LevelSummary[];
+  /** Weighted FGPA over completed levels, renormalized to their weights. */
+  fgpaCompleted: number | null;
+  /** Average needed across remaining levels (300/400 not yet present) for FGPA 3.60. */
+  fgpaRequiredAverage: number | null;
+  classification: string | null;
   strongestCourses: EvaluatedCourse[];
   attentionCourses: EvaluatedCourse[];
   recommendations: AcademicRecommendation[];
 };
+
+/** Ghana-style degree classification bands on a 4.0 scale. */
+export function classificationFor(value: number | null, scaleMax = 4): string | null {
+  if (value === null || !Number.isFinite(value) || scaleMax !== 4) return null;
+  if (value >= 3.6) return "First Class";
+  if (value >= 3.0) return "Second Class Upper";
+  if (value >= 2.5) return "Second Class Lower";
+  if (value >= 2.0) return "Third Class";
+  if (value >= 1.5) return "Pass";
+  return "Below Pass";
+}
+
+export type LevelSummary = {
+  level: number;
+  weight: number;
+  credits: number;
+  qualityPoints: number;
+  gpa: number | null;
+};
+
+/** FGPA weights by level: Levels 100/200 count once, 300/400 count double. */
+export function levelWeight(level: number): number {
+  return level >= 300 ? 2 : 1;
+}
+
+export function parseLevel(term: string): number | null {
+  const match = term.match(/level\s*(100|200|300|400|500|600|700)/i) ?? term.match(/\b(100|200|300|400)\s*(?:level|sem)/i);
+  return match ? Number(match[1]) : null;
+}
 
 const NON_GPA_STATUSES = new Set<CourseStatus>(["withdrawn", "incomplete"]);
 
@@ -252,6 +306,8 @@ function courseKey(item: CourseRecordInput): string {
 
 function termSortValue(term: string): number | null {
   const normalized = term.toLowerCase();
+  const levelSem = normalized.match(/level\s*(100|200|300|400|500|600|700)\s*(?:sem(?:ester)?\s*)?([1-3])?/);
+  if (levelSem) return Number(levelSem[1]) * 10 + Number(levelSem[2] ?? 0);
   const year = Number(normalized.match(/(?:19|20)\d{2}/)?.[0]);
   if (!Number.isFinite(year)) return null;
   const season = normalized.match(/spring|summer|fall|autumn|winter|term\s*([1-4])/);
@@ -439,8 +495,37 @@ export function evaluateAcademicRecords(
     });
   }
 
+  const levelMap = new Map<number, LevelSummary>();
+  for (const course of includedCourses) {
+    const level = parseLevel(course.term);
+    if (level === null) continue;
+    const entry = levelMap.get(level) ?? { level, weight: levelWeight(level), credits: 0, qualityPoints: 0, gpa: null };
+    entry.credits += course.credits;
+    entry.qualityPoints += course.qualityPoints;
+    levelMap.set(level, entry);
+  }
+  const levels = [...levelMap.values()].sort((a, b) => a.level - b.level);
+  for (const entry of levels) entry.gpa = entry.credits > 0 ? entry.qualityPoints / entry.credits : null;
+  const completedWeight = levels.reduce((sum, entry) => sum + (entry.gpa !== null ? entry.weight : 0), 0);
+  const bankedWeighted = levels.reduce((sum, entry) => sum + (entry.gpa !== null ? entry.weight * entry.gpa : 0), 0);
+  const fgpaCompleted = completedWeight > 0 ? bankedWeighted / completedWeight : null;
+  const remainingLevels = [100, 200, 300, 400].filter((level) => !levelMap.has(level));
+  const remainingWeight = remainingLevels.reduce((sum, level) => sum + levelWeight(level), 0);
+  const fgpaRequiredAverage = levels.length > 0 && remainingWeight > 0
+    ? (3.6 * (completedWeight + remainingWeight) - bankedWeighted) / remainingWeight
+    : null;
+  const classificationBasis = settings.classificationBasis ?? "cgpa";
+  const classification = classificationFor(
+    classificationBasis === "fgpa" ? fgpaCompleted : cgpa,
+    settings.scaleMax
+  );
+
   return {
     cgpa,
+    levels,
+    fgpaCompleted,
+    fgpaRequiredAverage,
+    classification,
     totalCredits: runningCredits,
     totalQualityPoints: runningQualityPoints,
     verifiedCount: records.filter((r) => r.verified).length,
