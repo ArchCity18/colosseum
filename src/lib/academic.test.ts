@@ -58,3 +58,33 @@ describe("academic calculations", () => {
     assert.equal(report.totalCredits, 3);
   });
 });
+
+describe("FGPA, classification, and term order", () => {
+  const record = (term: string, code: string, credits: number, points: number) => ({
+    id: code, term, code, course: code, credits, grade: "A", points,
+    status: "completed" as const, createdAt: "2026-12-16T00:00:00Z",
+  });
+
+  test("Level/Semester terms sort chronologically regardless of paste order", () => {
+    const report = evaluateAcademicRecords([
+      record("Level 100 Sem 1", "A1", 3, 3),
+      record("Level 200 Sem 2", "A2", 3, 3.25),
+      record("Level 100 Sem 2", "A3", 3, 3.5),
+      record("Level 200 Sem 1", "A4", 3, 2),
+    ], DEFAULT_ACADEMIC_SETTINGS);
+    assert.deepEqual(report.terms.map((term) => term.term), [
+      "Level 100 Sem 1", "Level 100 Sem 2", "Level 200 Sem 1", "Level 200 Sem 2",
+    ]);
+  });
+
+  test("FGPA required average matches 1:1:2:2 weighting", () => {
+    // L100: 31 credits, 103 quality points (GPA 3.3226); L200: 33 credits, 90 quality points (GPA 2.7273)
+    const report = evaluateAcademicRecords([
+      record("Level 100 Sem 1", "L100", 31, 103 / 31),
+      record("Level 200 Sem 1", "L200", 33, 90 / 33),
+    ], { ...DEFAULT_ACADEMIC_SETTINGS, schemeId: "ghana-4.0", classificationBasis: "fgpa" });
+    assert.equal(report.levels.length, 2);
+    assert.ok(Math.abs((report.fgpaRequiredAverage ?? 0) - 3.8875) < 0.01);
+    assert.equal(report.classification, "Second Class Upper");
+  });
+});
