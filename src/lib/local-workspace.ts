@@ -159,11 +159,12 @@ const localResultSchema = z.object({
   createdAt: dateField,
 });
 const academicSettingsSchema = z.object({
-  schemeId: z.enum(["us-4.0", "scale-5.0", "scale-4.3", "percentage-100", "custom"]),
+  schemeId: z.enum(["us-4.0", "ghana-4.0", "scale-5.0", "scale-4.3", "percentage-100", "custom"]),
   scaleMax: z.number().finite().positive().max(1_000),
   repeatPolicy: z.enum(["latest_only", "highest_only", "all_attempts"]),
   targetCgpa: z.number().finite().min(0).max(1_000).nullable(),
   currentSemester: z.string().max(200),
+  classificationBasis: z.enum(["cgpa", "fgpa"]).optional(),
   customGrades: z.array(z.object({
     label: z.string().max(100), points: z.number().finite().min(0).max(1_000),
   })).max(100).optional(),
