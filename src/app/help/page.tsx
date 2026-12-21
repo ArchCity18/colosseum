@@ -86,7 +86,9 @@ export default function HelpPage() {
           <h2>AI limits and answers</h2>
           <p>
             Colosseum is free, with hourly fair-use limits on AI features: up to 40 study-assistant
-            questions, 5 textbook-PDF study sets, and 8 transcript extractions per hour. If you hit
+            credits, 5 textbook-PDF credits (1 per flashcard/quiz study set, 2 per textbook chapter), and 8 transcript extractions per hour. A normal
+            assistant question uses 1 credit; an AI Council question, where two models answer and
+            a judge compares them, uses 3 credits. If you hit
             a limit, wait for the next hour. AI answers, flashcards, and extracted transcript rows
             can be wrong — always review them before relying on them or saving them to your
             academic record.

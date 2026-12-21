@@ -90,7 +90,16 @@ export type LocalResult = {
   forceExcluded?: boolean;
   createdAt: string;
 };
+export type LocalTextbook = {
+  id: string;
+  title: string;
+  course: string;
+  chapter: import("./textbook").TextbookChapter;
+  sourcePages?: number;
+  createdAt: string;
+};
 export type WorkspaceData = {
+  textbooks: LocalTextbook[];
   groups: LocalGroup[];
   tasks: LocalTask[];
   courses: LocalCourse[];
@@ -176,6 +185,23 @@ const academicSettingsSchema = z.object({
   })).max(100).optional(),
 });
 
+const textbookChapterSchema = z.object({
+  title: z.string().trim().min(2).max(160),
+  objectives: z.array(z.string().max(400)).max(20),
+  introduction: z.string().max(6000),
+  sections: z.array(z.object({
+    heading: z.string().max(200), body: z.string().max(20000),
+    workedExample: z.string().max(8000).optional(),
+  })).max(20),
+  keyTerms: z.array(z.object({ term: z.string().max(160), definition: z.string().max(800) })).max(40),
+  summary: z.string().max(6000),
+  reviewQuestions: z.array(z.string().max(600)).max(20),
+});
+const localTextbookSchema = z.object({
+  id: idField, title: stringField, course: stringField, createdAt: dateField,
+  chapter: textbookChapterSchema,
+  sourcePages: z.number().finite().min(0).max(100000).optional(),
+});
 const programmeSchema = z.object({
   id: z.string().refine(isProgrammeId),
   customLabel: z.string().trim().max(120).optional(),
@@ -191,7 +217,7 @@ function validItems<T>(value: unknown, schema: z.ZodType<T>): T[] {
 
 export function emptyWorkspace(): WorkspaceData {
   return {
-    groups: [], tasks: [], courses: [], resources: [], decks: [], quizzes: [], results: [],
+    groups: [], tasks: [], courses: [], resources: [], decks: [], quizzes: [], results: [], textbooks: [],
     academicSettings: { ...DEFAULT_ACADEMIC_SETTINGS },
   };
 }
@@ -210,6 +236,7 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
     decks: validItems(raw.decks, localDeckSchema),
     quizzes: validItems(raw.quizzes, localQuizSchema),
     results: validItems(raw.results, localResultSchema),
+    textbooks: validItems(raw.textbooks, localTextbookSchema),
     academicSettings: settings.success ? settings.data : { ...DEFAULT_ACADEMIC_SETTINGS },
     programme: programme.success
       ? { id: programme.data.id as ProgrammeSelection["id"], customLabel: programme.data.customLabel }
@@ -256,12 +283,18 @@ export function readWorkspace(): WorkspaceData {
   }
 }
 
-export function writeWorkspace(data: WorkspaceData) {
-  if (typeof window === "undefined") return;
+/** Returns false when browser storage is full — callers must tell the student. */
+export function writeWorkspace(data: WorkspaceData): boolean {
+  if (typeof window === "undefined") return false;
   const userId = activeWorkspaceUserId();
-  if (!userId) return;
-  window.localStorage.setItem(storageKeyFor(userId), JSON.stringify(parseWorkspaceData(data)));
+  if (!userId) return false;
+  try {
+    window.localStorage.setItem(storageKeyFor(userId), JSON.stringify(parseWorkspaceData(data)));
+  } catch {
+    return false;
+  }
   window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
+  return true;
 }
 
 /** Clear the current account's browser workspace and any legacy unscoped data. */
