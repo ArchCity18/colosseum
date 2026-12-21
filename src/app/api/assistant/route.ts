@@ -6,6 +6,7 @@ import { consumeAiRequest } from "@/lib/ai-rate-limit";
 import { isAllowedRequestOrigin } from "@/lib/app-origin";
 import { isModelFallbackError, withModelFallback } from "@/lib/gemini";
 import { askGroq } from "@/lib/groq";
+import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 
 export const runtime = "nodejs";
 const GEMINI_TIMEOUT_MS = 25_000;
@@ -18,7 +19,16 @@ const messageSchema = z.object({
 
 const requestSchema = z.object({
   messages: z.array(messageSchema).min(1).max(12),
+  programme: z.object({
+    id: z.string().refine(isProgrammeId),
+    customLabel: z.string().trim().max(120).optional(),
+  }).optional(),
 });
+
+function systemInstructionFor(programme: ProgrammeSelection | null): string {
+  const codeInstruction = assistantCodeInstruction(programme);
+  return codeInstruction ? `${SYSTEM_INSTRUCTION} ${codeInstruction}` : SYSTEM_INSTRUCTION;
+}
 
 export async function POST(request: NextRequest) {
   if (!isAllowedRequestOrigin(request)) {
@@ -51,6 +61,10 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return NextResponse.json({ error: "Send up to 12 short messages, each under 3,000 characters." }, { status: 400 });
 
   const messages = parsed.data.messages;
+  const programme: ProgrammeSelection | null = parsed.data.programme
+    ? { id: parsed.data.programme.id as ProgrammeSelection["id"], customLabel: parsed.data.programme.customLabel }
+    : null;
+  const systemInstruction = systemInstructionFor(programme);
   if (messages.at(-1)?.role !== "user" || messages.filter((item) => item.role === "user").length < messages.filter((item) => item.role === "model").length || messages.reduce((sum, item) => sum + item.content.length, 0) > 12000) {
     return NextResponse.json({ error: "Please send a new question with a shorter conversation." }, { status: 400 });
   }
@@ -65,7 +79,7 @@ export async function POST(request: NextRequest) {
     const interaction = await withModelFallback((model) => ai.interactions.create({
       model,
       store: false,
-      system_instruction: SYSTEM_INSTRUCTION,
+      system_instruction: systemInstruction,
       input: messages.map((message) => ({
         type: message.role === "user" ? "user_input" as const : "model_output" as const,
         content: [{ type: "text" as const, text: message.content }],
@@ -79,7 +93,7 @@ export async function POST(request: NextRequest) {
     // Groq's free tier when a key is configured. Students see one assistant.
     if (groqApiKey && isModelFallbackError(error)) {
       try {
-        const answer = await askGroq({ apiKey: groqApiKey, messages, systemInstruction: SYSTEM_INSTRUCTION });
+        const answer = await askGroq({ apiKey: groqApiKey, messages, systemInstruction });
         return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
       } catch (groqError) {
         console.error("Groq fallback failed", {

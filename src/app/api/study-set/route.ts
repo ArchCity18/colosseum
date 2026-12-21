@@ -6,6 +6,7 @@ import { consumeAiRequest } from "@/lib/ai-rate-limit";
 import { isAllowedRequestOrigin } from "@/lib/app-origin";
 import { withModelFallback } from "@/lib/gemini";
 import { buildStudySetPrompt, outputTokenBudget, resolveStudySetSize, type StudySetSize } from "@/lib/study-set-size";
+import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -13,9 +14,15 @@ export const maxDuration = 120;
 const bucket = "colosseum-textbooks";
 const maxPdfBytes = 50 * 1024 * 1024;
 const timeoutMs = 120_000;
+const programmeSchema = z.object({
+  id: z.string().refine(isProgrammeId),
+  customLabel: z.string().trim().max(120).optional(),
+}).optional();
+
 const requestSchema = z.object({
   storagePath: z.string().min(3).max(512),
   quizFormat: z.enum(["multiple-choice", "essay"]).default("multiple-choice"),
+  programme: programmeSchema,
 });
 
 /**
@@ -25,8 +32,8 @@ const requestSchema = z.object({
  */
 function schemasFor(size: StudySetSize) {
   const flashcards = z.array(z.object({
-    front: z.string().trim().min(1).max(500),
-    back: z.string().trim().min(1).max(800),
+    front: z.string().trim().min(1).max(800),
+    back: z.string().trim().min(1).max(2000),
   })).length(size.flashcards);
   const kind = z.enum(["case-study", "direct"]).default("direct");
   return {
@@ -37,8 +44,8 @@ function schemasFor(size: StudySetSize) {
         title: z.string().trim().min(2).max(100),
         questions: z.array(z.object({
           kind,
-          prompt: z.string().trim().min(1).max(1200),
-          options: z.array(z.string().trim().min(1).max(250)).length(4),
+          prompt: z.string().trim().min(1).max(2000),
+          options: z.array(z.string().trim().min(1).max(600)).length(4),
           answer: z.number().int().min(0).max(3),
           marks: z.number().int().min(1).max(2).default(1),
         })).length(size.mcq.total),
@@ -51,8 +58,8 @@ function schemasFor(size: StudySetSize) {
         title: z.string().trim().min(2).max(100),
         questions: z.array(z.object({
           kind,
-          prompt: z.string().trim().min(10).max(1600),
-          modelAnswer: z.string().trim().min(50).max(3000),
+          prompt: z.string().trim().min(10).max(2400),
+          modelAnswer: z.string().trim().min(50).max(5000),
           marks: z.number().int().min(5).max(25),
         })).length(size.essay.total),
       }),
@@ -107,6 +114,9 @@ export async function POST(request: NextRequest) {
 
   const storagePath = parsedRequest.data.storagePath;
   const quizFormat = parsedRequest.data.quizFormat;
+  const programme = parsedRequest.data.programme
+    ? { id: parsedRequest.data.programme.id as ProgrammeSelection["id"], customLabel: parsedRequest.data.programme.customLabel }
+    : null;
   const userFolder = `${authData.user.id}/`;
   const storedName = storagePath.startsWith(userFolder) ? storagePath.slice(userFolder.length) : "";
   if (!storedName || storedName.includes("/") || !/^[A-Za-z0-9._-]+\.pdf$/i.test(storedName)) {
@@ -164,7 +174,7 @@ export async function POST(request: NextRequest) {
     const interaction = await withModelFallback((model) => ai.interactions.create({
       model,
       store: false,
-      system_instruction: buildStudySetPrompt(size, quizFormat),
+      system_instruction: buildStudySetPrompt(size, quizFormat, programme),
       generation_config: { max_output_tokens: outputTokenBudget(size, quizFormat) },
       response_format: { type: "text", mime_type: "application/json", schema: outputSchemaFor(quizFormat) },
       input: [

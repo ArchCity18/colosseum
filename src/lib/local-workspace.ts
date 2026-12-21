@@ -4,6 +4,7 @@ import {
   CourseStatus,
   DEFAULT_ACADEMIC_SETTINGS,
 } from "./academic";
+import { isProgrammeId, type ProgrammeSelection } from "./programme";
 
 export type LocalGroup = {
   id: string;
@@ -98,6 +99,8 @@ export type WorkspaceData = {
   quizzes: LocalQuiz[];
   results: LocalResult[];
   academicSettings?: AcademicSettings;
+  /** Degree programme, e.g. Computer Science — drives IDE-format code answers. */
+  programme?: ProgrammeSelection;
 };
 
 const OWNER_KEY = "colosseum.local-workspace.owner.v1";
@@ -173,6 +176,11 @@ const academicSettingsSchema = z.object({
   })).max(100).optional(),
 });
 
+const programmeSchema = z.object({
+  id: z.string().refine(isProgrammeId),
+  customLabel: z.string().trim().max(120).optional(),
+});
+
 function validItems<T>(value: unknown, schema: z.ZodType<T>): T[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -193,6 +201,7 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
   if (!value || typeof value !== "object" || Array.isArray(value)) return emptyWorkspace();
   const raw = value as Record<string, unknown>;
   const settings = academicSettingsSchema.safeParse(raw.academicSettings);
+  const programme = programmeSchema.safeParse(raw.programme);
   return {
     groups: validItems(raw.groups, localGroupSchema),
     tasks: validItems(raw.tasks, localTaskSchema),
@@ -202,6 +211,9 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
     quizzes: validItems(raw.quizzes, localQuizSchema),
     results: validItems(raw.results, localResultSchema),
     academicSettings: settings.success ? settings.data : { ...DEFAULT_ACADEMIC_SETTINGS },
+    programme: programme.success
+      ? { id: programme.data.id as ProgrammeSelection["id"], customLabel: programme.data.customLabel }
+      : undefined,
   };
 }
 
