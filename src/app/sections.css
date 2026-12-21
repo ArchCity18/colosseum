@@ -2783,3 +2783,6 @@ ol.md-list { list-style: decimal; }
   .textbook-actions, .textbook-toc { display: none !important; }
   .textbook-block { break-inside: avoid-page; }
 }
+.textbook-generate-card { margin-bottom: 18px; }
+.textbook-generate-card > h2 { margin: 0 0 4px; font-size: 17px; }
+.textbook-generate-card > p { margin: 0 0 14px; color: var(--muted); max-width: 640px; }

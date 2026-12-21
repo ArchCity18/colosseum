@@ -14,6 +14,7 @@ import "./academic-intelligence.css";
 import "./privacy.css";
 import "./mobile-responsive.css";
 import "./design.css";
+import "./modern.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

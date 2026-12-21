@@ -1,0 +1,79 @@
+/* Modern polish layer (2026-12-21): app-wide visual/UX refinement.
+   Imported last so it unifies tokens, nav, cards, controls and empty
+   states without rewriting feature CSS. Colosseum cream/green identity
+   is kept; dark theme tokens are untouched except radius/shadow shape. */
+
+:root {
+  --bg: #f6f5f0;
+  --panel: #fffefa;
+  --surface-subtle: #f1efe7;
+  --line: #e6e2d6;
+  --line-strong: #d5cfbd;
+  --green-soft: #eef3ec;
+  --shadow-sm: 0 1px 2px rgba(28, 38, 28, 0.05), 0 1px 6px rgba(28, 38, 28, 0.04);
+  --shadow-md: 0 10px 30px rgba(28, 38, 28, 0.09);
+  --shadow-lg: 0 24px 60px rgba(22, 34, 24, 0.16);
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
+body { font-size: 14.5px; letter-spacing: -0.005em; text-rendering: optimizeLegibility; }
+::selection { background: var(--green-border); }
+h1, h2, h3 { letter-spacing: -0.02em; }
+
+/* Sidebar / navigation */
+.sidebar { background: color-mix(in srgb, var(--panel) 88%, var(--bg)); backdrop-filter: blur(10px); }
+.nav-heading { letter-spacing: 0.08em; font-size: 10.5px; text-transform: uppercase; color: var(--muted); }
+.nav-item { border-radius: 10px; padding: 8px 10px; font-weight: 520; transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease; }
+.nav-item:hover { transform: none; background: var(--surface-subtle); }
+.nav-item.selected { background: var(--green-soft); color: var(--green); font-weight: 640; box-shadow: inset 0 0 0 1px var(--green-border); }
+.nav-item.selected::before { display: none; }
+
+/* Buttons & inputs — one control language everywhere */
+.button { border-radius: 999px; min-height: 38px; font-weight: 580; transition: box-shadow 0.15s ease, background 0.15s ease, transform 0.1s ease; }
+.button:active { transform: translateY(1px); }
+input, textarea, select { border-radius: 12px; }
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 8px; }
+
+/* Cards / panels / tiles */
+.panel, .item-card, .stat-card, .learning-tile, .starter-library, .workflow-modal {
+  border-radius: var(--radius-lg);
+  border-color: var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.item-card, .stat-card, .learning-tile { transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease; }
+.item-card:hover, .learning-tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--green-border); }
+.stat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+.workflow-modal { border-radius: 20px; box-shadow: var(--shadow-lg); }
+.modal-backdrop { backdrop-filter: blur(4px); }
+
+/* Quick actions */
+.quick-action-chip { border-radius: 999px; box-shadow: var(--shadow-sm); transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease; }
+.quick-action-chip:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); }
+
+/* Section pages */
+.section-page { max-width: 1120px; margin-inline: auto; width: 100%; }
+.section-description { max-width: 680px; line-height: 1.65; color: var(--muted); }
+.section-empty { border: 1.5px dashed var(--line-strong); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--panel) 65%, transparent); padding: 36px 24px; text-align: center; }
+.list-row { border-radius: var(--radius-md); transition: background 0.14s ease; }
+.list-row:hover { background: var(--surface-subtle); }
+.pill { border-radius: 999px; letter-spacing: 0.06em; }
+.notice { border-radius: var(--radius-md); box-shadow: var(--shadow-sm); }
+.privacy-callout { border-radius: var(--radius-md); line-height: 1.6; }
+
+/* Mobile tab bar */
+.mobile-tabbar { backdrop-filter: blur(12px); background: color-mix(in srgb, var(--panel) 88%, transparent); border-top: 1px solid var(--line); }
+.mobile-tab { border-radius: 12px; }
+.mobile-tab.is-active { background: var(--green-soft); }
+
+@media (max-width: 640px) {
+  body { font-size: 14px; }
+  .section-empty { padding: 28px 18px; }
+  .button { min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
