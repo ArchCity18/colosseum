@@ -15,8 +15,9 @@ type GeneratedSet = {
   quiz: {
     title: string;
     format: QuizFormat;
-    questions: { prompt: string; options: string[]; answer: number; modelAnswer?: string; marks?: number }[];
+    questions: { prompt: string; options: string[]; answer: number; modelAnswer?: string; marks?: number; kind?: "case-study" | "direct" }[];
   };
+  sizing?: { pages: number; pagesEstimated: boolean; flashcards: number; questions: number; caseStudies: number };
 };
 
 function explainStorageError(message: string) {
@@ -175,7 +176,7 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
 
   return <div className="pdf-study-flow">
     {!generated ? <form className="workflow-form" onSubmit={generate}>
-      <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz in the format you choose.</span></div>
+      <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to the length of your PDF: longer PDFs get more cards and more questions.</span></div>
       <label className="pdf-dropzone">
         <input type="file" accept="application/pdf,.pdf" onChange={(event) => {
           const nextFile = event.target.files?.[0] ?? null;
@@ -198,15 +199,23 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
         <strong>{selectedName || "Choose a PDF textbook or chapter"}</strong>
         <small>{selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB"}</small>
       </label>
+      <div className="pdf-scale-note" aria-label="How study-set size scales with PDF length">
+        <strong>Size scales with your PDF</strong>
+        <span>Up to 5 pages: 8 flashcards · 10 MCQ (2 case studies) or 5 essay (1 case study)</span>
+        <span>6–15 pages: 12 flashcards · 15 MCQ (4 case) or 6 essay (2 case)</span>
+        <span>16–30 pages: 18 flashcards · 20 MCQ (6 case) or 8 essay (3 case)</span>
+        <span>31–60 pages: 24 flashcards · 30 MCQ (9 case) or 10 essay (4 case)</span>
+        <span>61+ pages: 30 flashcards · 40 MCQ (12 case) or 12 essay (5 case)</span>
+      </div>
       {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Your saved PDFs</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={loading} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={loading} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
       {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
       {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
       <div className="workflow-field"><span>Examination style</span><div className="exam-format-switch" role="radiogroup" aria-label="Quiz format">
         <button type="button" role="radio" aria-checked={quizFormat === "multiple-choice"} className={quizFormat === "multiple-choice" ? "is-active" : ""} onClick={() => setQuizFormat("multiple-choice")}>
-          <strong>Multiple choice</strong><small>10 exam questions · A–D · instant marking</small>
+          <strong>Multiple choice</strong><small>10–40 questions by PDF length · case studies included · A–D · instant marking</small>
         </button>
         <button type="button" role="radio" aria-checked={quizFormat === "essay"} className={quizFormat === "essay" ? "is-active" : ""} onClick={() => setQuizFormat("essay")}>
-          <strong>Essay</strong><small>5 exam questions · marks · model answers</small>
+          <strong>Essay</strong><small>5–12 questions by PDF length · case studies included · marks · model answers</small>
         </button>
       </div></div>
       <label className="workflow-field"><span>Course (optional)</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist></label>
@@ -215,9 +224,9 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
       <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>Saving PDF and creating your study set…</>:<><Sparkles size={15}/>{selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
     </form> : <div className="pdf-preview">
       <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGenerated(null)}>Back to my PDFs</button></div>
-      <div className="pdf-preview-summary"><span><Layers3 size={15}/>{generated.flashcards.length} flashcards</span><span><Check size={15}/>{generated.quiz.questions.length} quiz questions</span></div>
-      <div className="pdf-preview-list"><strong>Flashcards · edit before saving</strong>{generated.flashcards.map((card, index) => <article key={index}><label>Prompt<input maxLength={300} value={card.front} onChange={(event) => editCard(index, "front", event.target.value)}/></label><label>Answer<textarea rows={2} maxLength={800} value={card.back} onChange={(event) => editCard(index, "back", event.target.value)}/></label></article>)}</div>
-      <div className="pdf-preview-list"><strong>{generated.quiz.format === "essay" ? "Essay examination" : "Multiple-choice examination"} · edit before saving</strong>{generated.quiz.questions.map((question, index) => <article key={index}><label>Question {index + 1}{question.marks ? ` · ${question.marks} marks` : ""}<textarea rows={2} maxLength={800} value={question.prompt} onChange={(event) => editQuestion(index, event.target.value)}/></label>{generated.quiz.format === "essay" ? <label>Model answer / marking guide<textarea rows={5} maxLength={3000} value={question.modelAnswer ?? ""} onChange={(event) => editModelAnswer(index, event.target.value)}/></label> : <><div className="pdf-options-grid">{question.options.map((option, optionIndex) => <label key={optionIndex}>Choice {String.fromCharCode(65 + optionIndex)}<input maxLength={250} value={option} onChange={(event) => editOption(index, optionIndex, event.target.value)}/></label>)}</div><label>Correct answer<select value={question.answer} onChange={(event) => editCorrectAnswer(index, Number(event.target.value))}>{question.options.map((option, optionIndex) => <option key={optionIndex} value={optionIndex}>{String.fromCharCode(65 + optionIndex)} · {option}</option>)}</select></label></>}</article>)}</div>
+      <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{generated.sizing.pages} pages{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{generated.flashcards.length} flashcards</span><span><Check size={15}/>{generated.quiz.questions.length} quiz questions{generated.sizing ? ` (${generated.sizing.caseStudies} case ${generated.sizing.caseStudies === 1 ? "study" : "studies"})` : ""}</span></div>
+      <div className="pdf-preview-list"><strong>Flashcards · edit before saving</strong>{generated.flashcards.map((card, index) => <article key={index}><label>Prompt<input maxLength={500} value={card.front} onChange={(event) => editCard(index, "front", event.target.value)}/></label><label>Answer<textarea rows={2} maxLength={800} value={card.back} onChange={(event) => editCard(index, "back", event.target.value)}/></label></article>)}</div>
+      <div className="pdf-preview-list"><strong>{generated.quiz.format === "essay" ? "Essay examination" : "Multiple-choice examination"} · edit before saving</strong>{generated.quiz.questions.map((question, index) => <article key={index}><label>Question {index + 1}{question.kind === "case-study" ? " · Case study" : ""}{question.marks ? ` · ${question.marks} marks` : ""}<textarea rows={question.kind === "case-study" ? 4 : 2} maxLength={1600} value={question.prompt} onChange={(event) => editQuestion(index, event.target.value)}/></label>{generated.quiz.format === "essay" ? <label>Model answer / marking guide<textarea rows={5} maxLength={3000} value={question.modelAnswer ?? ""} onChange={(event) => editModelAnswer(index, event.target.value)}/></label> : <><div className="pdf-options-grid">{question.options.map((option, optionIndex) => <label key={optionIndex}>Choice {String.fromCharCode(65 + optionIndex)}<input maxLength={250} value={option} onChange={(event) => editOption(index, optionIndex, event.target.value)}/></label>)}</div><label>Correct answer<select value={question.answer} onChange={(event) => editCorrectAnswer(index, Number(event.target.value))}>{question.options.map((option, optionIndex) => <option key={optionIndex} value={optionIndex}>{String.fromCharCode(65 + optionIndex)} · {option}</option>)}</select></label></>}</article>)}</div>
       {error && <p className="assistant-error" role="alert">{error}</p>}
       <button type="button" className="button button-primary pdf-generate-button" onClick={save}><Check size={15}/>Save both to my study tools</button>
       <p className="form-footnote">These are drafts based on the PDF. Check the answers against your textbook.</p>

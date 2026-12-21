@@ -64,6 +64,8 @@ export type LocalQuizQuestion = {
   modelAnswer?: string;
   /** Examination marks for this question. */
   marks?: number;
+  /** Case-study questions open with a scenario; older quizzes have no kind. */
+  kind?: "case-study" | "direct";
 };
 export type LocalQuiz = {
   id: string;
@@ -146,6 +148,7 @@ const localQuizSchema = z.object({
     answer: z.number().int().min(0).max(19),
     modelAnswer: stringField.optional(),
     marks: z.number().finite().positive().max(1_000).optional(),
+    kind: z.enum(["case-study", "direct"]).optional(),
   })).max(1_000),
 });
 const localResultSchema = z.object({
