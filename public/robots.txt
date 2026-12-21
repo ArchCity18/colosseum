@@ -1,0 +1,21 @@
+User-agent: *
+Allow: /welcome
+Allow: /help
+Allow: /terms
+Allow: /privacy
+Allow: /login
+Disallow: /api/
+Disallow: /auth/
+Disallow: /academic
+Disallow: /admin
+Disallow: /assistant
+Disallow: /courses
+Disallow: /flashcards
+Disallow: /groups
+Disallow: /planner
+Disallow: /quizzes
+Disallow: /resources
+Disallow: /settings
+Disallow: /mfa
+
+Sitemap: https://colosseum-mrle.onrender.com/sitemap.xml

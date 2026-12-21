@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { navigation } from "@/lib/navigation";
+import { isPrivatePath, isPublicPath } from "@/lib/site";
 import { setActiveWorkspaceUser } from "@/lib/local-workspace";
 
 const iconMap = {
@@ -181,12 +182,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }
 
-  if (pathname === "/login" || pathname === "/mfa" || pathname === "/welcome" || pathname === "/privacy") {
-    return <main className="auth-app-shell">{children}</main>;
+  // Public pages (landing, auth, help, terms, privacy) and unknown URLs
+  // (the 404 page) render without the signed-in workspace chrome.
+  if (isPublicPath(pathname) || !isPrivatePath(pathname)) {
+    return <div className="auth-app-shell">{children}</div>;
   }
 
   return (
-    <main className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <button
         className="mobile-nav-trigger"
         aria-label={menuOpen ? "Close navigation" : "Open navigation"}
@@ -441,7 +444,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div>
               <Link href="/settings">Settings</Link>
               <Link href="/help">Help</Link>
-              <Link href="/privacy">Privacy</Link>
+              <Link href="/privacy">Privacy policy</Link>
+              <Link href="/terms">Terms</Link>
             </div>
           </footer>
         </div>
@@ -463,6 +467,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           );
         })}
       </nav>
-    </main>
+    </div>
   );
 }
