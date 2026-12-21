@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
+  BookOpenText,
   CalendarDays,
   ChartNoAxesCombined,
   Clock3,
@@ -37,6 +38,7 @@ type DashboardProps = {
 const quickActions = [
   { label: "Create study group", href: "/groups", icon: UsersRound },
   { label: "Upload resource", href: "/resources", icon: Upload },
+  { label: "Make textbook chapter", href: "/textbook", icon: BookOpenText },
   { label: "Create flashcards", href: "/flashcards", icon: Layers3 },
   { label: "Start quiz", href: "/quizzes", icon: BookOpen },
   { label: "Ask AI assistant", href: "/assistant", icon: Sparkles },
@@ -114,7 +116,7 @@ export function DashboardOverview(props: DashboardProps) {
   );
   const totalCards = local.decks.reduce((total, deck) => total + deck.cards.length, 0);
   const totalQuestions = local.quizzes.reduce((total, quiz) => total + quiz.questions.length, 0);
-  const hasStudyTools = local.decks.length + local.quizzes.length + local.resources.length > 0;
+  const hasStudyTools = local.decks.length + local.quizzes.length + local.resources.length + (local.textbooks?.length ?? 0) > 0;
   const reviewPercent = totalCards > 0 ? Math.round(((totalCards - dueCards) / totalCards) * 100) : 0;
   const learningProgressValue =
     local.decks.length + local.quizzes.length > 0 ? `${local.decks.length + local.quizzes.length}` : "—";
@@ -369,6 +371,12 @@ export function DashboardOverview(props: DashboardProps) {
                     <strong>{local.quizzes.length}</strong>
                     <span>Practice {local.quizzes.length === 1 ? "quiz" : "quizzes"}</span>
                     <small>{totalQuestions} question{totalQuestions === 1 ? "" : "s"} ready</small>
+                  </Link>
+                  <Link className="learning-tile" href="/textbook">
+                    <span className="learning-tile-icon"><BookOpenText size={17} /></span>
+                    <strong>{local.textbooks?.length ?? 0}</strong>
+                    <span>Textbook {(local.textbooks?.length ?? 0) === 1 ? "chapter" : "chapters"}</span>
+                    <small>Drop a PDF, get a chapter</small>
                   </Link>
                   <Link className="learning-tile" href="/resources">
                     <span className="learning-tile-icon"><Upload size={17} /></span>

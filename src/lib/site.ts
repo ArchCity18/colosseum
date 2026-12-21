@@ -34,6 +34,7 @@ export const PRIVATE_PATH_PREFIXES = [
   "/quizzes",
   "/resources",
   "/settings",
+  "/textbook",
 ] as const;
 
 export function isPublicPath(pathname: string) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { Check, FileText, Layers3, LoaderCircle, Sparkles, Trash2 } from "lucide-react";
 import type { LocalDeck, LocalQuiz, LocalTextbook, QuizFormat } from "@/lib/local-workspace";
 import type { TextbookChapter } from "@/lib/textbook";
@@ -37,14 +38,14 @@ function explainStorageError(message: string) {
   return message || "The PDF couldn’t be saved. Please try again.";
 }
 
-export function PdfStudySet({ courses, onSave, onSaveTextbook }: { courses: string[]; onSave: (deck: LocalDeck, quiz: LocalQuiz) => void; onSaveTextbook?: (textbook: LocalTextbook) => boolean }) {
+export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { courses: string[]; onSave: (deck: LocalDeck, quiz: LocalQuiz) => void; onSaveTextbook?: (textbook: LocalTextbook) => boolean; fixedMode?: "textbook" }) {
   const [file, setFile] = useState<File | null>(null);
   const [selectedPdf, setSelectedPdf] = useState<StoredPdf | null>(null);
   const [savedPdfs, setSavedPdfs] = useState<StoredPdf[]>([]);
   const [course, setCourse] = useState("");
   const [quizFormat, setQuizFormat] = useState<QuizFormat>("multiple-choice");
   const [generated, setGenerated] = useState<GeneratedSet | null>(null);
-  const [mode, setMode] = useState<"study-set" | "textbook">("study-set");
+  const [mode, setMode] = useState<"study-set" | "textbook">(fixedMode ?? "study-set");
   const [generatedTextbook, setGeneratedTextbook] = useState<GeneratedTextbook | null>(null);
   const [textbookSaved, setTextbookSaved] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -232,15 +233,15 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook }: { courses: stri
       <TextbookReader chapter={generatedTextbook.chapter} course={course} sourcePages={generatedTextbook.sizing?.pages} />
       {error && <p className="assistant-error" role="alert">{error}</p>}
       {textbookSaved
-        ? <p className="form-footnote">Saved to Resources — find it under “Your textbook chapters”.</p>
-        : <button type="button" className="button button-primary pdf-generate-button" onClick={saveTextbook}><Check size={15}/>Save chapter to my resources</button>}
+        ? <p className="form-footnote">Saved — find it under “Your textbook chapters” in the <Link href="/textbook">Textbook section</Link>.</p>
+        : <button type="button" className="button button-primary pdf-generate-button" onClick={saveTextbook}><Check size={15}/>Save chapter to Textbook</button>}
       <p className="form-footnote">Generated from your PDF only. Check it against the source before relying on it.</p>
     </div></div>;
   }
 
   return <div className="pdf-study-flow">
     {!generated ? <form className="workflow-form" onSubmit={generate}>
-      <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to the length of your PDF: longer PDFs get more cards and more questions.</span></div>
+      <div className="pdf-upload-note"><FileText size={17}/><span>{fixedMode === "textbook" ? "Drop a PDF and Colosseum will save it privately, then write it back as a structured textbook chapter — objectives, sections, worked examples, key terms, summary and review questions — faithful to your source." : "Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to the length of your PDF: longer PDFs get more cards and more questions."}</span></div>
       <label className="pdf-dropzone">
         <input type="file" accept="application/pdf,.pdf" onChange={(event) => {
           const nextFile = event.target.files?.[0] ?? null;
@@ -264,18 +265,18 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook }: { courses: stri
         <small>{selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB"}</small>
       </label>
       <ProgrammeSelect compact showWhenSet={false} />
-      <div className="pdf-scale-note" aria-label="How study-set size scales with PDF length">
+      {mode === "study-set" && <div className="pdf-scale-note" aria-label="How study-set size scales with PDF length">
         <strong>Size scales with your PDF</strong>
         <span>Up to 5 pages: 8 flashcards · 10 MCQ (2 case studies) or 5 essay (1 case study)</span>
         <span>6–15 pages: 12 flashcards · 15 MCQ (4 case) or 6 essay (2 case)</span>
         <span>16–30 pages: 18 flashcards · 20 MCQ (6 case) or 8 essay (3 case)</span>
         <span>31–60 pages: 24 flashcards · 30 MCQ (9 case) or 10 essay (4 case)</span>
         <span>61+ pages: 30 flashcards · 40 MCQ (12 case) or 12 essay (5 case)</span>
-      </div>
+      </div>}
       {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Your saved PDFs</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={loading} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={loading} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
       {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
       {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
-      <div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="PDF output mode">
+      {!fixedMode && <><div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="PDF output mode">
         <button type="button" role="radio" aria-checked={mode === "study-set"} className={mode === "study-set" ? "is-active" : ""} onClick={() => setMode("study-set")}>
           <strong>Flashcards + quiz</strong><small>Deck and examination paper · 1 PDF credit</small>
         </button>
@@ -283,6 +284,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook }: { courses: stri
           <strong>Textbook chapter</strong><small>Full structured chapter to read · {TEXTBOOK_CREDIT_COST} PDF credits · takes longer</small>
         </button>
       </div></div>
+      <p className="form-footnote">Textbook chapters live in the <Link href="/textbook">Textbook section</Link> — generate and read them there.</p></>}
       {mode === "textbook" && <div className="pdf-scale-note" aria-label="How textbook chapter size scales">
         <strong>Chapter size scales with your PDF</strong>
         <span>Up to 5 pages: 3–4 sections · about 1,500 words</span>

@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Bell,
   BookOpen,
+  BookOpenText,
   CalendarDays,
   ChartNoAxesCombined,
   CircleHelp,
@@ -37,6 +38,7 @@ const iconMap = {
   LayoutDashboard,
   UsersRound,
   BookOpen,
+  BookOpenText,
   FolderOpen,
   Layers3,
   CalendarDays,
@@ -55,6 +57,7 @@ const adminNavigation = {
 const actions = [
   { label: "New study group", href: "/groups", icon: UsersRound },
   { label: "Add resource", href: "/resources", icon: FileText },
+  { label: "Make textbook chapter", href: "/textbook", icon: BookOpenText },
   { label: "Create flashcards", href: "/flashcards", icon: Layers3 },
   { label: "Create quiz", href: "/quizzes", icon: BookOpen },
   { label: "Study assistant", href: "/assistant", icon: Sparkles },
