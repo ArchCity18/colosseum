@@ -30,7 +30,7 @@ const steps = [
   },
   {
     title: "Turn it into practice",
-    copy: "Generate flashcards and a quiz from a chapter, then review with spaced repetition that adapts to you.",
+    copy: "Generate flashcards and a quiz from a chapter — sized to its length, with case-study questions — then review with spaced repetition that adapts to you.",
   },
   {
     title: "Study together, privately",
