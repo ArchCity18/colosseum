@@ -6,7 +6,7 @@ import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { CouncilPanel } from "@/components/council-panel";
 import { markdownToPlainText } from "@/lib/markdown-text";
-import type { CouncilInfo } from "@/lib/council";
+import { councilChipAriaLabel, councilChipLabel, type CouncilInfo } from "@/lib/council";
 
 export type AssistantMessage = { role: "user" | "model"; content: string; council?: CouncilInfo };
 
@@ -116,11 +116,10 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
   return (
     <section className="study-assistant" aria-label="Study assistant">
       <div className="assistant-chat-header">
-        <div className="assistant-avatar"><Sparkles size={16} /></div>
-        <div>
-          <strong>Study assistant</strong>
-          <span>{councilOn ? "AI Council on — models argue, you get the verdict" : "Ask anything about your courses"}</span>
-        </div>
+        <span className="assistant-chat-title">
+          <Sparkles size={14} aria-hidden="true" /> Study assistant
+          {councilOn && <span className="assistant-chat-mode">AI Council on</span>}
+        </span>
         {messages.length > 0 && (
           <button
             className="chat-clear"
@@ -161,7 +160,6 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
                 <article className="assistant-message model" key={`${index}-model`}>
                   <div className="assistant-message-head">
                     <span className="assistant-message-mark" aria-hidden="true"><Sparkles size={12} /></span>
-                    <span className="assistant-message-name">Colosseum</span>
                     <CopyAnswerButton content={message.content} />
                   </div>
                   <RichText text={message.content} className="assistant-rich-text" />
@@ -173,7 +171,6 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
               <article className="assistant-message model assistant-loading" aria-label={loadingLabel}>
                 <div className="assistant-message-head">
                   <span className="assistant-message-mark" aria-hidden="true"><Sparkles size={12} /></span>
-                  <span className="assistant-message-name">Colosseum</span>
                 </div>
                 <p className="assistant-status">
                   <span className="assistant-status-dot" aria-hidden="true" />
@@ -214,15 +211,15 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
               type="button"
               className={councilOn ? "council-chip active" : "council-chip"}
               aria-pressed={councilOn}
-              aria-label={councilOn ? "AI Council on, uses 3 credits. Turn off" : "AI Council off, uses 1 credit. Turn on"}
+              aria-label={councilChipAriaLabel(councilOn)}
+              title={councilChipAriaLabel(councilOn)}
               onClick={() => setCouncilOn((value) => !value)}
               disabled={loading}
             >
-              <Scale size={13} /> AI Council
-              <span className="council-chip-cost">{councilOn ? "3 credits" : "1 credit"}</span>
+              <Scale size={13} /> {councilChipLabel(councilOn)}
             </button>
             <span className="assistant-composer-hint">
-              {draft.length > 2400 ? `${draft.length}/3000` : "Enter to send · Shift+Enter for a new line"}
+              {draft.length > 2400 ? `${draft.length}/3000` : councilOn ? "Council verdict · 3 credits" : "Single answer · 1 credit"}
             </span>
             <button
               type="submit"
@@ -236,7 +233,7 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
         </form>
         <p className="assistant-privacy">
           Your message is sent to Google Gemini to generate a reply
-          {councilOn ? ", and with AI Council on, also to Groq-hosted models (GPT-OSS, and Qwen as tiebreaker) so they can be compared" : ""}.
+          {councilOn ? ", and with AI Council on, also to Groq-hosted models (GPT-OSS answers, Qwen judges) so they can be compared" : ""}.
           Colosseum doesn’t save it as a Gemini conversation, but Google may retain API prompts for abuse monitoring; product
           improvement data use depends on the API project’s free or paid tier. Don’t include private grades, contact details, or
           other sensitive information. <a href="/privacy">Privacy details</a>

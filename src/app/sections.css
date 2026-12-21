@@ -43,8 +43,8 @@
 }
 
 .section-heading h1 {
-  font-size: 24px;
-  font-weight: 650;
+  font-size: 28px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   margin: 0;
   color: var(--ink);
@@ -1210,25 +1210,46 @@
   line-height: 1.5;
 }
 
-/* Study Assistant — modern chat surface */
+/* Study Assistant — minimal chat surface: no card chrome, prose first,
+   floating composer. Colosseum colours, modern messenger layout. */
 .study-assistant {
   max-width: 860px;
   min-height: 560px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  overflow: hidden;
-  box-shadow: var(--shadow-sm);
+  background: transparent;
 }
 
 .assistant-chat-header {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--line);
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 4px 4px 10px;
+}
+
+.assistant-chat-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  letter-spacing: -0.01em;
+}
+
+.assistant-chat-title svg { color: var(--green); }
+
+.assistant-chat-mode {
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 11.5px;
+  font-weight: 650;
 }
 
 .assistant-avatar {
@@ -1269,10 +1290,10 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 999px;
   background: transparent;
-  padding: 6px 12px;
+  padding: 6px 10px;
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;
@@ -1285,7 +1306,7 @@
   display: flex;
   flex: 1;
   min-height: 340px;
-  padding: 24px 20px 8px;
+  padding: 28px 20px 8px;
 }
 
 .assistant-welcome {
@@ -1332,8 +1353,9 @@
 .assistant-starters button {
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: transparent;
-  padding: 8px 14px;
+  background: var(--panel);
+  box-shadow: 0 1px 4px rgba(20, 40, 28, 0.05);
+  padding: 9px 15px;
   color: var(--ink-secondary);
   font-size: 13px;
   cursor: pointer;
@@ -1348,11 +1370,11 @@
 
 .assistant-messages {
   width: 100%;
-  max-width: 680px;
+  max-width: 720px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 36px;
   padding-bottom: 16px;
 }
 
@@ -1360,9 +1382,9 @@
 .assistant-message.user {
   align-self: flex-end;
   max-width: 82%;
-  padding: 10px 16px;
-  border-radius: 20px 20px 6px 20px;
-  background: var(--green-soft);
+  padding: 11px 17px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--green-soft) 72%, var(--panel));
 }
 
 .assistant-message.user p {
@@ -1469,28 +1491,28 @@
 }
 
 .assistant-controls {
-  padding: 4px 16px 14px;
+  padding: 10px 16px 18px;
 }
 
 .assistant-controls .programme-select-compact {
   margin: 0 auto 10px;
-  max-width: 680px;
+  max-width: 720px;
 }
 
 .assistant-composer {
-  max-width: 680px;
+  max-width: 720px;
   margin: 0 auto;
-  border: 1px solid var(--line-strong);
-  border-radius: 24px;
-  padding: 12px 12px 8px 18px;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  padding: 14px 12px 9px 20px;
   background: var(--panel);
-  box-shadow: 0 2px 14px rgba(20, 40, 28, 0.06);
+  box-shadow: 0 8px 32px rgba(20, 40, 28, 0.10), 0 1px 4px rgba(20, 40, 28, 0.06);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .assistant-composer:focus-within {
   border-color: var(--green);
-  box-shadow: 0 2px 18px rgba(20, 40, 28, 0.10);
+  box-shadow: 0 10px 36px rgba(20, 40, 28, 0.13), 0 1px 4px rgba(20, 40, 28, 0.06);
 }
 
 .assistant-composer textarea {
@@ -1545,7 +1567,7 @@
 }
 
 .assistant-privacy {
-  max-width: 680px;
+  max-width: 720px;
   margin: 10px auto 0;
   color: var(--muted);
   font-size: 11.5px;
@@ -1555,7 +1577,7 @@
 
 .assistant-error,
 .assistant-notice {
-  max-width: 680px;
+  max-width: 720px;
   margin: 0 auto 10px;
   padding: 10px 14px;
   border-radius: 12px;
@@ -1580,8 +1602,9 @@
 }
 
 @media (max-width: 640px) {
-  .assistant-chat-body { padding: 18px 14px 4px; }
+  .assistant-chat-body { padding: 18px 6px 4px; }
   .assistant-message.user { max-width: 90%; }
+  .assistant-controls { padding: 8px 2px 14px; }
   .assistant-composer-hint { display: none; }
   .assistant-welcome h2 { font-size: 21px; }
 }
@@ -2539,9 +2562,9 @@ ol.md-list { list-style: decimal; }
 .council-panel {
   margin-top: 16px;
   padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--surface-subtle) 55%, transparent);
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface-subtle) 62%, transparent);
   min-width: 0;
 }
 .council-panel-head {
@@ -2569,6 +2592,12 @@ ol.md-list { list-style: decimal; }
 .council-confidence.mostly-agreed { background: var(--surface-subtle); color: var(--ink-secondary); }
 .council-confidence.split { background: var(--danger-soft); color: var(--danger); }
 .council-credits { margin-left: auto; font-size: 11.5px; color: var(--muted); }
+.council-roles {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
 .council-incomplete {
   margin: 9px 0 0;
   font-size: 13px;
@@ -2598,9 +2627,9 @@ ol.md-list { list-style: decimal; }
 .council-difference {
   margin-top: 10px;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 0;
 }
 .council-difference p { margin: 5px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-secondary); }
 .council-difference-topic { margin-top: 0; font-weight: 680; color: var(--ink); }
@@ -2623,9 +2652,9 @@ ol.md-list { list-style: decimal; }
 .council-member-answer {
   margin-top: 10px;
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 0;
   min-width: 0;
   overflow-wrap: anywhere;
 }
