@@ -1213,7 +1213,7 @@
 /* Study Assistant — minimal chat surface: no card chrome, prose first,
    floating composer. Colosseum colours, modern messenger layout. */
 .study-assistant {
-  max-width: 860px;
+  max-width: 1120px;
   min-height: 560px;
   margin: 0 auto;
   display: flex;
@@ -1612,6 +1612,74 @@
 @media (prefers-reduced-motion: reduce) {
   .assistant-status-dot { animation: none; }
   .assistant-send, .assistant-starters button, .assistant-copy { transition: none; }
+}
+
+
+/* Chat history: sidebar on desktop, drawer on mobile */
+.assistant-layout { display: flex; gap: 28px; align-items: flex-start; width: 100%; }
+.assistant-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 560px; }
+.assistant-history {
+  width: 248px; flex: 0 0 auto; position: sticky; top: 16px;
+  display: flex; flex-direction: column; gap: 10px;
+  max-height: calc(100vh - 32px); overflow-y: auto; padding: 4px 2px;
+}
+.assistant-history-head { display: flex; align-items: center; justify-content: space-between; }
+.assistant-history-head span { font-size: 13px; font-weight: 650; color: var(--ink-secondary); }
+.assistant-history-close { display: none; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 4px; }
+.assistant-new-chat {
+  display: inline-flex; align-items: center; gap: 7px; align-self: flex-start;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+  padding: 7px 14px; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer;
+  box-shadow: 0 1px 4px rgba(20,40,28,0.05);
+}
+.assistant-new-chat:hover { background: var(--surface-subtle); }
+.assistant-history-search {
+  display: flex; align-items: center; gap: 7px; border: 1px solid var(--line);
+  border-radius: 999px; padding: 6px 12px; color: var(--muted); background: var(--panel);
+}
+.assistant-history-search input { border: 0; outline: 0; background: transparent; font: inherit; font-size: 13px; width: 100%; color: var(--ink); }
+.assistant-history-empty, .assistant-history-note { font-size: 12px; line-height: 1.55; color: var(--muted); margin: 2px 0; }
+.assistant-history-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.assistant-history-list li { display: flex; align-items: stretch; border-radius: 12px; }
+.assistant-history-list li:hover { background: var(--surface-subtle); }
+.assistant-history-list li.active { background: var(--green-soft); }
+.assistant-history-item {
+  flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; cursor: pointer;
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; font: inherit;
+}
+.assistant-history-title { font-size: 13px; font-weight: 550; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assistant-history-meta { font-size: 11px; color: var(--muted); }
+.assistant-history-actions { display: none; align-items: center; gap: 2px; padding-right: 6px; }
+.assistant-history-list li:hover .assistant-history-actions,
+.assistant-history-list li.active .assistant-history-actions { display: inline-flex; }
+@media (hover: none) { .assistant-history-actions { display: inline-flex; } }
+.assistant-history-actions button {
+  border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  padding: 5px; border-radius: 8px; font-size: 11px; font-weight: 650;
+}
+.assistant-history-actions button:hover { color: var(--ink); background: var(--panel); }
+.assistant-history-actions button.confirm { color: var(--danger); }
+.assistant-history-rename { display: flex; gap: 6px; padding: 6px; width: 100%; }
+.assistant-history-rename input {
+  flex: 1; min-width: 0; border: 1px solid var(--line-strong); border-radius: 8px;
+  padding: 5px 8px; font: inherit; font-size: 13px; background: var(--panel); color: var(--ink);
+}
+.assistant-history-rename button { border: 0; background: var(--green-soft); color: var(--green); border-radius: 8px; padding: 5px 8px; cursor: pointer; }
+.assistant-history-toggle {
+  display: none; align-items: center; gap: 6px; border: 0; background: transparent;
+  color: var(--ink-secondary); font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 6px 8px; border-radius: 999px;
+}
+.assistant-history-toggle:hover { background: var(--surface-subtle); }
+@media (max-width: 860px) {
+  .assistant-history {
+    display: none; position: fixed; inset: 0 auto 0 0; z-index: 60; width: min(300px, 86vw);
+    max-height: none; background: var(--panel); padding: 18px 14px;
+    box-shadow: 12px 0 40px rgba(20,40,28,0.18);
+  }
+  .assistant-history.open { display: flex; }
+  .assistant-history-close { display: inline-flex; }
+  .assistant-history-toggle { display: inline-flex; }
+  .assistant-layout { gap: 0; }
 }
 
 /* PDF Study Set */

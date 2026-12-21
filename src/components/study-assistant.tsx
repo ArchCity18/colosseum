@@ -1,12 +1,22 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, Copy, RotateCcw, Scale, Sparkles } from "lucide-react";
+import { ArrowUp, Check, Copy, History, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
 import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { CouncilPanel } from "@/components/council-panel";
 import { markdownToPlainText } from "@/lib/markdown-text";
 import { councilChipAriaLabel, councilChipLabel, type CouncilInfo } from "@/lib/council";
+import {
+  chatTitleFromMessages,
+  chatUsesCouncil,
+  deleteChat,
+  filterChats,
+  renameChat,
+  upsertChat,
+  type LocalChat,
+} from "@/lib/chat-history";
+import { newId, readWorkspace, writeWorkspace, WORKSPACE_EVENT } from "@/lib/local-workspace";
 
 export type AssistantMessage = { role: "user" | "model"; content: string; council?: CouncilInfo };
 
@@ -36,7 +46,15 @@ function CopyAnswerButton({ content }: { content: string }) {
   );
 }
 
-export function StudyAssistant({ initialMessages = [] }: { initialMessages?: AssistantMessage[] }) {
+export function StudyAssistant({
+  initialMessages = [],
+  initialChats = [],
+  initialActiveChatId = null,
+}: {
+  initialMessages?: AssistantMessage[];
+  initialChats?: LocalChat[];
+  initialActiveChatId?: string | null;
+}) {
   const [messages, setMessages] = useState<AssistantMessage[]>(initialMessages);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(false);
@@ -47,6 +65,86 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
   const [programme] = useProgramme();
   const [councilOn, setCouncilOn] = useState(false);
   const [loadingSeconds, setLoadingSeconds] = useState(0);
+  const [chats, setChats] = useState<LocalChat[]>(initialChats);
+  const [activeChatId, setActiveChatId] = useState<string | null>(initialActiveChatId);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  // Load this account's saved conversations from this browser, and stay
+  // in sync if the workspace changes (account switch, clear).
+  useEffect(() => {
+    if (initialChats.length > 0) return;
+    const sync = () => setChats(readWorkspace().chats);
+    sync();
+    window.addEventListener(WORKSPACE_EVENT, sync);
+    return () => window.removeEventListener(WORKSPACE_EVENT, sync);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function persistChats(next: LocalChat[]) {
+    setChats(next);
+    const saved = writeWorkspace({ ...readWorkspace(), chats: next });
+    if (!saved) {
+      setNotice("Chat history could not be saved — this browser's storage is full. Delete old chats or textbooks to free space.");
+    }
+    return saved;
+  }
+
+  /** Auto-save the current conversation as messages arrive. */
+  function saveConversation(nextMessages: AssistantMessage[], existingId: string | null) {
+    if (nextMessages.length === 0) return existingId;
+    const id = existingId ?? newId();
+    const existing = chats.find((chat) => chat.id === id);
+    const now = new Date().toISOString();
+    const chat: LocalChat = {
+      id,
+      title: existing?.title ?? chatTitleFromMessages(nextMessages),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      messages: nextMessages,
+    };
+    const { chats: next, pruned } = upsertChat(chats, chat);
+    persistChats(next);
+    if (pruned) setNotice("Oldest chats were removed to keep history within its storage limit (50 chats).");
+    setActiveChatId(id);
+    return id;
+  }
+
+  function openChat(chat: LocalChat) {
+    setMessages(chat.messages);
+    setActiveChatId(chat.id);
+    setError("");
+    setNotice("");
+    setHistoryOpen(false);
+    setConfirmDeleteId(null);
+  }
+
+  function startNewChat() {
+    setMessages([]);
+    setActiveChatId(null);
+    setDraft("");
+    setError("");
+    setNotice("");
+    setHistoryOpen(false);
+    inputRef.current?.focus();
+  }
+
+  function removeChat(id: string) {
+    persistChats(deleteChat(chats, id));
+    setConfirmDeleteId(null);
+    if (id === activeChatId) {
+      setMessages([]);
+      setActiveChatId(null);
+    }
+  }
+
+  function submitRename(id: string) {
+    persistChats(renameChat(chats, id, renameDraft));
+    setRenamingId(null);
+  }
 
   useEffect(() => {
     if (!loading) return;
@@ -79,8 +177,9 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
     event?.preventDefault();
     const content = draft.trim();
     if (!content || loading || content.length > 3000) return;
-    const next = [...messages, { role: "user" as const, content }].slice(-12);
+    const next = [...messages, { role: "user" as const, content }];
     setMessages(next);
+    const chatId = saveConversation(next, activeChatId);
     setDraft("");
     setError("");
     setNotice("");
@@ -90,12 +189,14 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
       const response = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.map(({ role, content }) => ({ role, content })), programme: programme ?? undefined, council: councilOn }),
+        body: JSON.stringify({ messages: next.slice(-12).map(({ role, content }) => ({ role, content })), programme: programme ?? undefined, council: councilOn }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The assistant couldn’t reply.");
       const reply: AssistantMessage = { role: "model", content: result.answer, council: result.council };
-      setMessages((current) => [...current, reply].slice(-12));
+      const withReply = [...next, reply];
+      setMessages(withReply);
+      saveConversation(withReply, chatId);
     } catch (cause) {
       setMessages((current) => current.filter((item, index) => index !== current.length - 1 || item.role !== "user"));
       setDraft(content);
@@ -115,20 +216,105 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
 
   return (
     <section className="study-assistant" aria-label="Study assistant">
+      <div className="assistant-layout">
+        <aside className={historyOpen ? "assistant-history open" : "assistant-history"} aria-label="Chat history">
+          <div className="assistant-history-head">
+            <span>History</span>
+            <button type="button" className="assistant-history-close" aria-label="Close history" onClick={() => setHistoryOpen(false)}>
+              <X size={15} />
+            </button>
+          </div>
+          <button type="button" className="assistant-new-chat" onClick={startNewChat}>
+            <Plus size={14} /> New chat
+          </button>
+          {chats.length > 3 && (
+            <label className="assistant-history-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                value={historyQuery}
+                onChange={(event) => setHistoryQuery(event.target.value)}
+                placeholder="Search chats"
+                aria-label="Search chats"
+              />
+            </label>
+          )}
+          {chats.length === 0 ? (
+            <p className="assistant-history-empty">
+              No saved chats yet. Conversations you start are saved here, in this browser for your account.
+            </p>
+          ) : (
+            <ul className="assistant-history-list">
+              {filterChats(chats, historyQuery).map((chat) => (
+                <li key={chat.id} className={chat.id === activeChatId ? "active" : ""}>
+                  {renamingId === chat.id ? (
+                    <form
+                      className="assistant-history-rename"
+                      onSubmit={(event) => { event.preventDefault(); submitRename(chat.id); }}
+                    >
+                      <input
+                        value={renameDraft}
+                        onChange={(event) => setRenameDraft(event.target.value)}
+                        aria-label="Chat title"
+                        autoFocus
+                      />
+                      <button type="submit" aria-label="Save title"><Check size={13} /></button>
+                    </form>
+                  ) : (
+                    <>
+                      <button type="button" className="assistant-history-item" onClick={() => openChat(chat)}>
+                        <span className="assistant-history-title">{chat.title}</span>
+                        <span className="assistant-history-meta">
+                          {new Date(chat.updatedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                          {" · "}{chat.messages.length} messages
+                          {chatUsesCouncil(chat) ? " · Council" : ""}
+                        </span>
+                      </button>
+                      <span className="assistant-history-actions">
+                        <button
+                          type="button"
+                          aria-label={`Rename ${chat.title}`}
+                          onClick={() => { setRenamingId(chat.id); setRenameDraft(chat.title); }}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        {confirmDeleteId === chat.id ? (
+                          <button type="button" className="confirm" aria-label={`Confirm delete ${chat.title}`} onClick={() => removeChat(chat.id)}>
+                            Delete?
+                          </button>
+                        ) : (
+                          <button type="button" aria-label={`Delete ${chat.title}`} onClick={() => setConfirmDeleteId(chat.id)}>
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="assistant-history-note">
+            History lives in this browser for your account (up to 50 chats). Clearing browser data removes it.
+          </p>
+        </aside>
+
+        <div className="assistant-main">
       <div className="assistant-chat-header">
+        <button
+          type="button"
+          className="assistant-history-toggle"
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen((value) => !value)}
+        >
+          <History size={14} /> History
+        </button>
         <span className="assistant-chat-title">
           <Sparkles size={14} aria-hidden="true" /> Study assistant
           {councilOn && <span className="assistant-chat-mode">AI Council on</span>}
         </span>
-        {messages.length > 0 && (
-          <button
-            className="chat-clear"
-            type="button"
-            onClick={() => { setMessages([]); setError(""); setNotice("This conversation was cleared from this device."); }}
-          >
-            <RotateCcw size={13} /> New chat
-          </button>
-        )}
+        <button className="chat-clear" type="button" onClick={startNewChat}>
+          <Plus size={13} /> New chat
+        </button>
       </div>
 
       <div className="assistant-chat-body" aria-live="polite">
@@ -234,10 +420,12 @@ export function StudyAssistant({ initialMessages = [] }: { initialMessages?: Ass
         <p className="assistant-privacy">
           Your message is sent to Google Gemini to generate a reply
           {councilOn ? ", and with AI Council on, also to Groq-hosted models (GPT-OSS answers, Qwen judges) so they can be compared" : ""}.
-          Colosseum doesn’t save it as a Gemini conversation, but Google may retain API prompts for abuse monitoring; product
+          Your conversation is saved to chat history in this browser for your account. Colosseum doesn’t save it as a Gemini conversation, but Google may retain API prompts for abuse monitoring; product
           improvement data use depends on the API project’s free or paid tier. Don’t include private grades, contact details, or
           other sensitive information. <a href="/privacy">Privacy details</a>
         </p>
+      </div>
+        </div>
       </div>
     </section>
   );
