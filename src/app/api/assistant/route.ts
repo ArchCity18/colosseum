@@ -7,7 +7,7 @@ import { isAllowedRequestOrigin } from "@/lib/app-origin";
 import { isModelFallbackError, withModelFallback } from "@/lib/gemini";
 import { askGroq } from "@/lib/groq";
 import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
-import { COUNCIL_MEMBER_LABELS, DEFAULT_TIEBREAKER_MODEL, isCodingQuestion, runCouncil } from "@/lib/council";
+import { COUNCIL_MEMBER_LABELS, DEFAULT_JUDGE_MODEL, runCouncil } from "@/lib/council";
 
 export const runtime = "nodejs";
 const GEMINI_TIMEOUT_MS = 25_000;
@@ -104,9 +104,22 @@ export async function POST(request: NextRequest) {
           apiKey: groqApiKey,
           messages,
           systemInstruction,
-          model: process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_TIEBREAKER_MODEL,
+          model: (process.env.GROQ_JUDGE_MODEL?.trim() || process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_JUDGE_MODEL),
         }),
+      // Qwen is always the judge; Gemini/GPT-OSS only judge if Qwen fails.
       judges: [
+        {
+          id: "qwen" as const,
+          label: COUNCIL_MEMBER_LABELS.qwen,
+          call: (prompt: string) =>
+            askGroq({
+              apiKey: groqApiKey,
+              messages: [{ role: "user", content: prompt }],
+              systemInstruction: "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
+              model: (process.env.GROQ_JUDGE_MODEL?.trim() || process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_JUDGE_MODEL),
+              maxCompletionTokens: 4000,
+            }),
+        },
         {
           id: "gemini" as const,
           label: COUNCIL_MEMBER_LABELS.gemini,
@@ -128,23 +141,10 @@ export async function POST(request: NextRequest) {
               maxCompletionTokens: 4000,
             }),
         },
-        {
-          id: "qwen" as const,
-          label: COUNCIL_MEMBER_LABELS.qwen,
-          call: (prompt: string) =>
-            askGroq({
-              apiKey: groqApiKey,
-              messages: [{ role: "user", content: prompt }],
-              systemInstruction: "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
-              model: process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_TIEBREAKER_MODEL,
-              maxCompletionTokens: 4000,
-            }),
-        },
       ],
       consumeCredit: () => consumeAiRequest(supabase, "assistant"),
       messages,
       systemInstruction,
-      qwenInParallel: isCodingQuestion(messages, programme),
     });
     if (outcome.kind === "limited") {
       return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });

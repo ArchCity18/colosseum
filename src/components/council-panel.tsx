@@ -21,8 +21,7 @@ export function CouncilPanel({ council, defaultOpen = false }: { council: Counci
       <div className="council-panel-head">
         <span className="council-badge">
           <Scale size={13} /> AI Council
-          {council.substituted ? " · Qwen stepped in" : council.tiebreakerUsed ? " · tiebreaker used" : ""}
-          {council.judgedBy ? ` · Judged by ${council.judgedBy}` : ""}
+          {council.substituted ? " · Qwen stepped in as a member" : ""}
         </span>
         {council.confidence && (
           <span className={`council-confidence ${council.confidence}`}>
@@ -33,6 +32,10 @@ export function CouncilPanel({ council, defaultOpen = false }: { council: Counci
           {council.creditsCharged} credit{council.creditsCharged === 1 ? "" : "s"}
         </span>
       </div>
+      <p className="council-roles">
+        {council.members.map((m) => `${m.label} · member`).join("  ·  ")}
+        {council.judgedBy ? `  ·  ${council.judgedBy} · judge` : ""}
+      </p>
       {council.notices?.map((notice, index) => (
         <p className="council-incomplete" key={index}>{notice}</p>
       ))}

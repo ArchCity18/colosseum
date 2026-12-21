@@ -77,7 +77,7 @@ export default function TermsPage() {
           <h2>AI answers can be wrong</h2>
           <p>
             The study assistant, generated flashcards and quizzes, and transcript extraction use
-            AI models (Google Gemini, with Groq-hosted models as a fallback for assistant questions and as members of the optional AI Council, where models answer independently and a judge compares them). Their
+            AI models (Google Gemini, with Groq-hosted models as a fallback for assistant questions and as members of the optional AI Council, where Gemini and GPT-OSS answer independently and Qwen judges and compares them). Their
             output can be incomplete or incorrect. Review everything before relying on it, and
             check extracted transcript rows against your official record before saving them.
             Colosseum is a study aid, not a substitute for your lecturers, textbooks, or your

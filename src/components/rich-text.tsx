@@ -73,9 +73,18 @@ function InlineText({ text }: { text: string }) {
     <>
       {parseInlineFormatting(text).map((part, index) => {
         if (part.code) return <code className="inline-code" key={index}>{part.text}</code>;
-        if (part.bold) return <strong key={index}>{part.text}</strong>;
-        if (part.italic) return <em key={index}>{part.text}</em>;
-        return <span key={index}>{part.text}</span>;
+        let node: React.ReactNode = part.text;
+        if (part.italic) node = <em>{node}</em>;
+        if (part.bold) node = <strong>{node}</strong>;
+        if (part.strike) node = <s>{node}</s>;
+        if (part.href) {
+          return (
+            <a className="md-link" key={index} href={part.href} target="_blank" rel="noopener noreferrer">
+              {node}
+            </a>
+          );
+        }
+        return <span key={index}>{node}</span>;
       })}
     </>
   );
@@ -99,6 +108,13 @@ function MarkdownBlocks({ text }: { text: string }) {
           );
         }
         if (block.type === "rule") return <span key={index} className="md-rule" aria-hidden="true" />;
+        if (block.type === "quote") {
+          return (
+            <blockquote key={index} className="md-quote">
+              <InlineText text={block.text} />
+            </blockquote>
+          );
+        }
         if (block.type === "list") {
           const ListTag = block.ordered ? "ol" : "ul";
           return (

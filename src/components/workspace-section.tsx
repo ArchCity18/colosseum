@@ -46,7 +46,7 @@ const sectionIcons: Record<Section, typeof UsersRound> = {
 };
 
 export function WorkspaceSection({section, groupId}:{section:Section;groupId?:string}) {
-  const [data,setData]=useState<WorkspaceData>({groups:[],tasks:[],courses:[],resources:[],decks:[],quizzes:[],results:[],textbooks:[]});
+  const [data,setData]=useState<WorkspaceData>({chats:[],groups:[],tasks:[],courses:[],resources:[],decks:[],quizzes:[],results:[],textbooks:[]});
   const [modal,setModal]=useState(""); const [notice,setNotice]=useState(""); const [activeQuiz,setActiveQuiz]=useState<string|null>(null); const [activeTextbook,setActiveTextbook]=useState<string|null>(null); const [addCardDeckId,setAddCardDeckId]=useState<string|null>(null);
   useEffect(()=>{const sync=()=>setData(readWorkspace());sync();window.addEventListener("colosseum:workspace",sync);window.addEventListener("storage",sync);return()=>{window.removeEventListener("colosseum:workspace",sync);window.removeEventListener("storage",sync)}},[]);
   const page=metadata[section]; const group=groupId?data.groups.find(x=>x.id===groupId):null;

@@ -75,3 +75,84 @@ test("ragged table rows are normalised, plain text stays a paragraph", () => {
   ]);
   assert.deepEqual(parseMarkdownBlocks(""), []);
 });
+
+import { markdownToPlainText, normaliseHeadingText } from "./markdown-text";
+
+test("AI-ish decorations normalise: emoji numbers, stray markers, stacked rules", () => {
+  const answer = [
+    "---",
+    "## 1️⃣ Why Do We Use Triggers?",
+    "",
+    "A **trigger** fires **automatically**.",
+    "",
+    "---",
+    "---",
+    "",
+    "## 🚀 Watch Out",
+    "",
+    "Unmatched **bold and a * b stays multiplication, *ptr stays a pointer.",
+    "",
+    "---",
+  ].join("\n");
+  const blocks = parseMarkdownBlocks(answer);
+  assert.deepEqual(blocks[0], { type: "heading", level: 2, text: "1. Why Do We Use Triggers?" });
+  assert.equal(blocks.filter((b) => b.type === "rule").length, 1);
+  assert.ok(blocks.some((b) => b.type === "heading" && b.text === "Watch Out"));
+  const plain = markdownToPlainText(answer);
+  assert.ok(!plain.includes("**"), plain);
+  assert.ok(!plain.includes("---"), plain);
+  assert.ok(!plain.includes("1️⃣"), plain);
+  assert.ok(plain.includes("a * b"), plain);
+  assert.ok(plain.includes("*ptr"), plain);
+  assert.equal(normaliseHeadingText("**Key Terms**"), "Key Terms");
+});
+
+test("links, quotes, setext, lone-bold headings, safe hrefs only", () => {
+  const blocks = parseMarkdownBlocks(
+    [
+      "Big Title",
+      "=========",
+      "",
+      "> Remember: test the condition inside the body.",
+      "",
+      "**Quick check**",
+      "",
+      "Read [the docs](https://example.com/docs) or [bad](javascript:alert(1)).",
+    ].join("\n")
+  );
+  assert.deepEqual(blocks[0], { type: "heading", level: 1, text: "Big Title" });
+  assert.equal(blocks[1].type, "quote");
+  assert.deepEqual(blocks[2], { type: "heading", level: 3, text: "Quick check" });
+  const inline = parseInlineFormatting("Read [the docs](https://example.com/docs) or [bad](javascript:alert(1)) and ![diagram](x.png).");
+  assert.ok(inline.some((p) => p.href === "https://example.com/docs" && p.text === "the docs"));
+  assert.ok(!inline.some((p) => p.href?.startsWith("javascript:")));
+  assert.ok(inline.some((p) => p.text === "diagram"));
+});
+
+test("full triggers answer renders with zero raw markdown in plain text", () => {
+  const answer = [
+    "### What Is a Trigger?",
+    "",
+    "A **trigger** is a stored program. It *listens* for events.",
+    "",
+    "| Alarm | Event | Action |",
+    "|---|---|---|",
+    "| Smoke alarm | Smoke | Sounds |",
+    "| **Database trigger** | INSERT/UPDATE/DELETE | Runs SQL |",
+    "",
+    "---",
+    "",
+    "## 1️⃣ Why Do We Use Triggers?",
+    "",
+    "- **Enforce rules** — reject bad rows",
+    "- Keep an `audit_log`",
+    "",
+    "```sql",
+    "CREATE TRIGGER trg AFTER UPDATE ON employees FOR EACH ROW BEGIN END;",
+    "```",
+  ].join("\n");
+  const plain = markdownToPlainText(answer);
+  for (const raw of ["**", "###", "|---", "1️⃣"]) assert.ok(!plain.includes(raw), `${raw} in: ${plain}`);
+  assert.ok(plain.includes("1. Why Do We Use Triggers?"));
+  assert.ok(plain.includes("audit_log"));
+});
