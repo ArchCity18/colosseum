@@ -59,6 +59,7 @@ export function DashboardOverview(props: DashboardProps) {
     decks: [],
     quizzes: [],
     results: [],
+    textbooks: [],
     academicSettings: DEFAULT_ACADEMIC_SETTINGS,
   });
 

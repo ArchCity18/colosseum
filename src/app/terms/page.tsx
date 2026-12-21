@@ -90,8 +90,7 @@ export default function TermsPage() {
           <h2>Free, with fair-use limits</h2>
           <p>
             Colosseum is free to use. To keep it free and working for everyone, AI features have
-            hourly per-account limits: up to 40 study-assistant credits (1 per question, 3 per AI Council question), 5 textbook-PDF study
-            sets, and 8 transcript extractions per hour. Limits may change as costs and capacity
+            hourly per-account limits: up to 40 study-assistant credits (1 per question, 3 per AI Council question), 5 textbook-PDF credits (1 per flashcard/quiz study set, 2 per textbook chapter), and 8 transcript extractions per hour. Limits may change as costs and capacity
             change; if they do, this page will be updated. Colosseum is provided as-is, without
             a guarantee that it will always be available or error-free, and features may change
             or be removed as the product develops.

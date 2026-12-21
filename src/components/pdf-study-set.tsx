@@ -2,7 +2,10 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { Check, FileText, Layers3, LoaderCircle, Sparkles, Trash2 } from "lucide-react";
-import type { LocalDeck, LocalQuiz, QuizFormat } from "@/lib/local-workspace";
+import type { LocalDeck, LocalQuiz, LocalTextbook, QuizFormat } from "@/lib/local-workspace";
+import type { TextbookChapter } from "@/lib/textbook";
+import { TEXTBOOK_CREDIT_COST } from "@/lib/textbook";
+import { TextbookReader } from "@/components/textbook-reader";
 import { createClient } from "@/lib/supabase/client";
 import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
@@ -12,6 +15,11 @@ const bucket = "colosseum-textbooks";
 const maxPdfBytes = 50 * 1024 * 1024;
 
 type StoredPdf = { path: string; name: string; size: number; createdAt?: string };
+type GeneratedTextbook = {
+  chapter: TextbookChapter;
+  sizing?: { pages: number; pagesEstimated: boolean; sections: number; words: number; capped: boolean };
+  creditsCharged?: number;
+};
 type GeneratedSet = {
   title: string;
   flashcards: { front: string; back: string }[];
@@ -29,13 +37,16 @@ function explainStorageError(message: string) {
   return message || "The PDF couldn’t be saved. Please try again.";
 }
 
-export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (deck: LocalDeck, quiz: LocalQuiz) => void }) {
+export function PdfStudySet({ courses, onSave, onSaveTextbook }: { courses: string[]; onSave: (deck: LocalDeck, quiz: LocalQuiz) => void; onSaveTextbook?: (textbook: LocalTextbook) => boolean }) {
   const [file, setFile] = useState<File | null>(null);
   const [selectedPdf, setSelectedPdf] = useState<StoredPdf | null>(null);
   const [savedPdfs, setSavedPdfs] = useState<StoredPdf[]>([]);
   const [course, setCourse] = useState("");
   const [quizFormat, setQuizFormat] = useState<QuizFormat>("multiple-choice");
   const [generated, setGenerated] = useState<GeneratedSet | null>(null);
+  const [mode, setMode] = useState<"study-set" | "textbook">("study-set");
+  const [generatedTextbook, setGeneratedTextbook] = useState<GeneratedTextbook | null>(null);
+  const [textbookSaved, setTextbookSaved] = useState(false);
   const [loading, setLoading] = useState(false);
   const [storageLoading, setStorageLoading] = useState(true);
   const [storageError, setStorageError] = useState("");
@@ -106,9 +117,22 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
     if ((!file && !selectedPdf) || loading) return;
     setError("");
     setGenerated(null);
+    setGeneratedTextbook(null);
+    setTextbookSaved(false);
     setLoading(true);
     try {
       const stored = await savePdfToLibrary();
+      if (mode === "textbook") {
+        const response = await fetch("/api/textbook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ storagePath: stored.path, programme: programme ?? undefined }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "The textbook chapter couldn’t be created.");
+        setGeneratedTextbook(result as GeneratedTextbook);
+        return;
+      }
       const response = await fetch("/api/study-set", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -118,7 +142,7 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
       if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
       setGenerated(result as GeneratedSet);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The study set couldn’t be created. The PDF remains in your private library if it uploaded successfully.");
+      setError(cause instanceof Error ? cause.message : "That couldn’t be created. The PDF remains in your private library if it uploaded successfully.");
     } finally {
       setLoading(false);
     }
@@ -156,6 +180,24 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
     onSave(deck, quiz);
   }
 
+  function saveTextbook() {
+    if (!generatedTextbook || !onSaveTextbook) return;
+    const textbook: LocalTextbook = {
+      id: crypto.randomUUID(),
+      title: generatedTextbook.chapter.title,
+      course,
+      chapter: generatedTextbook.chapter,
+      sourcePages: generatedTextbook.sizing?.pages,
+      createdAt: new Date().toISOString(),
+    };
+    if (onSaveTextbook(textbook)) {
+      setTextbookSaved(true);
+      setError("");
+    } else {
+      setError("This browser’s storage is full, so the chapter couldn’t be saved here. Download or copy the markdown below, or clear old decks/quizzes and try again.");
+    }
+  }
+
   function editCard(index: number, field: "front" | "back", value: string) {
     setGenerated((current) => current ? { ...current, flashcards: current.flashcards.map((card, i) => i === index ? { ...card, [field]: value } : card) } : current);
   }
@@ -177,6 +219,24 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
   }
 
   const selectedName = file?.name || selectedPdf?.name;
+
+  if (generatedTextbook) {
+    return <div className="pdf-study-flow"><div className="pdf-preview">
+      <div className="pdf-preview-heading"><div><span className="panel-kicker">TEXTBOOK CHAPTER · READY TO REVIEW</span><h3>{generatedTextbook.chapter.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGeneratedTextbook(null)}>Back to my PDFs</button></div>
+      <div className="pdf-preview-summary">
+        {generatedTextbook.sizing && <span><FileText size={15}/>{generatedTextbook.sizing.pagesEstimated ? "About " : ""}{generatedTextbook.sizing.pages} pages{generatedTextbook.sizing.pagesEstimated ? " (estimated)" : ""}</span>}
+        <span><Layers3 size={15}/>{generatedTextbook.chapter.sections.length} sections · about {(generatedTextbook.sizing?.words ?? 0).toLocaleString()} words</span>
+        <span><Check size={15}/>{generatedTextbook.creditsCharged ?? TEXTBOOK_CREDIT_COST} PDF credits used</span>
+      </div>
+      {generatedTextbook.sizing?.capped && <p className="form-footnote">Your PDF is longer than 60 pages, so this is a capped full chapter (about 7,000 words) condensed from the whole document — not a page-for-page reproduction.</p>}
+      <TextbookReader chapter={generatedTextbook.chapter} course={course} sourcePages={generatedTextbook.sizing?.pages} />
+      {error && <p className="assistant-error" role="alert">{error}</p>}
+      {textbookSaved
+        ? <p className="form-footnote">Saved to Resources — find it under “Your textbook chapters”.</p>
+        : <button type="button" className="button button-primary pdf-generate-button" onClick={saveTextbook}><Check size={15}/>Save chapter to my resources</button>}
+      <p className="form-footnote">Generated from your PDF only. Check it against the source before relying on it.</p>
+    </div></div>;
+  }
 
   return <div className="pdf-study-flow">
     {!generated ? <form className="workflow-form" onSubmit={generate}>
@@ -215,18 +275,35 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
       {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Your saved PDFs</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={loading} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={loading} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
       {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
       {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
-      <div className="workflow-field"><span>Examination style</span><div className="exam-format-switch" role="radiogroup" aria-label="Quiz format">
+      <div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="PDF output mode">
+        <button type="button" role="radio" aria-checked={mode === "study-set"} className={mode === "study-set" ? "is-active" : ""} onClick={() => setMode("study-set")}>
+          <strong>Flashcards + quiz</strong><small>Deck and examination paper · 1 PDF credit</small>
+        </button>
+        <button type="button" role="radio" aria-checked={mode === "textbook"} className={mode === "textbook" ? "is-active" : ""} onClick={() => setMode("textbook")}>
+          <strong>Textbook chapter</strong><small>Full structured chapter to read · {TEXTBOOK_CREDIT_COST} PDF credits · takes longer</small>
+        </button>
+      </div></div>
+      {mode === "textbook" && <div className="pdf-scale-note" aria-label="How textbook chapter size scales">
+        <strong>Chapter size scales with your PDF</strong>
+        <span>Up to 5 pages: 3–4 sections · about 1,500 words</span>
+        <span>6–15 pages: 5–7 sections · about 3,000 words</span>
+        <span>16–30 pages: 7–10 sections · about 4,500 words</span>
+        <span>31–60 pages: 9–12 sections · about 6,000 words</span>
+        <span>61+ pages: 10–14 sections · about 7,000 words (capped full chapter — very long PDFs are condensed, not reproduced page for page)</span>
+        <span>Faithful to your PDF only: objectives, worked examples from the material, key terms, summary, review questions.</span>
+      </div>}
+      {mode === "study-set" && <div className="workflow-field"><span>Examination style</span><div className="exam-format-switch" role="radiogroup" aria-label="Quiz format">
         <button type="button" role="radio" aria-checked={quizFormat === "multiple-choice"} className={quizFormat === "multiple-choice" ? "is-active" : ""} onClick={() => setQuizFormat("multiple-choice")}>
           <strong>Multiple choice</strong><small>10–40 questions by PDF length · case studies included · A–D · instant marking</small>
         </button>
         <button type="button" role="radio" aria-checked={quizFormat === "essay"} className={quizFormat === "essay" ? "is-active" : ""} onClick={() => setQuizFormat("essay")}>
           <strong>Essay</strong><small>5–12 questions by PDF length · case studies included · marks · model answers</small>
         </button>
-      </div></div>
+      </div></div>}
       <label className="workflow-field"><span>Course (optional)</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist></label>
       <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Google may retain API prompts for abuse monitoring, and product improvement data use depends on your API project’s free or paid tier. Generated cards and quiz are saved in this browser after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
       {error && <p className="assistant-error" role="alert">{error}</p>}
-      <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>Saving PDF and creating your study set…</>:<><Sparkles size={15}/>{selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
+      <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${TEXTBOOK_CREDIT_COST} credits` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
     </form> : <div className="pdf-preview">
       <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGenerated(null)}>Back to my PDFs</button></div>
       <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{generated.sizing.pages} pages{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{generated.flashcards.length} flashcards</span><span><Check size={15}/>{generated.quiz.questions.length} quiz questions{generated.sizing ? ` (${generated.sizing.caseStudies} case ${generated.sizing.caseStudies === 1 ? "study" : "studies"})` : ""}</span></div>

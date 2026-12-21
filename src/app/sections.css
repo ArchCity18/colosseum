@@ -2443,3 +2443,32 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Textbook Mode reader */
+.textbook-reader { max-width: 760px; margin: 0 auto; }
+.textbook-header h2 { font-size: clamp(26px, 4vw, 38px); line-height: 1.15; margin: 6px 0; }
+.textbook-meta { color: var(--muted, #5c665e); font-size: 13px; }
+.textbook-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 20px; }
+.textbook-toc { border: 1px solid var(--border, #ddd8cc); border-radius: 14px; padding: 16px 20px; margin-bottom: 28px; background: var(--surface, #fffdf8); }
+.textbook-toc ol { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+.textbook-toc a { color: inherit; text-decoration: none; }
+.textbook-toc a:hover { text-decoration: underline; }
+.textbook-block { scroll-margin-top: 96px; margin-bottom: 34px; }
+.textbook-block h3 { font-size: 22px; margin-bottom: 12px; }
+.textbook-prose { font-size: 16.5px; line-height: 1.75; }
+.textbook-example { border-left: 3px solid var(--accent, #1d5c3f); padding: 4px 0 4px 16px; margin-top: 16px; }
+.textbook-glossary { display: grid; gap: 12px; }
+.textbook-glossary dt { font-weight: 700; }
+.textbook-glossary dd { margin: 2px 0 0; line-height: 1.6; }
+.textbook-block ol, .textbook-block ul { line-height: 1.7; display: grid; gap: 8px; }
+@media (max-width: 640px) {
+  .textbook-prose { font-size: 16px; }
+  .textbook-actions .button { flex: 1 1 auto; justify-content: center; }
+}
+@media print {
+  body * { visibility: hidden; }
+  .textbook-reader, .textbook-reader * { visibility: visible; }
+  .textbook-reader { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: none; padding: 24px; }
+  .textbook-actions, .textbook-toc { display: none !important; }
+  .textbook-block { break-inside: avoid-page; }
+}
