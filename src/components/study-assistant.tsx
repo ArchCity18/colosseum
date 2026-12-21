@@ -2,6 +2,8 @@
 
 import { FormEvent, useRef, useState } from "react";
 import { ArrowUp, RotateCcw, Sparkles } from "lucide-react";
+import { RichText } from "@/components/rich-text";
+import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 
 type Message = { role: "user" | "model"; content: string };
 
@@ -14,6 +16,7 @@ export function StudyAssistant() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  const [programme] = useProgramme();
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,7 +32,7 @@ export function StudyAssistant() {
       const response = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next }),
+        body: JSON.stringify({ messages: next, programme: programme ?? undefined }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The assistant couldn’t reply.");
@@ -69,7 +72,7 @@ export function StudyAssistant() {
           {messages.map((message, index) => (
             <article className={`assistant-message ${message.role}`} key={`${index}-${message.role}`}>
               <span>{message.role === "user" ? "You" : "Colosseum"}</span>
-              <p>{message.content}</p>
+              {message.role === "model" ? <RichText text={message.content} className="assistant-rich-text" /> : <p>{message.content}</p>}
             </article>
           ))}
           {loading && (
@@ -86,6 +89,7 @@ export function StudyAssistant() {
         </div>
       )}
     </div>
+    <ProgrammeSelect compact showWhenSet={false} />
     {error && <p className="assistant-error" role="alert">{error}</p>}
     {notice && <p className="assistant-notice" role="status">{notice}</p>}
     <form className="assistant-composer" onSubmit={send}>

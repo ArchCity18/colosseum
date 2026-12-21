@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, Layers3, RotateCcw } from "lucide-react";
 import type { FlashcardRating, LocalDeck, LocalFlashcardReview } from "@/lib/local-workspace";
+import { RichText } from "@/components/rich-text";
 
 const ratingOptions: { value: FlashcardRating; label: string; detail: string }[] = [
   { value: "again", label: "Again", detail: "I didn’t remember" },
@@ -155,11 +156,21 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
     <div className="flashcard-topic-line"><span>{deck.course || "Deck review"}</span><span>Card {cardIndex + 1} of {queueIds.length}</span></div>
 
     {card && <div className="flashcard-scene">
-      <button
+      <div
         key={card.id}
-        type="button"
+        role="button"
+        tabIndex={ratings[card.id] ? -1 : 0}
         className={`flashcard-object${flipped ? " is-flipped" : ""}${isAnimating ? " is-animating" : ""}`}
-        onClick={flipCard}
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest(".ide-panel-copy")) return;
+          flipCard();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !(event.target as HTMLElement).closest(".ide-panel-copy")) {
+            event.preventDefault();
+            flipCard();
+          }
+        }}
         onTransitionEnd={(event) => {
           if (event.target === event.currentTarget && event.propertyName === "transform") {
             if (animationTimer.current !== null) window.clearTimeout(animationTimer.current);
@@ -169,19 +180,19 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
         }}
         aria-pressed={flipped}
         aria-label={`${flipped ? "Answer" : "Question"}: ${flipped ? card.back : card.front}. ${isAnimating ? "Card turning" : "Activate to flip"}`}
-        disabled={Boolean(ratings[card.id])}
+        aria-disabled={Boolean(ratings[card.id])}
       >
         <span className="flashcard-face flashcard-face-front" aria-hidden={flipped}>
           <span className="flashcard-face-top"><span>QUESTION</span><Layers3 size={17}/></span>
-          <strong>{card.front}</strong>
+          <strong className="flashcard-face-text"><RichText text={card.front} /></strong>
           <small>Tap or press Space to reveal answer</small>
         </span>
         <span className="flashcard-face flashcard-face-back" aria-hidden={!flipped}>
           <span className="flashcard-face-top"><span>ANSWER</span><BookOpen size={17}/></span>
-          <strong>{card.back}</strong>
+          <strong className="flashcard-face-text"><RichText text={card.back} /></strong>
           <small>Take a moment to rate how well you remembered</small>
         </span>
-      </button>
+      </div>
     </div>}
 
     <div className="flashcard-study-navigation">

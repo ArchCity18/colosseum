@@ -4,6 +4,9 @@ import { FormEvent, useEffect, useState } from "react";
 import { Check, FileText, Layers3, LoaderCircle, Sparkles, Trash2 } from "lucide-react";
 import type { LocalDeck, LocalQuiz, QuizFormat } from "@/lib/local-workspace";
 import { createClient } from "@/lib/supabase/client";
+import { RichText } from "@/components/rich-text";
+import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
+import { hasCodeBlock } from "@/lib/code-text";
 
 const bucket = "colosseum-textbooks";
 const maxPdfBytes = 50 * 1024 * 1024;
@@ -37,6 +40,7 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
   const [storageLoading, setStorageLoading] = useState(true);
   const [storageError, setStorageError] = useState("");
   const [error, setError] = useState("");
+  const [programme] = useProgramme();
 
   useEffect(() => {
     let active = true;
@@ -108,7 +112,7 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
       const response = await fetch("/api/study-set", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ storagePath: stored.path, quizFormat }),
+        body: JSON.stringify({ storagePath: stored.path, quizFormat, programme: programme ?? undefined }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
@@ -199,6 +203,7 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
         <strong>{selectedName || "Choose a PDF textbook or chapter"}</strong>
         <small>{selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB"}</small>
       </label>
+      <ProgrammeSelect compact showWhenSet={false} />
       <div className="pdf-scale-note" aria-label="How study-set size scales with PDF length">
         <strong>Size scales with your PDF</strong>
         <span>Up to 5 pages: 8 flashcards · 10 MCQ (2 case studies) or 5 essay (1 case study)</span>
@@ -225,8 +230,8 @@ export function PdfStudySet({ courses, onSave }: { courses: string[]; onSave: (d
     </form> : <div className="pdf-preview">
       <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGenerated(null)}>Back to my PDFs</button></div>
       <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{generated.sizing.pages} pages{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{generated.flashcards.length} flashcards</span><span><Check size={15}/>{generated.quiz.questions.length} quiz questions{generated.sizing ? ` (${generated.sizing.caseStudies} case ${generated.sizing.caseStudies === 1 ? "study" : "studies"})` : ""}</span></div>
-      <div className="pdf-preview-list"><strong>Flashcards · edit before saving</strong>{generated.flashcards.map((card, index) => <article key={index}><label>Prompt<input maxLength={500} value={card.front} onChange={(event) => editCard(index, "front", event.target.value)}/></label><label>Answer<textarea rows={2} maxLength={800} value={card.back} onChange={(event) => editCard(index, "back", event.target.value)}/></label></article>)}</div>
-      <div className="pdf-preview-list"><strong>{generated.quiz.format === "essay" ? "Essay examination" : "Multiple-choice examination"} · edit before saving</strong>{generated.quiz.questions.map((question, index) => <article key={index}><label>Question {index + 1}{question.kind === "case-study" ? " · Case study" : ""}{question.marks ? ` · ${question.marks} marks` : ""}<textarea rows={question.kind === "case-study" ? 4 : 2} maxLength={1600} value={question.prompt} onChange={(event) => editQuestion(index, event.target.value)}/></label>{generated.quiz.format === "essay" ? <label>Model answer / marking guide<textarea rows={5} maxLength={3000} value={question.modelAnswer ?? ""} onChange={(event) => editModelAnswer(index, event.target.value)}/></label> : <><div className="pdf-options-grid">{question.options.map((option, optionIndex) => <label key={optionIndex}>Choice {String.fromCharCode(65 + optionIndex)}<input maxLength={250} value={option} onChange={(event) => editOption(index, optionIndex, event.target.value)}/></label>)}</div><label>Correct answer<select value={question.answer} onChange={(event) => editCorrectAnswer(index, Number(event.target.value))}>{question.options.map((option, optionIndex) => <option key={optionIndex} value={optionIndex}>{String.fromCharCode(65 + optionIndex)} · {option}</option>)}</select></label></>}</article>)}</div>
+      <div className="pdf-preview-list"><strong>Flashcards · edit before saving</strong>{generated.flashcards.map((card, index) => <article key={index}><label>Prompt<input maxLength={800} value={card.front} onChange={(event) => editCard(index, "front", event.target.value)}/></label><label>Answer<textarea rows={4} maxLength={2000} value={card.back} onChange={(event) => editCard(index, "back", event.target.value)}/></label>{hasCodeBlock(card.back) && <RichText text={card.back} className="pdf-preview-rendered" />}</article>)}</div>
+      <div className="pdf-preview-list"><strong>{generated.quiz.format === "essay" ? "Essay examination" : "Multiple-choice examination"} · edit before saving</strong>{generated.quiz.questions.map((question, index) => <article key={index}><label>Question {index + 1}{question.kind === "case-study" ? " · Case study" : ""}{question.marks ? ` · ${question.marks} marks` : ""}<textarea rows={question.kind === "case-study" ? 4 : 2} maxLength={2400} value={question.prompt} onChange={(event) => editQuestion(index, event.target.value)}/></label>{generated.quiz.format === "essay" ? <label>Model answer / marking guide<textarea rows={7} maxLength={5000} value={question.modelAnswer ?? ""} onChange={(event) => editModelAnswer(index, event.target.value)}/></label> : <><div className="pdf-options-grid">{question.options.map((option, optionIndex) => <label key={optionIndex}>Choice {String.fromCharCode(65 + optionIndex)}<input maxLength={600} value={option} onChange={(event) => editOption(index, optionIndex, event.target.value)}/></label>)}</div><label>Correct answer<select value={question.answer} onChange={(event) => editCorrectAnswer(index, Number(event.target.value))}>{question.options.map((option, optionIndex) => <option key={optionIndex} value={optionIndex}>{String.fromCharCode(65 + optionIndex)} · {option}</option>)}</select></label></>}{hasCodeBlock(generated.quiz.format === "essay" ? (question.modelAnswer ?? "") : question.prompt) && <RichText text={generated.quiz.format === "essay" ? (question.modelAnswer ?? "") : question.prompt} className="pdf-preview-rendered" />}</article>)}</div>
       {error && <p className="assistant-error" role="alert">{error}</p>}
       <button type="button" className="button button-primary pdf-generate-button" onClick={save}><Check size={15}/>Save both to my study tools</button>
       <p className="form-footnote">These are drafts based on the PDF. Check the answers against your textbook.</p>

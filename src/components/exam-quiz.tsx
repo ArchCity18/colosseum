@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Check, PenLine } from "lucide-react";
 import type { LocalQuiz } from "@/lib/local-workspace";
+import { RichText } from "@/components/rich-text";
 
 type SelfMark = "full" | "partial" | "missed";
 
@@ -90,18 +91,18 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
             {quiz.questions.map((question, position) => (
               <article key={position}>
                 <strong>Question {position + 1} · {question.marks ?? 1} marks</strong>
-                <p>{question.prompt}</p>
+                <div className="exam-review-prompt"><RichText text={question.prompt} /></div>
                 {isEssay ? (
                   <>
-                    <p className="exam-review-answer"><span>Your answer:</span> {essays[position] || "—"}</p>
-                    <p className="exam-review-answer"><span>Marking guide:</span> {question.modelAnswer}</p>
+                    <div className="exam-review-answer"><span>Your answer:</span> <RichText text={essays[position] || "—"} /></div>
+                    <div className="exam-review-answer"><span>Marking guide:</span> <RichText text={question.modelAnswer ?? ""} /></div>
                     <small>Self-mark: {selfMarks[position] ?? "—"}</small>
                   </>
                 ) : (
                   <small>
                     {choices[position] === question.answer
                       ? "Correct."
-                      : `Correct answer: ${String.fromCharCode(65 + question.answer)} · ${question.options[question.answer]}`}
+                      : <>Correct answer: {String.fromCharCode(65 + question.answer)} · <RichText text={question.options[question.answer] ?? ""} /></>}
                   </small>
                 )}
               </article>
@@ -118,7 +119,7 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
             Question {index + 1} of {quiz.questions.length}
             <span className="exam-question-marks">[{item.marks ?? 1} marks]</span>
           </p>
-          <p className="quiz-prompt">{item.prompt}</p>
+          <div className="quiz-prompt"><RichText text={item.prompt} /></div>
 
           {isEssay ? (
             !checked ? (
@@ -153,7 +154,7 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
               <>
                 <div className="exam-model-answer">
                   <strong>Model answer / marking guide</strong>
-                  <p>{item.modelAnswer || "No model answer was saved for this question."}</p>
+                  <RichText text={item.modelAnswer || "No model answer was saved for this question."} />
                 </div>
                 <p className="exam-self-mark-label">Mark yourself against the guide:</p>
                 <div className="exam-self-mark" role="radiogroup" aria-label="Self mark">
@@ -204,7 +205,7 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
                     onChange={() => setChoice(optionIndex)}
                   />
                   <span className="exam-option-letter">{String.fromCharCode(65 + optionIndex)}</span>
-                  {option}
+                  <RichText text={option} className="quiz-option-text" />
                 </label>
               ))}
               {!checked ? (
@@ -228,7 +229,7 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
                   <div className={`quiz-feedback ${choice === item.answer ? "correct" : "incorrect"}`}>
                     {choice === item.answer
                       ? `Correct — ${item.marks ?? 1} mark${(item.marks ?? 1) === 1 ? "" : "s"} earned.`
-                      : `Not quite. The correct answer is ${String.fromCharCode(65 + item.answer)} · ${item.options[item.answer]}.`}
+                      : <>Not quite. The correct answer is {String.fromCharCode(65 + item.answer)} · <RichText text={item.options[item.answer] ?? ""} /></>}
                   </div>
                   <button className="button button-primary" onClick={next}>
                     {index + 1 === quiz.questions.length ? "See my result" : "Next question"}
