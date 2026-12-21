@@ -2306,6 +2306,24 @@
 .ide-token-number { color: #9ecbff; }
 .ide-token-type { color: #c3a6ff; }
 .assistant-rich-text { display: block; margin-top: 4px; color: var(--ink); font-size: 14px; line-height: 1.6; }
+/* Safe markdown in study text (headings/tables/lists from tutor answers) */
+.md-paragraph { display: block; margin: 0 0 8px; }
+.md-paragraph:last-child { margin-bottom: 0; }
+.md-heading { display: block; font-weight: 700; color: var(--ink); margin: 14px 0 6px; line-height: 1.35; }
+.md-heading:first-child { margin-top: 0; }
+.md-heading-1 { font-size: 1.35em; }
+.md-heading-2 { font-size: 1.22em; }
+.md-heading-3 { font-size: 1.1em; }
+.md-heading-4 { font-size: 1em; }
+.md-list { margin: 4px 0 10px; padding-left: 22px; }
+.md-list li { margin: 3px 0; }
+.md-rule { display: block; border-top: 1px solid var(--line); margin: 12px 0; }
+.md-table-wrap { display: block; overflow-x: auto; max-width: 100%; margin: 8px 0 12px; }
+.md-table { border-collapse: collapse; width: 100%; font-size: .94em; line-height: 1.45; }
+.md-table th, .md-table td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+.md-table th { background: var(--surface-subtle); font-weight: 700; color: var(--ink); }
+.flashcard-face-text .md-heading { font-size: 1.05em; }
+.quiz-option-text .md-paragraph { margin-bottom: 0; }
 .quiz-option-text { flex: 1; min-width: 0; }
 .quiz-option .ide-panel { margin: 4px 0; }
 .flashcard-face-text { width: 100%; max-height: 100%; overflow-y: auto; }

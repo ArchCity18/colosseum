@@ -7,7 +7,7 @@ import { isAllowedRequestOrigin } from "@/lib/app-origin";
 import { isModelFallbackError, withModelFallback } from "@/lib/gemini";
 import { askGroq } from "@/lib/groq";
 import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
-import { DEFAULT_TIEBREAKER_MODEL, isCodingQuestion, runCouncil } from "@/lib/council";
+import { COUNCIL_MEMBER_LABELS, DEFAULT_TIEBREAKER_MODEL, isCodingQuestion, runCouncil } from "@/lib/council";
 
 export const runtime = "nodejs";
 const GEMINI_TIMEOUT_MS = 25_000;
@@ -106,12 +106,41 @@ export async function POST(request: NextRequest) {
           systemInstruction,
           model: process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_TIEBREAKER_MODEL,
         }),
-      judge: (prompt) =>
-        askGemini(
-          apiKey,
-          [{ role: "user", content: prompt }],
-          "You are a careful judge comparing study-assistant answers. Return only the requested JSON."
-        ),
+      judges: [
+        {
+          id: "gemini" as const,
+          label: COUNCIL_MEMBER_LABELS.gemini,
+          call: (prompt: string) =>
+            askGemini(
+              apiKey,
+              [{ role: "user", content: prompt }],
+              "You are a careful judge comparing study-assistant answers. Return only the requested JSON."
+            ),
+        },
+        {
+          id: "gpt-oss" as const,
+          label: COUNCIL_MEMBER_LABELS["gpt-oss"],
+          call: (prompt: string) =>
+            askGroq({
+              apiKey: groqApiKey,
+              messages: [{ role: "user", content: prompt }],
+              systemInstruction: "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
+              maxCompletionTokens: 4000,
+            }),
+        },
+        {
+          id: "qwen" as const,
+          label: COUNCIL_MEMBER_LABELS.qwen,
+          call: (prompt: string) =>
+            askGroq({
+              apiKey: groqApiKey,
+              messages: [{ role: "user", content: prompt }],
+              systemInstruction: "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
+              model: process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_TIEBREAKER_MODEL,
+              maxCompletionTokens: 4000,
+            }),
+        },
+      ],
       consumeCredit: () => consumeAiRequest(supabase, "assistant"),
       messages,
       systemInstruction,

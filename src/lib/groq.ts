@@ -11,7 +11,7 @@ export type AssistantMessage = { role: "user" | "model"; content: string };
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 const GROQ_TIMEOUT_MS = 30_000;
 
-export function buildGroqRequest(messages: AssistantMessage[], systemInstruction: string, model: string) {
+export function buildGroqRequest(messages: AssistantMessage[], systemInstruction: string, model: string, maxCompletionTokens = 1200) {
   return {
     model,
     messages: [
@@ -21,7 +21,7 @@ export function buildGroqRequest(messages: AssistantMessage[], systemInstruction
         content: message.content,
       })),
     ],
-    max_completion_tokens: 1200,
+    max_completion_tokens: maxCompletionTokens,
     temperature: 0.4,
   };
 }
@@ -39,12 +39,15 @@ export async function askGroq({
   messages,
   systemInstruction,
   model = process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
+  maxCompletionTokens,
   fetchImpl = fetch,
 }: {
   apiKey: string;
   messages: AssistantMessage[];
   systemInstruction: string;
   model?: string;
+  /** Judge verdicts need more room than a normal assistant answer. */
+  maxCompletionTokens?: number;
   fetchImpl?: typeof fetch;
 }): Promise<string> {
   const response = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", {
@@ -53,7 +56,7 @@ export async function askGroq({
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(buildGroqRequest(messages, systemInstruction, model)),
+    body: JSON.stringify(buildGroqRequest(messages, systemInstruction, model, maxCompletionTokens)),
     signal: AbortSignal.timeout(GROQ_TIMEOUT_MS),
   });
   if (!response.ok) {
