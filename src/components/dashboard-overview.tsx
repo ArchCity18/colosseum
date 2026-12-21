@@ -52,6 +52,7 @@ function shortDate(value: string | null) {
 
 export function DashboardOverview(props: DashboardProps) {
   const [local, setLocal] = useState<WorkspaceData>({
+    chats: [],
     groups: [],
     tasks: [],
     courses: [],

@@ -5,6 +5,9 @@ import {
   DEFAULT_ACADEMIC_SETTINGS,
 } from "./academic";
 import { isProgrammeId, type ProgrammeSelection } from "./programme";
+import type { LocalChat } from "./chat-history";
+
+export type { LocalChat, LocalChatMessage } from "./chat-history";
 
 export type LocalGroup = {
   id: string;
@@ -99,6 +102,8 @@ export type LocalTextbook = {
   createdAt: string;
 };
 export type WorkspaceData = {
+  /** Assistant chat history, this browser + this account only. */
+  chats: LocalChat[];
   textbooks: LocalTextbook[];
   groups: LocalGroup[];
   tasks: LocalTask[];
@@ -202,6 +207,34 @@ const localTextbookSchema = z.object({
   chapter: textbookChapterSchema,
   sourcePages: z.number().finite().min(0).max(100000).optional(),
 });
+const councilInfoSchema = z.object({
+  confidence: z.enum(["agreed", "mostly-agreed", "split"]).nullable(),
+  agreement: z.array(z.string().max(1000)).max(20),
+  differences: z.array(z.object({
+    topic: z.string().max(500),
+    views: z.array(z.object({ member: z.string().max(120), view: z.string().max(2000) })).max(6),
+    resolution: z.string().max(2000),
+  })).max(12),
+  members: z.array(z.object({
+    id: z.enum(["gemini", "gpt-oss", "qwen"]),
+    label: z.string().max(120),
+    answer: z.string().max(30_000),
+  })).max(3),
+  tiebreakerUsed: z.boolean(),
+  substituted: z.boolean().optional(),
+  judgedBy: z.string().max(120).optional(),
+  notices: z.array(z.string().max(1000)).max(10).optional(),
+  incomplete: z.string().max(2000).optional(),
+  creditsCharged: z.number().int().min(0).max(10),
+});
+const localChatSchema = z.object({
+  id: idField, title: z.string().max(200), createdAt: dateField, updatedAt: dateField,
+  messages: z.array(z.object({
+    role: z.enum(["user", "model"]),
+    content: z.string().max(30_000),
+    council: councilInfoSchema.optional(),
+  })).max(200),
+});
 const programmeSchema = z.object({
   id: z.string().refine(isProgrammeId),
   customLabel: z.string().trim().max(120).optional(),
@@ -217,7 +250,7 @@ function validItems<T>(value: unknown, schema: z.ZodType<T>): T[] {
 
 export function emptyWorkspace(): WorkspaceData {
   return {
-    groups: [], tasks: [], courses: [], resources: [], decks: [], quizzes: [], results: [], textbooks: [],
+    chats: [], groups: [], tasks: [], courses: [], resources: [], decks: [], quizzes: [], results: [], textbooks: [],
     academicSettings: { ...DEFAULT_ACADEMIC_SETTINGS },
   };
 }
@@ -229,6 +262,7 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
   const settings = academicSettingsSchema.safeParse(raw.academicSettings);
   const programme = programmeSchema.safeParse(raw.programme);
   return {
+    chats: validItems(raw.chats, localChatSchema),
     groups: validItems(raw.groups, localGroupSchema),
     tasks: validItems(raw.tasks, localTaskSchema),
     courses: validItems(raw.courses, localCourseSchema),
