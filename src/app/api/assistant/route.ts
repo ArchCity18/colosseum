@@ -7,6 +7,7 @@ import { isAllowedRequestOrigin } from "@/lib/app-origin";
 import { isModelFallbackError, withModelFallback } from "@/lib/gemini";
 import { askGroq } from "@/lib/groq";
 import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
+import { DEFAULT_TIEBREAKER_MODEL, isCodingQuestion, runCouncil } from "@/lib/council";
 
 export const runtime = "nodejs";
 const GEMINI_TIMEOUT_MS = 25_000;
@@ -23,11 +24,28 @@ const requestSchema = z.object({
     id: z.string().refine(isProgrammeId),
     customLabel: z.string().trim().max(120).optional(),
   }).optional(),
+  council: z.boolean().optional().default(false),
 });
 
 function systemInstructionFor(programme: ProgrammeSelection | null): string {
   const codeInstruction = assistantCodeInstruction(programme);
   return codeInstruction ? `${SYSTEM_INSTRUCTION} ${codeInstruction}` : SYSTEM_INSTRUCTION;
+}
+
+async function askGemini(apiKey: string, messages: { role: "user" | "model"; content: string }[], systemInstruction: string): Promise<string> {
+  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
+  const interaction = await withModelFallback((model) => ai.interactions.create({
+    model,
+    store: false,
+    system_instruction: systemInstruction,
+    input: messages.map((message) => ({
+      type: message.role === "user" ? "user_input" as const : "model_output" as const,
+      content: [{ type: "text" as const, text: message.content }],
+    })),
+  }, { timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 }));
+  const answer = interaction.output_text?.trim();
+  if (!answer) throw Object.assign(new Error("Gemini returned an empty answer"), { status: 502 });
+  return answer;
 }
 
 export async function POST(request: NextRequest) {
@@ -69,24 +87,56 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Please send a new question with a shorter conversation." }, { status: 400 });
   }
 
+  if (parsed.data.council) {
+    // Council needs both providers; refuse clearly rather than silently
+    // downgrading to a single model the student did not ask for.
+    if (!apiKey || !groqApiKey) {
+      return NextResponse.json(
+        { error: "AI Council isn't available right now because one of its models isn't configured. Turn AI Council off to ask with a single model." },
+        { status: 503 }
+      );
+    }
+    const outcome = await runCouncil({
+      askGemini: () => askGemini(apiKey, messages, systemInstruction),
+      askGptOss: () => askGroq({ apiKey: groqApiKey, messages, systemInstruction }),
+      askQwen: () =>
+        askGroq({
+          apiKey: groqApiKey,
+          messages,
+          systemInstruction,
+          model: process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_TIEBREAKER_MODEL,
+        }),
+      judge: (prompt) =>
+        askGemini(
+          apiKey,
+          [{ role: "user", content: prompt }],
+          "You are a careful judge comparing study-assistant answers. Return only the requested JSON."
+        ),
+      consumeCredit: () => consumeAiRequest(supabase, "assistant"),
+      messages,
+      systemInstruction,
+      qwenInParallel: isCodingQuestion(messages, programme),
+    });
+    if (outcome.kind === "limited") {
+      return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
+    }
+    if (outcome.kind === "unavailable") {
+      return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
+    }
+    if (outcome.kind === "all-members-failed") {
+      console.error("AI Council: all members failed", { errors: outcome.errors.length });
+      return NextResponse.json({ error: "The AI Council couldn’t reply right now. Please try again in a moment, or turn AI Council off." }, { status: 502 });
+    }
+    return NextResponse.json(outcome.result, { headers: { "Cache-Control": "private, no-store" } });
+  }
+
   const limit = await consumeAiRequest(supabase, "assistant");
   if (limit === "unavailable") return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
   if (limit === "limited") return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
 
   try {
     if (!apiKey) throw Object.assign(new Error("Gemini is not configured"), { status: 503 });
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
-    const interaction = await withModelFallback((model) => ai.interactions.create({
-      model,
-      store: false,
-      system_instruction: systemInstruction,
-      input: messages.map((message) => ({
-        type: message.role === "user" ? "user_input" as const : "model_output" as const,
-        content: [{ type: "text" as const, text: message.content }],
-      })),
-    }, { timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 }));
-    const answer = interaction.output_text?.trim();
-    if (!answer) return NextResponse.json({ error: "I couldn’t make a useful reply this time. Try asking in a different way." }, { status: 502 });
+    const answer = await askGemini(apiKey, messages, systemInstruction);
     return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     // Invisible provider switch: Gemini quota/availability failures retry on

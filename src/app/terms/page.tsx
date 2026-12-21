@@ -77,7 +77,7 @@ export default function TermsPage() {
           <h2>AI answers can be wrong</h2>
           <p>
             The study assistant, generated flashcards and quizzes, and transcript extraction use
-            AI models (Google Gemini, with Groq as a fallback for assistant questions). Their
+            AI models (Google Gemini, with Groq-hosted models as a fallback for assistant questions and as members of the optional AI Council, where models answer independently and a judge compares them). Their
             output can be incomplete or incorrect. Review everything before relying on it, and
             check extracted transcript rows against your official record before saving them.
             Colosseum is a study aid, not a substitute for your lecturers, textbooks, or your
@@ -90,7 +90,7 @@ export default function TermsPage() {
           <h2>Free, with fair-use limits</h2>
           <p>
             Colosseum is free to use. To keep it free and working for everyone, AI features have
-            hourly per-account limits: up to 40 study-assistant questions, 5 textbook-PDF study
+            hourly per-account limits: up to 40 study-assistant credits (1 per question, 3 per AI Council question), 5 textbook-PDF study
             sets, and 8 transcript extractions per hour. Limits may change as costs and capacity
             change; if they do, this page will be updated. Colosseum is provided as-is, without
             a guarantee that it will always be available or error-free, and features may change
