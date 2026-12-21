@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, Copy, History, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, Copy, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
 import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { CouncilPanel } from "@/components/council-panel";
@@ -13,6 +13,7 @@ import {
   deleteChat,
   filterChats,
   renameChat,
+  toggleHistoryCollapsed,
   upsertChat,
   type LocalChat,
 } from "@/lib/chat-history";
@@ -50,10 +51,12 @@ export function StudyAssistant({
   initialMessages = [],
   initialChats = [],
   initialActiveChatId = null,
+  initialHistoryCollapsed = false,
 }: {
   initialMessages?: AssistantMessage[];
   initialChats?: LocalChat[];
   initialActiveChatId?: string | null;
+  initialHistoryCollapsed?: boolean;
 }) {
   const [messages, setMessages] = useState<AssistantMessage[]>(initialMessages);
   const [draft, setDraft] = useState("");
@@ -68,6 +71,9 @@ export function StudyAssistant({
   const [chats, setChats] = useState<LocalChat[]>(initialChats);
   const [activeChatId, setActiveChatId] = useState<string | null>(initialActiveChatId);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyCollapsed, setHistoryCollapsed] = useState(initialHistoryCollapsed);
+  const [isMobileHistory, setIsMobileHistory] = useState(false);
+  const historyToggleRef = useRef<HTMLButtonElement>(null);
   const [historyQuery, setHistoryQuery] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -77,11 +83,23 @@ export function StudyAssistant({
   // in sync if the workspace changes (account switch, clear).
   useEffect(() => {
     if (initialChats.length > 0) return;
-    const sync = () => setChats(readWorkspace().chats);
+    const sync = () => {
+      const workspace = readWorkspace();
+      setChats(workspace.chats);
+      setHistoryCollapsed(Boolean(workspace.assistantHistoryCollapsed));
+    };
     sync();
     window.addEventListener(WORKSPACE_EVENT, sync);
     return () => window.removeEventListener(WORKSPACE_EVENT, sync);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 860px)");
+    const sync = () => setIsMobileHistory(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
   }, []);
 
   function persistChats(next: LocalChat[]) {
@@ -92,6 +110,39 @@ export function StudyAssistant({
     }
     return saved;
   }
+
+  function setCollapsedPreference(collapsed: boolean) {
+    setHistoryCollapsed(collapsed);
+    writeWorkspace({ ...readWorkspace(), assistantHistoryCollapsed: collapsed });
+  }
+
+  function toggleHistory() {
+    if (isMobileHistory) {
+      setHistoryOpen((value) => !value);
+      return;
+    }
+    setCollapsedPreference(toggleHistoryCollapsed(historyCollapsed));
+  }
+
+  function hideHistory() {
+    if (isMobileHistory) setHistoryOpen(false);
+    else setCollapsedPreference(true);
+    historyToggleRef.current?.focus();
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
+        event.preventDefault();
+        toggleHistory();
+      } else if (event.key === "Escape" && historyOpen) {
+        setHistoryOpen(false);
+        historyToggleRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   /** Auto-save the current conversation as messages arrive. */
   function saveConversation(nextMessages: AssistantMessage[], existingId: string | null) {
@@ -216,12 +267,32 @@ export function StudyAssistant({
 
   return (
     <section className="study-assistant" aria-label="Study assistant">
-      <div className="assistant-layout">
-        <aside className={historyOpen ? "assistant-history open" : "assistant-history"} aria-label="Chat history">
+      <div className={historyCollapsed ? "assistant-layout history-collapsed" : "assistant-layout"}>
+        {historyOpen && (
+          <button
+            type="button"
+            className="assistant-history-backdrop"
+            aria-label="Close chat history"
+            onClick={() => setHistoryOpen(false)}
+          />
+        )}
+        <aside
+          className={historyOpen ? "assistant-history open" : "assistant-history"}
+          aria-label="Chat history"
+          aria-hidden={!isMobileHistory && historyCollapsed}
+          inert={!isMobileHistory && historyCollapsed}
+        >
           <div className="assistant-history-head">
             <span>History</span>
-            <button type="button" className="assistant-history-close" aria-label="Close history" onClick={() => setHistoryOpen(false)}>
-              <X size={15} />
+            <button
+              type="button"
+              className="assistant-history-close"
+              aria-label="Hide chat history"
+              title="Hide chat history (Ctrl/Cmd + \)"
+              onClick={hideHistory}
+            >
+              <span className="assistant-history-close-desktop"><PanelLeftClose size={16} /></span>
+              <span className="assistant-history-close-mobile"><X size={16} /></span>
             </button>
           </div>
           <button type="button" className="assistant-new-chat" onClick={startNewChat}>
@@ -301,12 +372,18 @@ export function StudyAssistant({
         <div className="assistant-main">
       <div className="assistant-chat-header">
         <button
+          ref={historyToggleRef}
           type="button"
           className="assistant-history-toggle"
-          aria-expanded={historyOpen}
-          onClick={() => setHistoryOpen((value) => !value)}
+          aria-expanded={isMobileHistory ? historyOpen : !historyCollapsed}
+          aria-label={isMobileHistory
+            ? historyOpen ? "Hide chat history" : "Show chat history"
+            : historyCollapsed ? "Show chat history" : "Hide chat history"}
+          title="Toggle chat history (Ctrl/Cmd + \)"
+          onClick={toggleHistory}
         >
-          <History size={14} /> History
+          <PanelLeft size={16} aria-hidden="true" />
+          <span>History</span>
         </button>
         <span className="assistant-chat-title">
           <Sparkles size={14} aria-hidden="true" /> Study assistant

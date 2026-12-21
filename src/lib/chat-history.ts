@@ -89,3 +89,12 @@ export function filterChats(chats: LocalChat[], query: string): LocalChat[] {
       chat.messages.some((message) => message.content.toLowerCase().includes(needle))
   );
 }
+
+/** Desktop history-sidebar preference, persisted in the account workspace. */
+export function parseHistoryCollapsed(value: unknown): boolean {
+  return value === true;
+}
+
+export function toggleHistoryCollapsed(collapsed: boolean): boolean {
+  return !collapsed;
+}
