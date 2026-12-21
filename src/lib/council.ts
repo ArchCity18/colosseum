@@ -1,11 +1,11 @@
 /**
  * AI Council v1 (study assistant only).
  *
- * Two different-family models (Gemini + Groq GPT-OSS) answer independently
- * in parallel; a judge compares them and returns a verdict plus an honest
- * record of agreement/differences. Qwen (via the same Groq key) is the
- * tiebreaker on material disagreement — except coding questions from
- * technical programmes, where all three run in parallel from the start.
+ * All three models take part in every council question: Gemini + Groq
+ * GPT-OSS answer independently in parallel, and Qwen (via the same Groq
+ * key) is always the judge — verdict, agreement, differences, confidence.
+ * (Archilles, 2026-12-21: "we need him to be like the judge so instead
+ * of 2, make it 3" — Qwen must be visible in every council.)
  *
  * Resilience (live lesson, 2026-12-21: Gemini failed through both
  * Flash-Lite fallbacks and the council came back incomplete): if one
@@ -17,14 +17,16 @@
  * conversation, exactly what single mode already sends. PDFs, grades and
  * transcripts never reach Groq/Qwen.
  *
- * Credits: a council question costs 3 assistant credits total (tiebreaker
- * included). The consume_ai_request RPC can only consume — there is no
+ * Credits: a council question costs 3 assistant credits total (all
+ * three models included). The consume_ai_request RPC can only consume — there is no
  * peek or refund — so charging is staged: 1 credit up front as a gate
  * (prevents free generation at the limit), then the remaining 2 only once
  * at least two members have answered. Consequences, deliberately:
- *  - one member fails  -> Qwen steps in and the verdict still costs 3;
- *    only if the substitute also fails does the student get a
+ *  - one member fails  -> Qwen answers as a member instead and the
+ *    surviving member's family judges (labelled honestly); verdict
+ *    still costs 3. Only if Qwen also fails does the student get a
  *    single-model answer, charged 1.
+ *  - Qwen judge fails  -> Gemini, then GPT-OSS, judge instead.
  *  - fewer than 3 credits available -> no judge verdict is produced; the
  *    student is told plainly and shown both member answers (never a
  *    silent downgrade, never credits burned for nothing).
@@ -35,12 +37,24 @@
  *    hourly cap still applies); a p_units RPC parameter would close it.
  */
 import { z } from "zod";
-import { isTechnicalProgramme, type ProgrammeSelection } from "@/lib/programme";
 import type { AssistantMessage } from "@/lib/groq";
 import type { AiLimitResult } from "@/lib/ai-rate-limit";
 
 export const COUNCIL_CREDIT_COST = 3;
-export const DEFAULT_TIEBREAKER_MODEL = "qwen/qwen3.8-27b";
+export const SINGLE_ANSWER_CREDIT_COST = 1;
+
+/** Chip copy: the council price is shown in BOTH states so "1 credit"
+ *  (the single-answer price) is never mistaken for the council price. */
+export function councilChipLabel(on: boolean): string {
+  return on ? `AI Council on · ${COUNCIL_CREDIT_COST} credits` : `AI Council · ${COUNCIL_CREDIT_COST} credits`;
+}
+
+export function councilChipAriaLabel(on: boolean): string {
+  return on
+    ? `AI Council on, ${COUNCIL_CREDIT_COST} credits per question. Turn off for a single answer at ${SINGLE_ANSWER_CREDIT_COST} credit`
+    : `AI Council off. Turn on for ${COUNCIL_CREDIT_COST} credits per question; a single answer costs ${SINGLE_ANSWER_CREDIT_COST} credit`;
+}
+export const DEFAULT_JUDGE_MODEL = "qwen/qwen3.8-27b";
 
 export type CouncilMemberId = "gemini" | "gpt-oss" | "qwen";
 
@@ -76,7 +90,7 @@ export type CouncilInfo = {
   differences: CouncilDifference[];
   members: CouncilMember[];
   tiebreakerUsed: boolean;
-  /** Qwen replaced a failed member rather than breaking a tie. */
+  /** Qwen answered as a member because a member failed (normally Qwen judges). */
   substituted?: boolean;
   /** Label of the model that produced the verdict, when there is one. */
   judgedBy?: string;
@@ -91,38 +105,6 @@ export type CouncilResult = {
   answer: string;
   council: CouncilInfo;
 };
-
-/* ------------------------------------------------------------------ */
-/* Coding detection                                                    */
-/* ------------------------------------------------------------------ */
-
-/**
- * Heuristic, deliberately conservative: Qwen joins in parallel only when
- * the programme is technical AND the latest question clearly involves
- * code (a fenced block, code syntax, a named language with a coding verb,
- * or a compile/debug ask). Everything else still gets Qwen as tiebreaker
- * if the first two models materially disagree.
- */
-export function isCodingQuestion(
-  messages: AssistantMessage[],
-  programme: ProgrammeSelection | null | undefined
-): boolean {
-  if (!isTechnicalProgramme(programme)) return false;
-  const lastUser = [...messages].reverse().find((message) => message.role === "user");
-  if (!lastUser) return false;
-  const text = lastUser.content;
-  if (/```/.test(text)) return true;
-  // Obvious code syntax pasted into the question.
-  if (/#include\s*<|public\s+static\s+void|def\s+\w+\s*\(|function\s+\w+\s*\(|console\.log|System\.out|printf\s*\(|SELECT\s+.+\s+FROM\s+/i.test(text)) {
-    return true;
-  }
-  const language =
-    /\b(c\+\+|c#|java|javascript|typescript|python|php|sql|html|css|rust|golang|kotlin|swift|vb\.net|assembly)\b/i.test(text) ||
-    /\b(write|code|program|compile|debug)\b[^.?!]*\bin c\b/i.test(text);
-  const codingVerb =
-    /\b(write|code|coding|program|compile|debug|fix|implement|algorithm|loop|array|function|class|variable|syntax|error|bug|output of|recursion|pointer|stack|queue|linked list|binary tree|sorting)\b/i.test(text);
-  return language && codingVerb;
-}
 
 /* ------------------------------------------------------------------ */
 /* Judge                                                               */
@@ -196,9 +178,7 @@ export function buildJudgePrompt({
     "- If both/all models may be wrong, say so plainly in the verdict instead of pretending consensus.",
     "- materialDisagreement is true only when answers conflict on substance: a different final answer, different code logic/output, or one model containing an error the other does not. Different wording, ordering, or depth is NOT material.",
     "- confidence: \"agreed\" when members substantively agree, \"mostly-agreed\" for minor differences, \"split\" for material disagreement that remains unresolved.",
-    members.length >= 3
-      ? "- With three answers, note in the verdict where two of three agreed (\"2 of 3 models agreed…\") when that is how a difference was settled."
-      : "- With two answers, do not claim a majority.",
+    "- With two answers, do not claim a majority.",
     "Return ONLY a JSON object, no markdown fence, with exactly these fields:",
     '{"verdict": string, "agreement": string[], "differences": [{"topic": string, "views": [{"member": string, "view": string}], "resolution": string}], "confidence": "agreed"|"mostly-agreed"|"split", "materialDisagreement": boolean}',
     `Conversation:\n${conversation}`,
@@ -221,13 +201,11 @@ export type CouncilDeps = {
   askGemini: () => Promise<string>;
   askGptOss: () => Promise<string>;
   askQwen: () => Promise<string>;
-  /** Judge candidates in preference order (Gemini first normally). */
+  /** Judge candidates in preference order: Qwen first, then Gemini, GPT-OSS. */
   judges: CouncilJudge[];
   consumeCredit: () => Promise<AiLimitResult>;
   messages: AssistantMessage[];
   systemInstruction: string;
-  /** Run Qwen in parallel from the start (coding + technical programme). */
-  qwenInParallel: boolean;
 };
 
 export type CouncilOutcome =
@@ -306,8 +284,17 @@ async function judgeWithFallback(
     members,
     systemInstruction: deps.systemInstruction,
   });
+  const authorIds = new Set(members.map((m) => m.id));
+  // Prefer a judge who did not author a member answer (normally Qwen).
+  // If a member failed and Qwen answered instead, every healthy judge is
+  // an author — the surviving member judges, disclosed by the label.
+  const independent = deps.judges.filter((judge) => !failedMemberIds.has(judge.id) && !authorIds.has(judge.id));
   const healthy = deps.judges.filter((judge) => !failedMemberIds.has(judge.id));
-  const candidates = healthy.length > 0 ? healthy : deps.judges;
+  // Qwen answered as a member in this path, so the surviving member
+  // judges before Qwen is asked to judge its own answer.
+  const survivorFirst = [...healthy].sort((a, b) => Number(a.id === "qwen") - Number(b.id === "qwen"));
+  const ordered = [...independent, ...survivorFirst.filter((judge) => !independent.includes(judge))];
+  const candidates = ordered.length > 0 ? ordered : deps.judges;
   const failures: MemberFailure[] = [];
   for (const judge of candidates) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -339,7 +326,6 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
     { id: "gemini", call: deps.askGemini },
     { id: "gpt-oss", call: deps.askGptOss },
   ];
-  if (deps.qwenInParallel) memberCalls.push({ id: "qwen", call: deps.askQwen });
 
   const settled = await Promise.all(memberCalls.map(async ({ id, call }) => ({ id, ...(await settle(call())) })));
   const members: CouncilMember[] = [];
@@ -357,11 +343,10 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
 
   const notices: string[] = [];
   let substituted = false;
-  const qwenAttempted = memberCalls.some((entry) => entry.id === "qwen");
-
-  // Substitution: fewer than two members and Qwen has not spoken yet.
-  // Qwen steps in so the student still gets a compared verdict.
-  if (members.length < 2 && !qwenAttempted) {
+  // Member failure: Qwen (normally the judge) answers as a member so the
+  // student still gets two compared answers; judging falls to the
+  // surviving member's family, labelled in the panel.
+  if (members.length < 2) {
     const qwen = await settle(deps.askQwen());
     if (qwen.ok && qwen.value.trim()) {
       members.push(member("qwen", qwen.value.trim()));
@@ -378,9 +363,6 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
       failures.push({ id: "qwen", reason: classifyFailure(error) });
       errors.push(error);
     }
-  } else if (failures.length > 0 && members.length >= 2) {
-    // Coding parallel mode: one of three failed, council continues.
-    notices.push(`${failures.map(failureNote).join(" and ")}, so the council continued with ${members.length} models.`);
   }
 
   if (members.length === 0) return { kind: "all-members-failed", errors };
@@ -423,7 +405,7 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
             agreement: [],
             differences: [],
             members,
-            tiebreakerUsed: members.some((m) => m.id === "qwen") && !substituted,
+            tiebreakerUsed: false,
             substituted,
             notices,
             incomplete:
@@ -436,7 +418,7 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
     creditsCharged += 1;
   }
 
-  let tiebreakerUsed = members.some((m) => m.id === "qwen") && !substituted;
+  const tiebreakerUsed = false;
   const judged = await judgeWithFallback(deps, members, failedMemberIds);
 
   if (!judged.output) {
@@ -469,78 +451,6 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   const judgedBy = judged.judgedBy;
   if (judged.failures.length > 0) {
     notices.push(`${judged.failures.map(failureNote).join(" and ")}, so ${judgedBy} judged instead.`);
-  }
-
-  // Tiebreaker: material disagreement and Qwen has not spoken yet.
-  if (first.materialDisagreement && !members.some((m) => m.id === "qwen")) {
-    const qwen = await settle(deps.askQwen());
-    if (qwen.ok && qwen.value.trim()) {
-      tiebreakerUsed = true;
-      const withQwen = [...members, member("qwen", qwen.value.trim())];
-      const rejudged = await judgeWithFallback(deps, withQwen, failedMemberIds);
-      if (rejudged.output) {
-        if (rejudged.failures.length > 0) {
-          notices.push(`${rejudged.failures.map(failureNote).join(" and ")}, so ${rejudged.judgedBy} judged instead.`);
-        }
-        return {
-          kind: "ok",
-          result: {
-            answer: rejudged.output.verdict,
-            council: {
-              confidence: rejudged.output.confidence,
-              agreement: rejudged.output.agreement,
-              differences: rejudged.output.differences,
-              members: withQwen,
-              tiebreakerUsed,
-              substituted,
-              judgedBy: rejudged.judgedBy,
-              notices,
-              creditsCharged,
-            },
-          },
-        };
-      }
-      // Re-judge failed: keep the first verdict, show Qwen's answer too.
-      return {
-        kind: "ok",
-        result: {
-          answer: first.verdict,
-          council: {
-            confidence: first.confidence,
-            agreement: first.agreement,
-            differences: first.differences,
-            members: withQwen,
-            tiebreakerUsed,
-            substituted,
-            judgedBy,
-            notices,
-            incomplete: "The models disagreed and the tiebreaker answered, but the final comparison failed — the verdict above is from the first comparison.",
-            creditsCharged,
-          },
-        },
-      };
-    }
-    // Tiebreaker unavailable: first verdict stands, labelled with reason.
-    const error = qwen.ok ? new Error("Model returned an empty answer") : qwen.error;
-    const reason = classifyFailure(error);
-    return {
-      kind: "ok",
-      result: {
-        answer: first.verdict,
-        council: {
-          confidence: first.confidence,
-          agreement: first.agreement,
-          differences: first.differences,
-          members,
-          tiebreakerUsed: false,
-          substituted,
-          judgedBy,
-          notices,
-          incomplete: `The models materially disagreed and the tiebreaker ${FAILURE_PHRASES[reason]}, so treat this verdict with extra care.`,
-          creditsCharged,
-        },
-      },
-    };
   }
 
   return {

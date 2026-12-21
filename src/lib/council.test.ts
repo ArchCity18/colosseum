@@ -3,7 +3,8 @@ import test from "node:test";
 import {
   buildJudgePrompt,
   classifyFailure,
-  isCodingQuestion,
+  councilChipAriaLabel,
+  councilChipLabel,
   parseJudgeOutput,
   runCouncil,
   type CouncilDeps,
@@ -11,8 +12,6 @@ import {
 import type { AiLimitResult } from "@/lib/ai-rate-limit";
 
 const messages = [{ role: "user" as const, content: "Explain recursion" }];
-const itProgramme = { id: "information-technology" as const };
-const businessProgramme = { id: "business" as const };
 
 function judgeJson(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -26,7 +25,7 @@ function judgeJson(overrides: Record<string, unknown> = {}): string {
 }
 
 type DepsOverrides = Partial<CouncilDeps> & {
-  /** Shorthand: single Gemini judge. */
+  /** Shorthand: Qwen judge (the standing judge). */
   judge?: (prompt: string, attempt: number) => Promise<string>;
 };
 
@@ -38,9 +37,9 @@ function makeDeps(overrides: DepsOverrides = {}): CouncilDeps & { consumed: () =
     askGptOss: async () => "GPT-OSS answer",
     askQwen: async () => "Qwen answer",
     judges: [
-      { id: "gemini", label: "Gemini", call: judge ?? (async () => judgeJson()) },
+      { id: "qwen", label: "Qwen (Groq)", call: judge ?? (async () => judgeJson()) },
+      { id: "gemini", label: "Gemini", call: async () => judgeJson({ verdict: "Gemini-judged verdict" }) },
       { id: "gpt-oss", label: "GPT-OSS (Groq)", call: async () => judgeJson({ verdict: "Groq-judged verdict" }) },
-      { id: "qwen", label: "Qwen (Groq)", call: async () => judgeJson({ verdict: "Qwen-judged verdict" }) },
     ],
     consumeCredit: async (): Promise<AiLimitResult> => {
       credits += 1;
@@ -48,7 +47,6 @@ function makeDeps(overrides: DepsOverrides = {}): CouncilDeps & { consumed: () =
     },
     messages,
     systemInstruction: "Be a tutor.",
-    qwenInParallel: false,
     ...rest,
   };
   return Object.assign(deps, { consumed: () => credits });
@@ -57,16 +55,6 @@ function makeDeps(overrides: DepsOverrides = {}): CouncilDeps & { consumed: () =
 function httpError(status: number, message = "provider error"): Error {
   return Object.assign(new Error(message), { status });
 }
-
-test("coding detection requires technical programme and clear coding intent", () => {
-  assert.equal(isCodingQuestion([{ role: "user", content: "Write a Java program to sort an array" }], itProgramme), true);
-  assert.equal(isCodingQuestion([{ role: "user", content: "```c\nint main(void){}\n``` why does this fail?" }], itProgramme), true);
-  assert.equal(isCodingQuestion([{ role: "user", content: "Debug this Python function" }], itProgramme), true);
-  assert.equal(isCodingQuestion([{ role: "user", content: "Write a Java program to sort an array" }], businessProgramme), false);
-  assert.equal(isCodingQuestion([{ role: "user", content: "Explain supply and demand" }], itProgramme), false);
-  assert.equal(isCodingQuestion([{ role: "user", content: "What is Java?" }], itProgramme), false);
-  assert.equal(isCodingQuestion(messages, null), false);
-});
 
 test("judge output parsing tolerates fences and rejects bad shapes", () => {
   assert.equal(parseJudgeOutput(judgeJson())?.verdict, "Final answer");
@@ -90,7 +78,7 @@ test("judge prompt includes members, rules and JSON contract", () => {
   assert.match(prompt, /do not claim a majority/i);
 });
 
-test("happy path: verdict, 3 credits, no tiebreaker when agreed", async () => {
+test("happy path: Qwen always judges, 3 credits, Qwen never a member", async () => {
   let qwenCalls = 0;
   const deps = makeDeps({ askQwen: async () => { qwenCalls += 1; return "Qwen"; } });
   const outcome = await runCouncil(deps);
@@ -99,37 +87,24 @@ test("happy path: verdict, 3 credits, no tiebreaker when agreed", async () => {
   assert.equal(outcome.result.answer, "Final answer");
   assert.equal(outcome.result.council.confidence, "agreed");
   assert.equal(outcome.result.council.creditsCharged, 3);
-  assert.equal(outcome.result.council.tiebreakerUsed, false);
+  assert.equal(outcome.result.council.judgedBy, "Qwen (Groq)");
+  assert.deepEqual(outcome.result.council.members.map((m) => m.id), ["gemini", "gpt-oss"]);
   assert.equal(qwenCalls, 0);
   assert.equal(deps.consumed(), 3);
 });
 
-test("material disagreement calls Qwen tiebreaker and re-judges", async () => {
-  let judgeCalls = 0;
+test("material disagreement: Qwen judge verdict stands, split shown honestly", async () => {
   const deps = makeDeps({
-    judge: async () => {
-      judgeCalls += 1;
-      return judgeCalls === 1
-        ? judgeJson({ confidence: "split", materialDisagreement: true, verdict: "Unresolved" })
-        : judgeJson({ confidence: "mostly-agreed", materialDisagreement: false, verdict: "2 of 3 models agreed: Final" });
-    },
+    judge: async () => judgeJson({ confidence: "split", materialDisagreement: true, verdict: "Split verdict" }),
   });
   const outcome = await runCouncil(deps);
   assert.equal(outcome.kind, "ok");
   if (outcome.kind !== "ok") return;
-  assert.equal(outcome.result.answer, "2 of 3 models agreed: Final");
-  assert.equal(outcome.result.council.tiebreakerUsed, true);
-  assert.equal(outcome.result.council.members.length, 3);
+  assert.equal(outcome.result.answer, "Split verdict");
+  assert.equal(outcome.result.council.confidence, "split");
+  assert.equal(outcome.result.council.judgedBy, "Qwen (Groq)");
+  assert.equal(outcome.result.council.members.length, 2);
   assert.equal(outcome.result.council.creditsCharged, 3);
-});
-
-test("coding parallel mode includes Qwen from the start", async () => {
-  const deps = makeDeps({ qwenInParallel: true });
-  const outcome = await runCouncil(deps);
-  assert.equal(outcome.kind, "ok");
-  if (outcome.kind !== "ok") return;
-  assert.equal(outcome.result.council.members.length, 3);
-  assert.equal(outcome.result.council.tiebreakerUsed, true);
 });
 
 test("Gemini down: Qwen steps in, Groq judges, verdict costs 3", async () => {
@@ -148,14 +123,14 @@ test("Gemini down: Qwen steps in, Groq judges, verdict costs 3", async () => {
   assert.equal(deps.consumed(), 3);
 });
 
-test("GPT-OSS down: Qwen steps in, Gemini still judges", async () => {
+test("GPT-OSS down: Qwen answers as member, Gemini judges", async () => {
   const deps = makeDeps({
     askGptOss: async () => { throw httpError(503, "busy"); },
   });
   const outcome = await runCouncil(deps);
   assert.equal(outcome.kind, "ok");
   if (outcome.kind !== "ok") return;
-  assert.equal(outcome.result.answer, "Final answer");
+  assert.equal(outcome.result.answer, "Gemini-judged verdict");
   assert.equal(outcome.result.council.substituted, true);
   assert.equal(outcome.result.council.judgedBy, "Gemini");
   assert.deepEqual(outcome.result.council.members.map((m) => m.id), ["gemini", "qwen"]);
@@ -175,20 +150,6 @@ test("member and substitute both down: single answer, 1 credit, reasons shown", 
   assert.match(outcome.result.council.incomplete ?? "", /Gemini was rate-limited and Qwen \(Groq\) timed out/);
   assert.equal(outcome.result.council.creditsCharged, 1);
   assert.equal(deps.consumed(), 1);
-});
-
-test("coding parallel: one of three down, council continues with two", async () => {
-  const deps = makeDeps({
-    qwenInParallel: true,
-    askGemini: async () => { throw httpError(503); },
-  });
-  const outcome = await runCouncil(deps);
-  assert.equal(outcome.kind, "ok");
-  if (outcome.kind !== "ok") return;
-  assert.equal(outcome.result.council.members.length, 2);
-  assert.equal(outcome.result.council.substituted, false);
-  assert.match(outcome.result.council.notices?.[0] ?? "", /continued with 2 models/);
-  assert.equal(outcome.result.council.judgedBy, "GPT-OSS (Groq)");
 });
 
 test("all members failing is an error outcome, charged only the gate", async () => {
@@ -236,9 +197,9 @@ test("all judges failing returns member answers, no verdict", async () => {
   const badJudge = async () => { judgeCalls += 1; return "not json"; };
   const deps = makeDeps({
     judges: [
+      { id: "qwen", label: "Qwen (Groq)", call: badJudge },
       { id: "gemini", label: "Gemini", call: badJudge },
       { id: "gpt-oss", label: "GPT-OSS (Groq)", call: badJudge },
-      { id: "qwen", label: "Qwen (Groq)", call: badJudge },
     ],
   });
   const outcome = await runCouncil(deps);
@@ -261,25 +222,25 @@ test("judge parse retry can recover", async () => {
   assert.equal(outcome.result.answer, "Final answer");
 });
 
-test("tiebreaker failure keeps first verdict, labelled", async () => {
+test("Qwen judge failure falls back to Gemini judge, labelled", async () => {
   const deps = makeDeps({
-    judge: async () => judgeJson({ confidence: "split", materialDisagreement: true, verdict: "First verdict" }),
-    askQwen: async () => { throw new Error("preview gone"); },
+    judge: async () => { throw httpError(503); },
   });
   const outcome = await runCouncil(deps);
   assert.equal(outcome.kind, "ok");
   if (outcome.kind !== "ok") return;
-  assert.equal(outcome.result.answer, "First verdict");
-  assert.equal(outcome.result.council.tiebreakerUsed, false);
-  assert.match(outcome.result.council.incomplete ?? "", /tiebreaker was unavailable/);
+  assert.equal(outcome.result.answer, "Gemini-judged verdict");
+  assert.equal(outcome.result.council.judgedBy, "Gemini");
+  assert.match(outcome.result.council.notices?.join(" ") ?? "", /Qwen \(Groq\) was busy, so Gemini judged instead/);
+  assert.equal(outcome.result.council.creditsCharged, 3);
 });
 
-test("Gemini judge call failure falls back to Groq judge with label", async () => {
+test("Qwen and Gemini judges down: GPT-OSS judges with label", async () => {
   const deps = makeDeps({
     judges: [
+      { id: "qwen", label: "Qwen (Groq)", call: async () => { throw httpError(503); } },
       { id: "gemini", label: "Gemini", call: async () => { throw httpError(503); } },
       { id: "gpt-oss", label: "GPT-OSS (Groq)", call: async () => judgeJson({ verdict: "Groq-judged verdict" }) },
-      { id: "qwen", label: "Qwen (Groq)", call: async () => judgeJson() },
     ],
   });
   const outcome = await runCouncil(deps);
@@ -287,7 +248,6 @@ test("Gemini judge call failure falls back to Groq judge with label", async () =
   if (outcome.kind !== "ok") return;
   assert.equal(outcome.result.answer, "Groq-judged verdict");
   assert.equal(outcome.result.council.judgedBy, "GPT-OSS (Groq)");
-  assert.match(outcome.result.council.notices?.join(" ") ?? "", /Gemini was busy, so GPT-OSS \(Groq\) judged instead/);
   assert.equal(outcome.result.council.creditsCharged, 3);
 });
 
@@ -301,4 +261,11 @@ test("failure classification covers quota, timeout, busy, config, empty", () => 
   assert.equal(classifyFailure(httpError(404)), "config");
   assert.equal(classifyFailure(new Error("Groq returned an empty answer")), "empty");
   assert.equal(classifyFailure(new Error("mystery")), "unknown");
+});
+
+test("council chip shows the 3-credit council price in both states", () => {
+  assert.equal(councilChipLabel(false), "AI Council · 3 credits");
+  assert.equal(councilChipLabel(true), "AI Council on · 3 credits");
+  assert.match(councilChipAriaLabel(false), /single answer costs 1 credit/);
+  assert.match(councilChipAriaLabel(true), /3 credits per question/);
 });
