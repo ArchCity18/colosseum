@@ -2,11 +2,16 @@
  * AI Council v1 (study assistant only).
  *
  * Two different-family models (Gemini + Groq GPT-OSS) answer independently
- * in parallel; a Gemini judge compares them and returns a verdict plus an
- * honest record of agreement/differences. Qwen (via the same Groq key) is
- * the tiebreaker: it is only called when the judge finds a material
- * disagreement — except coding questions from technical programmes, where
- * all three run in parallel from the start.
+ * in parallel; a judge compares them and returns a verdict plus an honest
+ * record of agreement/differences. Qwen (via the same Groq key) is the
+ * tiebreaker on material disagreement — except coding questions from
+ * technical programmes, where all three run in parallel from the start.
+ *
+ * Resilience (live lesson, 2026-12-21: Gemini failed through both
+ * Flash-Lite fallbacks and the council came back incomplete): if one
+ * member fails, Qwen steps in as the second member; if the Gemini judge
+ * is unavailable, a Groq model judges instead. Failure reasons are
+ * classified and shown in plain words, never as raw provider errors.
  *
  * Privacy boundary: the council only ever receives the assistant
  * conversation, exactly what single mode already sends. PDFs, grades and
@@ -17,7 +22,9 @@
  * peek or refund — so charging is staged: 1 credit up front as a gate
  * (prevents free generation at the limit), then the remaining 2 only once
  * at least two members have answered. Consequences, deliberately:
- *  - one member fails  -> student gets the other's answer, charged 1.
+ *  - one member fails  -> Qwen steps in and the verdict still costs 3;
+ *    only if the substitute also fails does the student get a
+ *    single-model answer, charged 1.
  *  - fewer than 3 credits available -> no judge verdict is produced; the
  *    student is told plainly and shown both member answers (never a
  *    silent downgrade, never credits burned for nothing).
@@ -69,6 +76,12 @@ export type CouncilInfo = {
   differences: CouncilDifference[];
   members: CouncilMember[];
   tiebreakerUsed: boolean;
+  /** Qwen replaced a failed member rather than breaking a tie. */
+  substituted?: boolean;
+  /** Label of the model that produced the verdict, when there is one. */
+  judgedBy?: string;
+  /** Plain-word notes, e.g. "Gemini was rate-limited, so Qwen stepped in." */
+  notices?: string[];
   /** Set when the council could not complete as promised. */
   incomplete?: string;
   creditsCharged: number;
@@ -197,12 +210,19 @@ export function buildJudgePrompt({
 /* Orchestration (providers injected for tests)                        */
 /* ------------------------------------------------------------------ */
 
+export type CouncilJudge = {
+  id: CouncilMemberId;
+  label: string;
+  /** Returns raw judge text; called again once if parsing fails. */
+  call: (prompt: string, attempt: number) => Promise<string>;
+};
+
 export type CouncilDeps = {
   askGemini: () => Promise<string>;
   askGptOss: () => Promise<string>;
   askQwen: () => Promise<string>;
-  /** Returns raw judge text; called again once if parsing fails. */
-  judge: (prompt: string, attempt: number) => Promise<string>;
+  /** Judge candidates in preference order (Gemini first normally). */
+  judges: CouncilJudge[];
   consumeCredit: () => Promise<AiLimitResult>;
   messages: AssistantMessage[];
   systemInstruction: string;
@@ -216,6 +236,50 @@ export type CouncilOutcome =
   | { kind: "unavailable" }
   | { kind: "all-members-failed"; errors: unknown[] };
 
+/* ------------------------------------------------------------------ */
+/* Failure reasons (plain words for students, never raw provider text) */
+/* ------------------------------------------------------------------ */
+
+export type FailureReason =
+  | "rate-limited"
+  | "timeout"
+  | "busy"
+  | "config"
+  | "empty"
+  | "unknown";
+
+export function classifyFailure(error: unknown): FailureReason {
+  const status =
+    error && typeof error === "object" && "status" in error && typeof error.status === "number"
+      ? error.status
+      : null;
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  if (status === 429 || /rate.?limit|quota|too many requests/i.test(message)) return "rate-limited";
+  if (status === 504 || name === "TimeoutError" || name === "AbortError" || /timed? ?out|deadline/i.test(message)) {
+    return "timeout";
+  }
+  if (status === 503 || status === 502 || status === 500 || /busy|overloaded|unavailable/i.test(message)) return "busy";
+  if (status === 401 || status === 403 || status === 404 || /not configured|api key/i.test(message)) return "config";
+  if (/empty answer/i.test(message)) return "empty";
+  return "unknown";
+}
+
+export const FAILURE_PHRASES: Record<FailureReason, string> = {
+  "rate-limited": "was rate-limited",
+  timeout: "timed out",
+  busy: "was busy",
+  config: "isn't configured correctly",
+  empty: "returned an empty answer",
+  unknown: "was unavailable",
+};
+
+type MemberFailure = { id: CouncilMemberId; reason: FailureReason };
+
+function failureNote(failure: MemberFailure): string {
+  return `${COUNCIL_MEMBER_LABELS[failure.id]} ${FAILURE_PHRASES[failure.reason]}`;
+}
+
 async function settle<T>(promise: Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> {
   try {
     return { ok: true, value: await promise };
@@ -224,22 +288,40 @@ async function settle<T>(promise: Promise<T>): Promise<{ ok: true; value: T } | 
   }
 }
 
-async function judgeWithRetry(
+type JudgeSuccess = { output: JudgeOutput; judgedBy: string; failures: MemberFailure[] };
+
+/**
+ * Try judge candidates in order. A candidate whose member call already
+ * failed is skipped while alternatives exist (it is likely still down).
+ * Parse failures get one retry on the same judge; call failures move
+ * straight to the next candidate.
+ */
+async function judgeWithFallback(
   deps: CouncilDeps,
-  members: CouncilMember[]
-): Promise<JudgeOutput | null> {
+  members: CouncilMember[],
+  failedMemberIds: Set<CouncilMemberId>
+): Promise<JudgeSuccess | { output: null; failures: MemberFailure[] }> {
   const prompt = buildJudgePrompt({
     messages: deps.messages,
     members,
     systemInstruction: deps.systemInstruction,
   });
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const judged = await settle(deps.judge(prompt, attempt));
-    if (!judged.ok) return null;
-    const parsed = parseJudgeOutput(judged.value);
-    if (parsed) return parsed;
+  const healthy = deps.judges.filter((judge) => !failedMemberIds.has(judge.id));
+  const candidates = healthy.length > 0 ? healthy : deps.judges;
+  const failures: MemberFailure[] = [];
+  for (const judge of candidates) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const judged = await settle(judge.call(prompt, attempt));
+      if (!judged.ok) {
+        failures.push({ id: judge.id, reason: classifyFailure(judged.error) });
+        break;
+      }
+      const parsed = parseJudgeOutput(judged.value);
+      if (parsed) return { output: parsed, judgedBy: judge.label, failures };
+      if (attempt === 1) failures.push({ id: judge.id, reason: "empty" });
+    }
   }
-  return null;
+  return { output: null, failures };
 }
 
 function member(id: CouncilMemberId, answer: string): CouncilMember {
@@ -260,14 +342,53 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   if (deps.qwenInParallel) memberCalls.push({ id: "qwen", call: deps.askQwen });
 
   const settled = await Promise.all(memberCalls.map(async ({ id, call }) => ({ id, ...(await settle(call())) })));
-  const members = settled
-    .filter((entry): entry is { id: CouncilMemberId; ok: true; value: string } => entry.ok && Boolean(entry.value.trim()))
-    .map((entry) => member(entry.id, entry.value.trim()));
-  const errors = settled.filter((entry) => !entry.ok).map((entry) => (entry as { error: unknown }).error);
+  const members: CouncilMember[] = [];
+  const failures: MemberFailure[] = [];
+  const errors: unknown[] = [];
+  for (const entry of settled) {
+    if (entry.ok && entry.value.trim()) {
+      members.push(member(entry.id, entry.value.trim()));
+    } else {
+      const error = entry.ok ? new Error("Model returned an empty answer") : entry.error;
+      failures.push({ id: entry.id, reason: classifyFailure(error) });
+      errors.push(error);
+    }
+  }
+
+  const notices: string[] = [];
+  let substituted = false;
+  const qwenAttempted = memberCalls.some((entry) => entry.id === "qwen");
+
+  // Substitution: fewer than two members and Qwen has not spoken yet.
+  // Qwen steps in so the student still gets a compared verdict.
+  if (members.length < 2 && !qwenAttempted) {
+    const qwen = await settle(deps.askQwen());
+    if (qwen.ok && qwen.value.trim()) {
+      members.push(member("qwen", qwen.value.trim()));
+      if (failures.length > 0) {
+        substituted = members.length >= 2;
+        notices.push(
+          substituted
+            ? `${failures.map(failureNote).join(" and ")}, so Qwen stepped in.`
+            : `${failures.map(failureNote).join(" and ")}, so Qwen answered instead.`
+        );
+      }
+    } else {
+      const error = qwen.ok ? new Error("Model returned an empty answer") : qwen.error;
+      failures.push({ id: "qwen", reason: classifyFailure(error) });
+      errors.push(error);
+    }
+  } else if (failures.length > 0 && members.length >= 2) {
+    // Coding parallel mode: one of three failed, council continues.
+    notices.push(`${failures.map(failureNote).join(" and ")}, so the council continued with ${members.length} models.`);
+  }
 
   if (members.length === 0) return { kind: "all-members-failed", errors };
 
+  const failedMemberIds = new Set(failures.map((failure) => failure.id));
+
   if (members.length === 1) {
+    const why = failures.length > 0 ? `${failures.map(failureNote).join(" and ")} — ` : "";
     return {
       kind: "ok",
       result: {
@@ -278,7 +399,9 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
           differences: [],
           members,
           tiebreakerUsed: false,
-          incomplete: "Council incomplete — one model was unavailable, so this is a single-model answer. You were charged 1 credit.",
+          substituted,
+          notices,
+          incomplete: `Council incomplete — ${why}this is a single-model answer. You were charged 1 credit.`,
           creditsCharged,
         },
       },
@@ -300,7 +423,9 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
             agreement: [],
             differences: [],
             members,
-            tiebreakerUsed: members.some((m) => m.id === "qwen"),
+            tiebreakerUsed: members.some((m) => m.id === "qwen") && !substituted,
+            substituted,
+            notices,
             incomplete:
               "Not enough assistant credits left for a full council verdict (it uses 3). Here are the models' answers without a verdict — turn AI Council off to ask with 1 credit.",
             creditsCharged,
@@ -311,12 +436,16 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
     creditsCharged += 1;
   }
 
-  let tiebreakerUsed = members.some((m) => m.id === "qwen");
-  const judged = await judgeWithRetry(deps, members);
+  let tiebreakerUsed = members.some((m) => m.id === "qwen") && !substituted;
+  const judged = await judgeWithFallback(deps, members, failedMemberIds);
 
-  if (!judged) {
-    // No fabricated verdict: Gemini answer leads, others are second opinions.
+  if (!judged.output) {
+    // No fabricated verdict: lead answer first, others are second opinions.
     const lead = members.find((m) => m.id === "gemini") ?? members[0];
+    const judgeWhy =
+      judged.failures.length > 0
+        ? ` (${judged.failures.map(failureNote).join("; ")})`
+        : "";
     return {
       kind: "ok",
       result: {
@@ -327,31 +456,45 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
           differences: [],
           members,
           tiebreakerUsed,
-          incomplete: "The council judge couldn't compare the answers this time, so there is no verdict — compare the models' answers below.",
+          substituted,
+          notices,
+          incomplete: `The council judge couldn't compare the answers this time${judgeWhy}, so there is no verdict — compare the models' answers below.`,
           creditsCharged,
         },
       },
     };
   }
 
+  const first = judged.output;
+  const judgedBy = judged.judgedBy;
+  if (judged.failures.length > 0) {
+    notices.push(`${judged.failures.map(failureNote).join(" and ")}, so ${judgedBy} judged instead.`);
+  }
+
   // Tiebreaker: material disagreement and Qwen has not spoken yet.
-  if (judged.materialDisagreement && !tiebreakerUsed) {
+  if (first.materialDisagreement && !members.some((m) => m.id === "qwen")) {
     const qwen = await settle(deps.askQwen());
     if (qwen.ok && qwen.value.trim()) {
       tiebreakerUsed = true;
       const withQwen = [...members, member("qwen", qwen.value.trim())];
-      const rejudged = await judgeWithRetry(deps, withQwen);
-      if (rejudged) {
+      const rejudged = await judgeWithFallback(deps, withQwen, failedMemberIds);
+      if (rejudged.output) {
+        if (rejudged.failures.length > 0) {
+          notices.push(`${rejudged.failures.map(failureNote).join(" and ")}, so ${rejudged.judgedBy} judged instead.`);
+        }
         return {
           kind: "ok",
           result: {
-            answer: rejudged.verdict,
+            answer: rejudged.output.verdict,
             council: {
-              confidence: rejudged.confidence,
-              agreement: rejudged.agreement,
-              differences: rejudged.differences,
+              confidence: rejudged.output.confidence,
+              agreement: rejudged.output.agreement,
+              differences: rejudged.output.differences,
               members: withQwen,
               tiebreakerUsed,
+              substituted,
+              judgedBy: rejudged.judgedBy,
+              notices,
               creditsCharged,
             },
           },
@@ -361,31 +504,39 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
       return {
         kind: "ok",
         result: {
-          answer: judged.verdict,
+          answer: first.verdict,
           council: {
-            confidence: judged.confidence,
-            agreement: judged.agreement,
-            differences: judged.differences,
+            confidence: first.confidence,
+            agreement: first.agreement,
+            differences: first.differences,
             members: withQwen,
             tiebreakerUsed,
+            substituted,
+            judgedBy,
+            notices,
             incomplete: "The models disagreed and the tiebreaker answered, but the final comparison failed — the verdict above is from the first comparison.",
             creditsCharged,
           },
         },
       };
     }
-    // Tiebreaker unavailable: first verdict stands, labelled honestly.
+    // Tiebreaker unavailable: first verdict stands, labelled with reason.
+    const error = qwen.ok ? new Error("Model returned an empty answer") : qwen.error;
+    const reason = classifyFailure(error);
     return {
       kind: "ok",
       result: {
-        answer: judged.verdict,
+        answer: first.verdict,
         council: {
-          confidence: judged.confidence,
-          agreement: judged.agreement,
-          differences: judged.differences,
+          confidence: first.confidence,
+          agreement: first.agreement,
+          differences: first.differences,
           members,
           tiebreakerUsed: false,
-          incomplete: "The models materially disagreed and the tiebreaker model was unavailable, so treat this verdict with extra care.",
+          substituted,
+          judgedBy,
+          notices,
+          incomplete: `The models materially disagreed and the tiebreaker ${FAILURE_PHRASES[reason]}, so treat this verdict with extra care.`,
           creditsCharged,
         },
       },
@@ -395,13 +546,16 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   return {
     kind: "ok",
     result: {
-      answer: judged.verdict,
+      answer: first.verdict,
       council: {
-        confidence: judged.confidence,
-        agreement: judged.agreement,
-        differences: judged.differences,
+        confidence: first.confidence,
+        agreement: first.agreement,
+        differences: first.differences,
         members,
         tiebreakerUsed,
+        substituted,
+        judgedBy,
+        notices,
         creditsCharged,
       },
     },

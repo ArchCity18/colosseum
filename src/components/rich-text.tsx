@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { highlightCode, languageLabel, parseCodeSegments, parseInlineCode } from "@/lib/code-text";
+import { highlightCode, languageLabel, parseCodeSegments } from "@/lib/code-text";
+import { parseInlineFormatting, parseMarkdownBlocks } from "@/lib/markdown-text";
 
 /**
  * IDE-style code panel: dark editor surface, language header, copy
@@ -70,21 +71,81 @@ export function CodePanel({ language, code }: { language: string; code: string }
 function InlineText({ text }: { text: string }) {
   return (
     <>
-      {parseInlineCode(text).map((part, index) =>
-        part.code ? (
-          <code className="inline-code" key={index}>{part.text}</code>
-        ) : (
-          <span key={index}>{part.text}</span>
-        )
-      )}
+      {parseInlineFormatting(text).map((part, index) => {
+        if (part.code) return <code className="inline-code" key={index}>{part.text}</code>;
+        if (part.bold) return <strong key={index}>{part.text}</strong>;
+        if (part.italic) return <em key={index}>{part.text}</em>;
+        return <span key={index}>{part.text}</span>;
+      })}
     </>
   );
 }
 
 /**
- * Renders study text with fenced code blocks as IDE panels and inline
- * `code` as mono chips. Plain text keeps its line breaks. Safe to use
- * inside paragraphs, buttons' faces, and list items (span-based).
+ * Safe markdown blocks (headings, tables, lists, rules, paragraphs).
+ * Span/table elements only, all content as React text — model output
+ * can never inject markup. Tables scroll horizontally on small screens.
+ */
+function MarkdownBlocks({ text }: { text: string }) {
+  const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
+  return (
+    <>
+      {blocks.map((block, index) => {
+        if (block.type === "heading") {
+          return (
+            <span key={index} className={`md-heading md-heading-${Math.min(block.level, 4)}`} role="heading" aria-level={Math.min(block.level + 2, 6)}>
+              <InlineText text={block.text} />
+            </span>
+          );
+        }
+        if (block.type === "rule") return <span key={index} className="md-rule" aria-hidden="true" />;
+        if (block.type === "list") {
+          const ListTag = block.ordered ? "ol" : "ul";
+          return (
+            <ListTag key={index} className="md-list">
+              {block.items.map((item, itemIndex) => (
+                <li key={itemIndex}><InlineText text={item} /></li>
+              ))}
+            </ListTag>
+          );
+        }
+        if (block.type === "table") {
+          return (
+            <span key={index} className="md-table-wrap">
+              <table className="md-table">
+                <thead>
+                  <tr>
+                    {block.header.map((cell, cellIndex) => (
+                      <th key={cellIndex} scope="col"><InlineText text={cell} /></th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex}>
+                      {row.map((cell, cellIndex) => (
+                        <td key={cellIndex}><InlineText text={cell} /></td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </span>
+          );
+        }
+        return (
+          <span key={index} className="md-paragraph">
+            <InlineText text={block.text} />
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Renders study text with fenced code blocks as IDE panels, safe
+ * markdown (headings/tables/lists/bold/italic) and inline `code` chips.
  */
 export function RichText({ text, className }: { text: string; className?: string }) {
   const segments = useMemo(() => parseCodeSegments(text ?? ""), [text]);
@@ -94,7 +155,7 @@ export function RichText({ text, className }: { text: string; className?: string
         segment.type === "code" ? (
           <CodePanel key={index} language={segment.language} code={segment.code} />
         ) : (
-          <InlineText key={index} text={segment.text} />
+          <MarkdownBlocks key={index} text={segment.text} />
         )
       )}
     </span>
