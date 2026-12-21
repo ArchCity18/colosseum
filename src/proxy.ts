@@ -1,17 +1,23 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getRequestAppOrigin } from "@/lib/app-origin";
-
-const publicPaths = new Set(["/login", "/auth/callback", "/mfa", "/welcome", "/privacy", "/api/ping"]);
+import { isPrivatePath, isPublicPath } from "@/lib/site";
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const appOrigin = getRequestAppOrigin(new URL(request.url));
   const redirectTo = (path: string) => NextResponse.redirect(new URL(path, appOrigin));
   if (pathname === "/auth/callback") return NextResponse.next();
-  // Health ping must stay public and cheap: no session lookup, no MFA gate.
-  if (pathname === "/api/ping") return NextResponse.next();
-  const isPublic = publicPaths.has(pathname);
+  // Health ping, robots, and sitemap must stay public and cheap:
+  // no session lookup, no MFA gate.
+  if (pathname === "/api/ping" || pathname === "/robots.txt" || pathname === "/sitemap.xml") {
+    return NextResponse.next();
+  }
+  const isPublic = isPublicPath(pathname);
+  // Unknown URLs fall through to the real 404 page. Only known private
+  // routes send a signed-out visitor to sign in.
+  const isKnownPrivate = isPrivatePath(pathname) || pathname.startsWith("/api/");
+  if (!isPublic && !isKnownPrivate) return NextResponse.next();
   const projectUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -49,7 +55,7 @@ export async function proxy(request: NextRequest) {
     return redirectTo("/login");
   }
 
-  if (needsMfa && pathname !== "/mfa" && pathname !== "/auth/callback") {
+  if (needsMfa && isKnownPrivate && pathname !== "/auth/callback") {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
     return redirectTo("/mfa");
   }
@@ -74,5 +80,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml)$).*)"],
 };

@@ -1,2 +1,124 @@
-import { WorkspaceSection } from "@/components/workspace-section";
-export default function HelpPage() { return <WorkspaceSection section="help"/>; }
+import Link from "next/link";
+import { ArrowLeft, CircleHelp } from "lucide-react";
+import { CONTACT_EMAIL } from "@/lib/site";
+
+export const metadata = {
+  title: "Help and support",
+  description:
+    "Get help with Colosseum sign-in, confirmation emails, password resets, study groups, and your data — no account needed.",
+  alternates: { canonical: "/help" },
+};
+
+export default function HelpPage() {
+  return (
+    <main className="privacy-page">
+      <div className="privacy-content">
+        <Link href="/welcome" className="privacy-back"><ArrowLeft size={15} /> Colosseum</Link>
+        <div className="privacy-heading-icon"><CircleHelp size={21} /></div>
+        <p className="privacy-eyebrow">HELP &amp; SUPPORT</p>
+        <h1>Help with Colosseum</h1>
+        <p className="privacy-lede">
+          You do not need an account to read this page. If you are locked out or something is not
+          working, start here — and if you are still stuck, email{" "}
+          <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> and a human will reply.
+        </p>
+
+        <section>
+          <h2>My confirmation email never arrived</h2>
+          <p>
+            After creating an account, Colosseum emails you a confirmation link before the account
+            is enabled. Check your spam or junk folder first, and make sure you signed up with the
+            email address you are checking. The link can expire; if it has, go to{" "}
+            <Link href="/login?mode=signup">create account</Link> and sign up again with the same
+            email to get a fresh link. Still nothing after a few minutes? Email{" "}
+            <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> from the address you signed up
+            with and we will sort it out.
+          </p>
+        </section>
+
+        <section>
+          <h2>I cannot sign in</h2>
+          <p>
+            Double-check the email address and password, and remember passwords are case-sensitive.
+            If you created your account with Google, use <strong>Continue with Google</strong> on
+            the <Link href="/login">sign-in page</Link> with the same Google account — an
+            email-and-password sign-in will not work for a Google-created account unless you also
+            set a password. If Google sign-in fails or loops back to the sign-in page, try again in
+            a private/incognito window to rule out a stale browser session, then contact us if it
+            keeps happening.
+          </p>
+        </section>
+
+        <section>
+          <h2>I forgot my password</h2>
+          <p>
+            Go to <Link href="/login?mode=reset">reset password</Link>, enter your account email,
+            and we will send a single-use reset link. Check spam if it does not arrive. The link
+            expires, so use it soon after it arrives; you can always request another one.
+          </p>
+        </section>
+
+        <section>
+          <h2>Two-step verification is asking for a code</h2>
+          <p>
+            If you turned on two-step verification, Colosseum asks for a code from your
+            authenticator app after your password. Open the app, find the Colosseum entry, and
+            enter the current 6-digit code — codes refresh every 30 seconds, so if one is
+            rejected, wait for the next. Lost your authenticator? Email{" "}
+            <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> from your account email so we
+            can verify it is you and help you back in.
+          </p>
+        </section>
+
+        <section>
+          <h2>Where is my data stored?</h2>
+          <p>
+            Your account, study groups, messages, shared files, and saved academic records live in
+            your Colosseum account. Some things — courses, planner tasks, flashcards, quizzes, and
+            resource-list details — are currently stored in your browser only, scoped to your
+            account. That means they do not automatically appear on another device, and clearing
+            your browser storage removes them. The <Link href="/privacy">privacy policy</Link>{" "}
+            explains this in full.
+          </p>
+        </section>
+
+        <section>
+          <h2>AI limits and answers</h2>
+          <p>
+            Colosseum is free, with hourly fair-use limits on AI features: up to 40 study-assistant
+            questions, 5 textbook-PDF study sets, and 8 transcript extractions per hour. If you hit
+            a limit, wait for the next hour. AI answers, flashcards, and extracted transcript rows
+            can be wrong — always review them before relying on them or saving them to your
+            academic record.
+          </p>
+        </section>
+
+        <section>
+          <h2>Delete my account or export my data</h2>
+          <p>
+            There is no self-serve delete button yet. Email{" "}
+            <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> from your account email to
+            request account deletion or a copy of your data, and we will handle it manually. Some
+            records may remain in provider backups for a limited period after deletion.
+          </p>
+        </section>
+
+        <section>
+          <h2>Still stuck?</h2>
+          <p>
+            Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> with what you were trying
+            to do and what happened instead. Screenshots help. Please do not send your password —
+            we will never ask for it.
+          </p>
+        </section>
+
+        <div className="privacy-actions">
+          <Link href="/welcome">Back to Colosseum</Link>
+          <Link href="/login">Sign in</Link>
+          <Link href="/terms">Terms</Link>
+          <Link href="/privacy">Privacy policy</Link>
+        </div>
+      </div>
+    </main>
+  );
+}

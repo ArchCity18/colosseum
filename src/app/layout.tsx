@@ -4,6 +4,7 @@ import { Fraunces, Inter } from "next/font/google";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 const fraunces = Fraunces({ subsets: ["latin"], variable: "--font-display", display: "swap" });
 import { AppShell } from "@/components/app-shell";
+import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 import "./sections.css";
 import "./welcome.css";
@@ -15,9 +16,28 @@ import "./mobile-responsive.css";
 import "./design.css";
 
 export const metadata: Metadata = {
-  title: "Colosseum — Academic workspace",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: "Colosseum — Academic workspace",
+    template: "%s | Colosseum",
+  },
   description: "Study groups, course materials, and private academic tracking in one workspace.",
-  icons: { icon: "/colosseum-mark.png", shortcut: "/colosseum-mark.png" },
+  alternates: { canonical: "/welcome" },
+  openGraph: {
+    type: "website",
+    siteName: "Colosseum",
+    title: "Colosseum — Study together. Keep your grades yours.",
+    description:
+      "Study groups, flashcards, and private academic tracking in one calm workspace.",
+    url: "/welcome",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Colosseum — Study together. Keep your grades yours.",
+    description:
+      "Study groups, flashcards, and private academic tracking in one calm workspace.",
+  },
+  icons: { icon: "/icon.svg", shortcut: "/favicon.ico", apple: "/colosseum-mark.png" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -13,3 +13,10 @@
 .privacy-actions{display:flex;gap:18px;padding-top:22px;border-top:1px solid var(--line)}
 .privacy-actions a{color:var(--green);font-size:13px;font-weight:650;text-decoration:none}
 @media(max-width:560px){.privacy-page{padding:24px 20px 44px}.privacy-heading-icon{margin-top:35px}.privacy-lede{font-size:14px}.privacy-content section p{font-size:13px}}
+.privacy-actions{flex-wrap:wrap}
+.not-found{max-width:640px;margin:0 auto;padding:96px 22px 72px;color:var(--ink)}
+.not-found .brand-mark{font-size:34px;color:var(--green)}
+.not-found h1{margin:0 0 14px;font-size:clamp(32px,5vw,46px);line-height:1.1;letter-spacing:-.04em}
+.not-found p{color:var(--ink-secondary);font-size:15px;line-height:1.75}
+.not-found a{color:var(--green);text-underline-offset:3px}
+.not-found .privacy-actions{margin-top:28px}

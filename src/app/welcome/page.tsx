@@ -14,6 +14,14 @@ import {
   UsersRound,
 } from "lucide-react";
 import { WelcomeMotion } from "@/components/welcome-motion";
+import { CONTACT_EMAIL } from "@/lib/site";
+
+export const metadata = {
+  title: { absolute: "Colosseum — Study together. Keep your grades yours." },
+  description:
+    "Study groups, flashcards, quizzes, and private academic tracking in one calm workspace. Free to use, no API key needed.",
+  alternates: { canonical: "/welcome" },
+};
 
 const steps = [
   {
@@ -22,7 +30,7 @@ const steps = [
   },
   {
     title: "Turn it into practice",
-    copy: "Generate flashcards and quizzes in seconds, then review with spaced repetition that adapts to you.",
+    copy: "Generate flashcards and a quiz from a chapter, then review with spaced repetition that adapts to you.",
   },
   {
     title: "Study together, privately",
@@ -40,7 +48,7 @@ const features = [
   {
     icon: Sparkles,
     title: "AI study assistant",
-    copy: "Ask questions and get step-by-step explanations, with automatic model fallback so it keeps answering.",
+    copy: "Ask questions and get step-by-step explanations. If one AI model hits its limit, Colosseum falls back to another.",
     span: "",
   },
   {
@@ -63,14 +71,14 @@ const features = [
   },
   {
     icon: ShieldCheck,
-    title: "Security that holds up",
+    title: "Private by design",
     copy: "Two-step verification, hashed and revocable invite codes, and database-level privacy on every private record.",
     span: "",
   },
   {
     icon: BookOpen,
     title: "Free starter library",
-    copy: "OpenStax, LibreTexts, MIT OpenCourseWare and more — legal, free material from day one.",
+    copy: "Links to openly licensed material from OpenStax, LibreTexts, MIT OpenCourseWare and more, from day one.",
     span: "",
   },
 ];
@@ -89,8 +97,16 @@ const faqs = [
     a: "No. The assistant runs on Colosseum's own keys, with automatic fallback between models so it keeps working when one hits its limit.",
   },
   {
+    q: "Does everything sync between my phone and laptop?",
+    a: "Your account, study groups, and saved academic records do. Courses, planner tasks, flashcards, and quizzes are currently stored in your browser only, so they stay on that device and clearing browser storage removes them. We say this plainly because it matters — see the privacy policy for the full picture.",
+  },
+  {
+    q: "How do I delete my account?",
+    a: "There is no self-serve delete button yet. Email us from your account address and we will delete your account manually. The help page has the details.",
+  },
+  {
     q: "Is it free?",
-    a: "Yes. Colosseum is free to use, including study groups, flashcards, quizzes, academic tracking, and the AI assistant within fair-use limits.",
+    a: "Yes. Study groups, flashcards, quizzes, and academic tracking are free. AI features have hourly fair-use limits — up to 40 assistant questions, 5 textbook-PDF study sets, and 8 transcript extractions per hour — so the free service keeps working for everyone.",
   },
 ];
 
@@ -189,22 +205,26 @@ export default function WelcomePage() {
             <li><Check size={14} /> Free to use</li>
             <li><Check size={14} /> No API key needed</li>
             <li><Check size={14} /> Free starter library</li>
-            <li className="welcome-kbd-hint">Press <kbd>Ctrl</kbd><kbd>K</kbd> anywhere in the app</li>
+            <li className="welcome-kbd-hint">Press <kbd>Ctrl</kbd><kbd>K</kbd> to jump between pages once you are signed in</li>
           </ul>
         </div>
         <ProductPreview />
       </section>
 
       <section className="welcome-sources" aria-label="Free learning material sources">
-        <span>Free material from</span>
+        <span>Free, openly licensed material linked from</span>
         <strong>OpenStax</strong><strong>LibreTexts</strong><strong>MIT OpenCourseWare</strong><strong>Open Textbook Library</strong>
       </section>
+      <p className="welcome-sources-note">
+        Those providers are not affiliated with Colosseum and do not endorse it; their material
+        stays under their own licences.
+      </p>
 
       <section className="welcome-section" id="how">
         <div className="welcome-section-intro">
           <p className="welcome-eyebrow">How it works</p>
-          <h2>From textbook to top of the class</h2>
-          <p>Three steps between lectures. No setup, no clutter.</p>
+          <h2>From textbook to practice</h2>
+          <p>Three steps between lectures.</p>
         </div>
         <ol className="welcome-steps">
           {steps.map((step, index) => (
@@ -284,7 +304,10 @@ export default function WelcomePage() {
       <footer className="welcome-footer">
         <span>Colosseum — study together, keep your grades yours.</span>
         <div>
-          <Link href="/privacy">Privacy</Link>
+          <Link href="/help">Help</Link>
+          <Link href="/terms">Terms</Link>
+          <Link href="/privacy">Privacy policy</Link>
+          <a href={`mailto:${CONTACT_EMAIL}`}>Contact</a>
           <Link href="/login">Sign in</Link>
           <Link href="/login?mode=signup">Create account</Link>
         </div>
