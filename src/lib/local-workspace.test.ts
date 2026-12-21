@@ -26,6 +26,12 @@ describe("parseWorkspaceData", () => {
     assert.equal(data.results.length, 1);
   });
 
+  test("preserves collapsed history preference and defaults safely", () => {
+    assert.equal(parseWorkspaceData({ assistantHistoryCollapsed: true }).assistantHistoryCollapsed, true);
+    assert.equal(parseWorkspaceData({ assistantHistoryCollapsed: "yes" }).assistantHistoryCollapsed, false);
+    assert.equal(parseWorkspaceData({}).assistantHistoryCollapsed, false);
+  });
+
   test("falls back to default academic settings when stored settings are invalid", () => {
     const data = parseWorkspaceData({ academicSettings: { schemeId: "made-up", scaleMax: -1 } });
     assert.equal(data.academicSettings?.schemeId, "us-4.0");

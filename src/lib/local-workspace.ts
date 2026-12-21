@@ -5,7 +5,7 @@ import {
   DEFAULT_ACADEMIC_SETTINGS,
 } from "./academic";
 import { isProgrammeId, type ProgrammeSelection } from "./programme";
-import type { LocalChat } from "./chat-history";
+import { parseHistoryCollapsed, type LocalChat } from "./chat-history";
 
 export type { LocalChat, LocalChatMessage } from "./chat-history";
 
@@ -115,6 +115,8 @@ export type WorkspaceData = {
   academicSettings?: AcademicSettings;
   /** Degree programme, e.g. Computer Science — drives IDE-format code answers. */
   programme?: ProgrammeSelection;
+  /** Whether the assistant chat-history sidebar is pushed back on desktop. */
+  assistantHistoryCollapsed?: boolean;
 };
 
 const OWNER_KEY = "colosseum.local-workspace.owner.v1";
@@ -275,6 +277,7 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
     programme: programme.success
       ? { id: programme.data.id as ProgrammeSelection["id"], customLabel: programme.data.customLabel }
       : undefined,
+    assistantHistoryCollapsed: parseHistoryCollapsed(raw.assistantHistoryCollapsed),
   };
 }
 

@@ -6,7 +6,9 @@ import {
   deleteChat,
   filterChats,
   MAX_STORED_CHATS,
+  parseHistoryCollapsed,
   renameChat,
+  toggleHistoryCollapsed,
   upsertChat,
   type LocalChat,
 } from "./chat-history";
@@ -78,4 +80,13 @@ test("workspace round-trip preserves chats incl. council metadata, drops malform
   assert.equal(parsed.chats.length, 1);
   assert.equal(parsed.chats[0].messages[1].council?.judgedBy, "Qwen (Groq)");
   assert.equal(parsed.chats[0].messages[1].council?.members.length, 2);
+});
+
+test("history sidebar collapsed preference parses strictly and toggles", () => {
+  assert.equal(parseHistoryCollapsed(true), true);
+  assert.equal(parseHistoryCollapsed(false), false);
+  assert.equal(parseHistoryCollapsed("true"), false);
+  assert.equal(parseHistoryCollapsed(undefined), false);
+  assert.equal(toggleHistoryCollapsed(false), true);
+  assert.equal(toggleHistoryCollapsed(true), false);
 });
