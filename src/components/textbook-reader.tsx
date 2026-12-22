@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Download, Printer } from "lucide-react";
+import Link from "next/link";
+import { Brain, Check, Copy, Download, Eye, Layers3, ListChecks, Printer } from "lucide-react";
+import { textbookCheckpoints } from "@/lib/learning";
 import type { LocalTextbook } from "@/lib/local-workspace";
 import { chapterToMarkdown, chapterWordCount, type TextbookChapter } from "@/lib/textbook";
 import { RichText } from "@/components/rich-text";
@@ -17,6 +19,8 @@ function slug(text: string) {
  */
 export function TextbookReader({ chapter, course, sourcePages }: { chapter: TextbookChapter; course?: string; sourcePages?: number }) {
   const [copied, setCopied] = useState(false);
+  const [revealed, setRevealed] = useState<Record<number, boolean>>({});
+  const checkpoints = textbookCheckpoints(chapter);
   const words = chapterWordCount(chapter);
 
   function downloadMarkdown() {
@@ -90,6 +94,14 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
               <RichText text={section.workedExample} className="textbook-prose" />
             </div>
           )}
+          <div className="recall-checkpoint">
+            <strong><Brain size={15} /> Pause and recall</strong>
+            <p>{checkpoints[index]?.prompt}</p>
+            <p className="recall-hint">Say or write your answer before revealing — effortful recall is what makes it stick.</p>
+            {revealed[index]
+              ? <div className="recall-answer"><RichText text={checkpoints[index]?.answer ?? ""} /></div>
+              : <button type="button" className="button button-secondary" onClick={() => setRevealed((r) => ({ ...r, [index]: true }))}><Eye size={14} /> Reveal check</button>}
+          </div>
         </section>
       ))}
 
@@ -110,6 +122,14 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
       <section id="textbook-review" className="textbook-block">
         <h3>Review questions</h3>
         <ol>{chapter.reviewQuestions.map((question, index) => <li key={index}>{question}</li>)}</ol>
+        <div className="textbook-next-actions">
+          <strong>Reading is not enough — retrieve it.</strong>
+          <p>Turn this chapter into flashcards or a quiz from the same PDF (1 PDF credit), then review on the spaced schedule.</p>
+          <div>
+            <Link className="button button-primary" href="/flashcards"><Layers3 size={14} /> Make flashcards from this chapter</Link>
+            <Link className="button button-secondary" href="/quizzes"><ListChecks size={14} /> Quiz me on this chapter</Link>
+          </div>
+        </div>
       </section>
     </article>
   );

@@ -18,6 +18,7 @@ import {
   type LocalChat,
 } from "@/lib/chat-history";
 import { newId, readWorkspace, writeWorkspace, WORKSPACE_EVENT } from "@/lib/local-workspace";
+import type { AssistantStudyMode } from "@/lib/learning";
 
 export type AssistantMessage = { role: "user" | "model"; content: string; council?: CouncilInfo };
 
@@ -67,6 +68,7 @@ export function StudyAssistant({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [programme] = useProgramme();
   const [councilOn, setCouncilOn] = useState(false);
+  const [studyMode, setStudyMode] = useState<AssistantStudyMode>("normal");
   const [loadingSeconds, setLoadingSeconds] = useState(0);
   const [chats, setChats] = useState<LocalChat[]>(initialChats);
   const [activeChatId, setActiveChatId] = useState<string | null>(initialActiveChatId);
@@ -87,6 +89,7 @@ export function StudyAssistant({
       const workspace = readWorkspace();
       setChats(workspace.chats);
       setHistoryCollapsed(Boolean(workspace.assistantHistoryCollapsed));
+      setStudyMode(workspace.assistantStudyMode ?? "normal");
     };
     sync();
     window.addEventListener(WORKSPACE_EVENT, sync);
@@ -240,7 +243,7 @@ export function StudyAssistant({
       const response = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.slice(-12).map(({ role, content }) => ({ role, content })), programme: programme ?? undefined, council: councilOn }),
+        body: JSON.stringify({ messages: next.slice(-12).map(({ role, content }) => ({ role, content })), programme: programme ?? undefined, council: councilOn, studyMode }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The assistant couldn’t reply.");
@@ -481,6 +484,14 @@ export function StudyAssistant({
             >
               <Scale size={13} /> {councilChipLabel(councilOn)}
             </button>
+            {(["try-first", "explain-back"] as const).map((mode) => (
+              <button key={mode} type="button" aria-pressed={studyMode === mode}
+                className={studyMode === mode ? "council-chip active" : "council-chip"}
+                title={mode === "try-first" ? "Write your attempt first; Colosseum compares it with the correct answer" : "Explain a concept in your own words; Colosseum grades the explanation"}
+                onClick={() => { const nextMode = studyMode === mode ? "normal" : mode; setStudyMode(nextMode); writeWorkspace({ ...readWorkspace(), assistantStudyMode: nextMode }); }}>
+                {mode === "try-first" ? "Try first" : "Explain it back"}
+              </button>
+            ))}
             <span className="assistant-composer-hint">
               {draft.length > 2400 ? `${draft.length}/3000` : councilOn ? "Council verdict · 3 credits" : "Single answer · 1 credit"}
             </span>

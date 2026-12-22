@@ -8,6 +8,7 @@ import { isModelFallbackError, withModelFallback } from "@/lib/gemini";
 import { askGroq } from "@/lib/groq";
 import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 import { COUNCIL_MEMBER_LABELS, DEFAULT_JUDGE_MODEL, runCouncil } from "@/lib/council";
+import { assistantModeInstruction, parseAssistantStudyMode, type AssistantStudyMode } from "@/lib/learning";
 
 export const runtime = "nodejs";
 const GEMINI_TIMEOUT_MS = 25_000;
@@ -25,11 +26,12 @@ const requestSchema = z.object({
     customLabel: z.string().trim().max(120).optional(),
   }).optional(),
   council: z.boolean().optional().default(false),
+  studyMode: z.enum(["normal", "try-first", "explain-back"]).optional().default("normal"),
 });
 
-function systemInstructionFor(programme: ProgrammeSelection | null): string {
-  const codeInstruction = assistantCodeInstruction(programme);
-  return codeInstruction ? `${SYSTEM_INSTRUCTION} ${codeInstruction}` : SYSTEM_INSTRUCTION;
+function systemInstructionFor(programme: ProgrammeSelection | null, studyMode: AssistantStudyMode = "normal"): string {
+  const parts = [SYSTEM_INSTRUCTION, assistantCodeInstruction(programme), assistantModeInstruction(studyMode)].filter(Boolean);
+  return parts.join(" ");
 }
 
 async function askGemini(apiKey: string, messages: { role: "user" | "model"; content: string }[], systemInstruction: string): Promise<string> {
@@ -82,7 +84,7 @@ export async function POST(request: NextRequest) {
   const programme: ProgrammeSelection | null = parsed.data.programme
     ? { id: parsed.data.programme.id as ProgrammeSelection["id"], customLabel: parsed.data.programme.customLabel }
     : null;
-  const systemInstruction = systemInstructionFor(programme);
+  const systemInstruction = systemInstructionFor(programme, parseAssistantStudyMode(parsed.data.studyMode));
   if (messages.at(-1)?.role !== "user" || messages.filter((item) => item.role === "user").length < messages.filter((item) => item.role === "model").length || messages.reduce((sum, item) => sum + item.content.length, 0) > 12000) {
     return NextResponse.json({ error: "Please send a new question with a shorter conversation." }, { status: 400 });
   }

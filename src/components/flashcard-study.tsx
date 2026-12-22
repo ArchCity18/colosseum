@@ -4,30 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, Layers3, RotateCcw } from "lucide-react";
 import type { FlashcardRating, LocalDeck, LocalFlashcardReview } from "@/lib/local-workspace";
 import { RichText } from "@/components/rich-text";
+import { ConfidencePicker, CalibrationSummary } from "@/components/confidence-picker";
+import { dueQueue, intervalLabel, migrateSrsState, scheduleCard, type CalibrationEntry, type Confidence } from "@/lib/learning";
 
 const ratingOptions: { value: FlashcardRating; label: string; detail: string }[] = [
   { value: "again", label: "Again", detail: "I didn’t remember" },
   { value: "hard", label: "Hard", detail: "It took some effort" },
   { value: "good", label: "Good", detail: "I remembered it" },
+  { value: "easy", label: "Easy", detail: "Instant recall" },
 ];
-
-function isDue(card: LocalDeck["cards"][number], now = Date.now()) {
-  return !card.review?.nextReviewAt || new Date(card.review.nextReviewAt).getTime() <= now;
-}
-
-function nextSchedule(rating: FlashcardRating, intervalDays: number, now: Date) {
-  const nextIntervalDays = rating === "again"
-    ? 0
-    : rating === "hard"
-      ? Math.max(1, Math.round((intervalDays || 1) * 1.2))
-      : intervalDays === 0
-        ? 3
-        : intervalDays === 1
-          ? 5
-          : Math.max(2, Math.round(intervalDays * 2));
-  const nextReviewAt = new Date(now.getTime() + (rating === "again" ? 10 * 60_000 : nextIntervalDays * 24 * 60 * 60_000));
-  return { intervalDays: nextIntervalDays, nextReviewAt: nextReviewAt.toISOString() };
-}
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
@@ -43,11 +28,13 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
   onDeckChange: (deck: LocalDeck) => void;
   onClose: () => void;
 }) {
-  const [queueIds, setQueueIds] = useState(() => deck.cards.filter((card) => isDue(card)).map((card) => card.id));
+  const [queueIds, setQueueIds] = useState(() => dueQueue(deck.cards).map((card) => card.id));
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [isAnimating, setIsAnimating] = useState(false);
   const [ratings, setRatings] = useState<Record<string, FlashcardRating>>({});
+  const [confidence, setConfidence] = useState<Record<string, Confidence>>({});
+  const calibrationEntries: CalibrationEntry[] = Object.entries(confidence).flatMap(([id, value]) => ratings[id] ? [{ confidence: value, correct: ratings[id] !== "again" }] : []);
   const animationTimer = useRef<number | null>(null);
   const queueCards = useMemo(() => queueIds.flatMap((id) => {
     const card = deck.cards.find((item) => item.id === id);
@@ -98,7 +85,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
 
   function startSession(ids: string[]) {
     setQueueIds(ids);
-    setRatings({});
+    setRatings({}); setConfidence({});
     setCardIndex(0);
     setFlipped(false);
     setIsAnimating(false);
@@ -107,12 +94,13 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
   function rateCard(rating: FlashcardRating) {
     if (!card || !flipped || isAnimating || ratings[card.id]) return;
     const now = new Date();
-    const schedule = nextSchedule(rating, card.review?.intervalDays ?? 0, now);
+    const schedule = scheduleCard(migrateSrsState(card.review, now), rating, now);
     const entry: LocalFlashcardReview = {
       rating,
       reviewedAt: now.toISOString(),
       nextReviewAt: schedule.nextReviewAt,
       intervalDays: schedule.intervalDays,
+      confidence: confidence[card.id],
     };
     const updatedDeck: LocalDeck = {
       ...deck,
@@ -144,7 +132,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
   }
 
   if (isComplete) {
-    return <div className="flashcard-study-empty flashcard-session-complete"><div className="flashcard-study-empty-icon"><Check size={18}/></div><span className="flashcard-eyebrow">SESSION COMPLETE</span><h3>Good work. That’s {ratedCount} {ratedCount === 1 ? "card" : "cards"} reviewed.</h3><div className="flashcard-session-stats"><div><strong>{ratedCount}</strong><span>Reviewed</span></div><div><strong>{rememberedCount}</strong><span>Remembered</span></div><div><strong>{difficultIds.length}</strong><span>More practice</span></div></div><p>Your ratings are saved with this deck on this device and update each card’s next review date.</p><div className="flashcard-complete-actions">{difficultIds.length > 0 && <button className="button button-primary" onClick={() => startSession(difficultIds)}><RotateCcw size={15}/> Review difficult cards</button>}<button className="button button-secondary" onClick={onClose}>Back to decks</button></div></div>;
+    return <div className="flashcard-study-empty flashcard-session-complete"><div className="flashcard-study-empty-icon"><Check size={18}/></div><span className="flashcard-eyebrow">SESSION COMPLETE</span><h3>Good work. That’s {ratedCount} {ratedCount === 1 ? "card" : "cards"} reviewed.</h3><div className="flashcard-session-stats"><div><strong>{ratedCount}</strong><span>Reviewed</span></div><div><strong>{rememberedCount}</strong><span>Remembered</span></div><div><strong>{difficultIds.length}</strong><span>More practice</span></div></div><CalibrationSummary entries={calibrationEntries} /><p>Spaced repetition scheduled each card from your grade — Again returns in 10 minutes, Easy pushes furthest. Ratings stay in this browser under your account.</p><div className="flashcard-complete-actions">{difficultIds.length > 0 && <button className="button button-primary" onClick={() => startSession(difficultIds)}><RotateCcw size={15}/> Review difficult cards</button>}<button className="button button-secondary" onClick={onClose}>Back to decks</button></div></div>;
   }
 
   return <div className="flashcard-study">
@@ -155,6 +143,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
     <div className="flashcard-progress-track" role="progressbar" aria-label="Session progress" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }}/></div>
     <div className="flashcard-topic-line"><span>{deck.course || "Deck review"}</span><span>Card {cardIndex + 1} of {queueIds.length}</span></div>
 
+    {card && !flipped && !ratings[card.id] && <ConfidencePicker value={confidence[card.id] ?? null} onChange={(value) => setConfidence((c) => ({ ...c, [card.id]: value }))} />}
     {card && <div className="flashcard-scene">
       <div
         key={card.id}
@@ -203,7 +192,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
 
     <div className={`flashcard-rating-panel${flipped ? " is-visible" : ""}`} aria-live="polite">
       <div className="flashcard-rating-heading"><strong>{ratings[card?.id ?? ""] ? "Reviewed for this session" : "How well did you remember?"}</strong><span>{ratings[card?.id ?? ""] ? "Your rating is saved." : "Your next review will be scheduled from your answer."}</span></div>
-      <div className="flashcard-rating-options">{ratingOptions.map((option) => <button key={option.value} className={`flashcard-rating flashcard-rating-${option.value}`} onClick={() => rateCard(option.value)} disabled={!flipped || isAnimating || Boolean(ratings[card?.id ?? ""])}><strong>{option.label}</strong><span>{option.detail}</span></button>)}</div>
+      <div className="flashcard-rating-options">{ratingOptions.map((option) => <button key={option.value} className={`flashcard-rating flashcard-rating-${option.value}`} onClick={() => rateCard(option.value)} disabled={!flipped || isAnimating || Boolean(ratings[card?.id ?? ""])}><strong>{option.label}</strong><span>{option.detail}</span>{card && <small className="flashcard-interval">{intervalLabel(migrateSrsState(card.review), option.value)}</small>}</button>)}</div>
       {ratings[card?.id ?? ""] && <div className="flashcard-rated-note"><Check size={14}/> Saved. Choose another card or close this session.</div>}
     </div>
     <div className="flashcard-study-footnote"><ArrowLeft size={13}/><span>Ratings are stored with this browser’s study deck.</span><ArrowRight size={13}/></div>
