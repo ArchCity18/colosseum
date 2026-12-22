@@ -11,6 +11,8 @@ import { createClient } from "@/lib/supabase/client";
 import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { hasCodeBlock } from "@/lib/code-text";
+import { assignDocumentCourse } from "@/lib/course-library";
+import { readWorkspace, writeWorkspace } from "@/lib/local-workspace";
 
 const bucket = "colosseum-textbooks";
 const maxPdfBytes = 50 * 1024 * 1024;
@@ -55,6 +57,13 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
   const [programme] = useProgramme();
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialCourse = params.get("course");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- deep link ?course= is external state
+    if (initialCourse) setCourse(initialCourse);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     async function loadSavedPdfs() {
       const supabase = createClient();
@@ -75,12 +84,16 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       if (listError) {
         setStorageError(explainStorageError(listError.message));
       } else {
-        setSavedPdfs((data || []).filter((item) => item.name && item.name.toLowerCase().endsWith(".pdf")).map((item) => ({
+        const pdfs = (data || []).filter((item) => item.name && item.name.toLowerCase().endsWith(".pdf")).map((item) => ({
           path: `${authData.user.id}/${item.name}`,
           name: item.name.replace(/^[0-9a-f-]{36}-/i, ""),
           size: Number(item.metadata?.size || 0),
           createdAt: item.created_at,
-        })));
+        }));
+        setSavedPdfs(pdfs);
+        const wanted = new URLSearchParams(window.location.search).get("pdf");
+        const preselected = wanted ? pdfs.find((pdf) => pdf.path === wanted) : undefined;
+        if (preselected) setSelectedPdf(preselected);
       }
       setStorageLoading(false);
     }
@@ -123,6 +136,10 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     setLoading(true);
     try {
       const stored = await savePdfToLibrary();
+      if (course.trim()) {
+        const workspace = readWorkspace();
+        writeWorkspace({ ...workspace, documentMeta: assignDocumentCourse(workspace.documentMeta ?? [], stored.path, course) });
+      }
       if (mode === "textbook") {
         const response = await fetch("/api/textbook", {
           method: "POST",
@@ -302,7 +319,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
           <strong>Essay</strong><small>5–12 questions by PDF length · case studies included · marks · model answers</small>
         </button>
       </div></div>}
-      <label className="workflow-field"><span>Course (optional)</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist></label>
+      <label className="workflow-field"><span>Course — files this PDF under Courses</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist></label>
       <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Google may retain API prompts for abuse monitoring, and product improvement data use depends on your API project’s free or paid tier. Generated cards and quiz are saved in this browser after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
       {error && <p className="assistant-error" role="alert">{error}</p>}
       <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${TEXTBOOK_CREDIT_COST} credits` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
