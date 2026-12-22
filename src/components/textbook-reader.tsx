@@ -7,6 +7,7 @@ import { textbookCheckpoints } from "@/lib/learning";
 import type { LocalTextbook } from "@/lib/local-workspace";
 import { chapterToMarkdown, chapterWordCount, type TextbookChapter } from "@/lib/textbook";
 import { RichText } from "@/components/rich-text";
+import { countLabel } from "@/lib/plural";
 
 function slug(text: string) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "chapter";
@@ -49,7 +50,7 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
         <span className="panel-kicker">TEXTBOOK CHAPTER</span>
         <h2>{chapter.title}</h2>
         <p className="textbook-meta">
-          {course ? `${course} · ` : ""}{chapter.sections.length} sections · about {words.toLocaleString()} words
+          {course ? `${course} · ` : ""}{countLabel(chapter.sections.length, "section")} · about {words.toLocaleString()} {words === 1 ? "word" : "words"}
           {sourcePages ? ` · from a ${sourcePages}-page PDF` : ""} · Generated from your PDF — check against the source.
         </p>
         <div className="textbook-actions">

@@ -12,6 +12,7 @@ import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { hasCodeBlock } from "@/lib/code-text";
 import { assignDocumentCourse } from "@/lib/course-library";
+import { countLabel } from "@/lib/plural";
 import { readWorkspace, writeWorkspace } from "@/lib/local-workspace";
 
 const bucket = "colosseum-textbooks";
@@ -242,9 +243,9 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     return <div className="pdf-study-flow"><div className="pdf-preview">
       <div className="pdf-preview-heading"><div><span className="panel-kicker">TEXTBOOK CHAPTER · READY TO REVIEW</span><h3>{generatedTextbook.chapter.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGeneratedTextbook(null)}>Back to my PDFs</button></div>
       <div className="pdf-preview-summary">
-        {generatedTextbook.sizing && <span><FileText size={15}/>{generatedTextbook.sizing.pagesEstimated ? "About " : ""}{generatedTextbook.sizing.pages} pages{generatedTextbook.sizing.pagesEstimated ? " (estimated)" : ""}</span>}
-        <span><Layers3 size={15}/>{generatedTextbook.chapter.sections.length} sections · about {(generatedTextbook.sizing?.words ?? 0).toLocaleString()} words</span>
-        <span><Check size={15}/>{generatedTextbook.creditsCharged ?? TEXTBOOK_CREDIT_COST} PDF credits used</span>
+        {generatedTextbook.sizing && <span><FileText size={15}/>{generatedTextbook.sizing.pagesEstimated ? "About " : ""}{countLabel(generatedTextbook.sizing.pages, "page")}{generatedTextbook.sizing.pagesEstimated ? " (estimated)" : ""}</span>}
+        <span><Layers3 size={15}/>{countLabel(generatedTextbook.chapter.sections.length, "section")} · about {(generatedTextbook.sizing?.words ?? 0).toLocaleString()} words</span>
+        <span><Check size={15}/>{countLabel(generatedTextbook.creditsCharged ?? TEXTBOOK_CREDIT_COST, "PDF credit")} used</span>
       </div>
       {generatedTextbook.sizing?.capped && <p className="form-footnote">Your PDF is longer than 60 pages, so this is a capped full chapter (about 7,000 words) condensed from the whole document — not a page-for-page reproduction.</p>}
       <TextbookReader chapter={generatedTextbook.chapter} course={course} sourcePages={generatedTextbook.sizing?.pages} />
@@ -258,74 +259,85 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
 
   return <div className="pdf-study-flow">
     {!generated ? <form className="workflow-form" onSubmit={generate}>
-      <div className="pdf-upload-note"><FileText size={17}/><span>{fixedMode === "textbook" ? "Drop a PDF and Colosseum will save it privately, then write it back as a structured textbook chapter — objectives, sections, worked examples, key terms, summary and review questions — faithful to your source." : "Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to the length of your PDF: longer PDFs get more cards and more questions."}</span></div>
-      <label className="pdf-dropzone">
-        <input type="file" accept="application/pdf,.pdf" onChange={(event) => {
-          const nextFile = event.target.files?.[0] ?? null;
-          setError(""); setSelectedPdf(null);
-          if (nextFile && nextFile.size > maxPdfBytes) { setFile(null); setError("Choose a PDF that is 50 MB or smaller."); return; }
-          if (nextFile) {
-            void nextFile.slice(0, 5).arrayBuffer().then((header) => {
-              if (new TextDecoder().decode(header) !== "%PDF-") {
-                setFile(null);
-                setError("That file doesn’t look like a valid PDF. Please choose another one.");
-              } else {
-                setFile(nextFile);
-              }
-            });
-            return;
-          }
-          setFile(nextFile);
-        }}/>
-        <span className="pdf-drop-icon"><FileText size={19}/></span>
-        <strong>{selectedName || "Choose a PDF textbook or chapter"}</strong>
-        <small>{selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB"}</small>
-      </label>
-      <ProgrammeSelect compact showWhenSet={false} />
-      {mode === "study-set" && <div className="pdf-scale-note" aria-label="How study-set size scales with PDF length">
-        <strong>Size scales with your PDF</strong>
-        <span>Up to 5 pages: 8 flashcards · 10 MCQ (2 case studies) or 5 essay (1 case study)</span>
-        <span>6–15 pages: 12 flashcards · 15 MCQ (4 case) or 6 essay (2 case)</span>
-        <span>16–30 pages: 18 flashcards · 20 MCQ (6 case) or 8 essay (3 case)</span>
-        <span>31–60 pages: 24 flashcards · 30 MCQ (9 case) or 10 essay (4 case)</span>
-        <span>61+ pages: 30 flashcards · 40 MCQ (12 case) or 12 essay (5 case)</span>
-      </div>}
-      {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Your saved PDFs</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={loading} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={loading} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
-      {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
-      {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
-      {!fixedMode && <><div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="PDF output mode">
-        <button type="button" role="radio" aria-checked={mode === "study-set"} className={mode === "study-set" ? "is-active" : ""} onClick={() => setMode("study-set")}>
-          <strong>Flashcards + quiz</strong><small>Deck and examination paper · 1 PDF credit</small>
-        </button>
-        <button type="button" role="radio" aria-checked={mode === "textbook"} className={mode === "textbook" ? "is-active" : ""} onClick={() => setMode("textbook")}>
-          <strong>Textbook chapter</strong><small>Full structured chapter to read · {TEXTBOOK_CREDIT_COST} PDF credits · takes longer</small>
-        </button>
-      </div></div>
-      <p className="form-footnote">Textbook chapters live in the <Link href="/textbook">Textbook section</Link> — generate and read them there.</p></>}
-      {mode === "textbook" && <div className="pdf-scale-note" aria-label="How textbook chapter size scales">
-        <strong>Chapter size scales with your PDF</strong>
-        <span>Up to 5 pages: 3–4 sections · about 1,500 words</span>
-        <span>6–15 pages: 5–7 sections · about 3,000 words</span>
-        <span>16–30 pages: 7–10 sections · about 4,500 words</span>
-        <span>31–60 pages: 9–12 sections · about 6,000 words</span>
-        <span>61+ pages: 10–14 sections · about 7,000 words (capped full chapter — very long PDFs are condensed, not reproduced page for page)</span>
-        <span>Faithful to your PDF only: objectives, worked examples from the material, key terms, summary, review questions.</span>
-      </div>}
-      {mode === "study-set" && <div className="workflow-field"><span>Examination style</span><div className="exam-format-switch" role="radiogroup" aria-label="Quiz format">
-        <button type="button" role="radio" aria-checked={quizFormat === "multiple-choice"} className={quizFormat === "multiple-choice" ? "is-active" : ""} onClick={() => setQuizFormat("multiple-choice")}>
-          <strong>Multiple choice</strong><small>10–40 questions by PDF length · case studies included · A–D · instant marking</small>
-        </button>
-        <button type="button" role="radio" aria-checked={quizFormat === "essay"} className={quizFormat === "essay" ? "is-active" : ""} onClick={() => setQuizFormat("essay")}>
-          <strong>Essay</strong><small>5–12 questions by PDF length · case studies included · marks · model answers</small>
-        </button>
-      </div></div>}
-      <label className="workflow-field"><span>Course — files this PDF under Courses</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist></label>
-      <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Google may retain API prompts for abuse monitoring, and product improvement data use depends on your API project’s free or paid tier. Generated cards and quiz are saved in this browser after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
+      <section className="pdf-form-step" aria-label="Choose your PDF">
+        <h3><span className="pdf-step-number">1</span>Choose your PDF</h3>
+        {!fixedMode && <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to the length of your PDF: longer PDFs get more cards and more questions.</span></div>}
+        <label className="pdf-dropzone">
+          <input type="file" accept="application/pdf,.pdf" onChange={(event) => {
+            const nextFile = event.target.files?.[0] ?? null;
+            setError(""); setSelectedPdf(null);
+            if (nextFile && nextFile.size > maxPdfBytes) { setFile(null); setError("Choose a PDF that is 50 MB or smaller."); return; }
+            if (nextFile) {
+              void nextFile.slice(0, 5).arrayBuffer().then((header) => {
+                if (new TextDecoder().decode(header) !== "%PDF-") {
+                  setFile(null);
+                  setError("That file doesn’t look like a valid PDF. Please choose another one.");
+                } else {
+                  setFile(nextFile);
+                }
+              });
+              return;
+            }
+            setFile(nextFile);
+          }}/>
+          <span className="pdf-drop-icon"><FileText size={19}/></span>
+          <strong>{selectedName || "Choose a PDF textbook or chapter"}</strong>
+          <small>{selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB"}</small>
+        </label>
+        {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Or use a saved PDF</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={loading} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={loading} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
+        {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
+        {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
+      </section>
+      <section className="pdf-form-step" aria-label="File it under a course">
+        <h3><span className="pdf-step-number">2</span>File it under a course</h3>
+        <div className="pdf-file-grid">
+          <label className="workflow-field"><span>Course</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist><small className="form-footnote">Files this PDF under Courses.</small></label>
+          <ProgrammeSelect compact showWhenSet={false} />
+        </div>
+      </section>
+      <section className="pdf-form-step" aria-label="What you get">
+        <h3><span className="pdf-step-number">3</span>What you get</h3>
+        {!fixedMode && <><div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="PDF output mode">
+          <button type="button" role="radio" aria-checked={mode === "study-set"} className={mode === "study-set" ? "is-active" : ""} onClick={() => setMode("study-set")}>
+            <strong>Flashcards + quiz</strong><small>Deck and examination paper · 1 PDF credit</small>
+          </button>
+          <button type="button" role="radio" aria-checked={mode === "textbook"} className={mode === "textbook" ? "is-active" : ""} onClick={() => setMode("textbook")}>
+            <strong>Textbook chapter</strong><small>Full structured chapter to read · {countLabel(TEXTBOOK_CREDIT_COST, "PDF credit")} · takes longer</small>
+          </button>
+        </div></div>
+        <p className="form-footnote">Textbook chapters live in the <Link href="/textbook">Textbook section</Link> — generate and read them there.</p></>}
+        {mode === "study-set" && <div className="workflow-field"><span>Examination style</span><div className="exam-format-switch" role="radiogroup" aria-label="Quiz format">
+          <button type="button" role="radio" aria-checked={quizFormat === "multiple-choice"} className={quizFormat === "multiple-choice" ? "is-active" : ""} onClick={() => setQuizFormat("multiple-choice")}>
+            <strong>Multiple choice</strong><small>10–40 questions by PDF length · case studies included · A–D · instant marking</small>
+          </button>
+          <button type="button" role="radio" aria-checked={quizFormat === "essay"} className={quizFormat === "essay" ? "is-active" : ""} onClick={() => setQuizFormat("essay")}>
+            <strong>Essay</strong><small>5–12 questions by PDF length · case studies included · marks · model answers</small>
+          </button>
+        </div></div>}
+        {mode === "textbook" ? <ul className="pdf-tier-list" aria-label="How textbook chapter size scales with PDF length">
+          <li><strong>Up to 5 pages</strong><span>3–4 sections · about 1,500 words</span></li>
+          <li><strong>6–15 pages</strong><span>5–7 sections · about 3,000 words</span></li>
+          <li><strong>16–30 pages</strong><span>7–10 sections · about 4,500 words</span></li>
+          <li><strong>31–60 pages</strong><span>9–12 sections · about 6,000 words</span></li>
+          <li><strong>61+ pages</strong><span>10–14 sections · about 7,000 words (capped full chapter — very long PDFs are condensed, not reproduced page for page)</span></li>
+        </ul> : <ul className="pdf-tier-list" aria-label="How study-set size scales with PDF length">
+          <li><strong>Up to 5 pages</strong><span>8 flashcards · 10 MCQ (2 case studies) or 5 essay (1 case study)</span></li>
+          <li><strong>6–15 pages</strong><span>12 flashcards · 15 MCQ (4 case) or 6 essay (2 case)</span></li>
+          <li><strong>16–30 pages</strong><span>18 flashcards · 20 MCQ (6 case) or 8 essay (3 case)</span></li>
+          <li><strong>31–60 pages</strong><span>24 flashcards · 30 MCQ (9 case) or 10 essay (4 case)</span></li>
+          <li><strong>61+ pages</strong><span>30 flashcards · 40 MCQ (12 case) or 12 essay (5 case)</span></li>
+        </ul>}
+        <p className="form-footnote">{mode === "textbook" ? `Faithful to your PDF only: objectives, worked examples from the material, key terms, summary, review questions. Costs ${countLabel(TEXTBOOK_CREDIT_COST, "PDF credit")}.` : "Size scales with your PDF — longer PDFs get more cards and more questions. Costs 1 PDF credit."}</p>
+      </section>
+      <details className="pdf-privacy-details">
+        <summary>How your PDF is handled</summary>
+        <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Google may retain API prompts for abuse monitoring, and product improvement data use depends on your API project’s free or paid tier. Generated cards and quiz are saved in this browser after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
+      </details>
       {error && <p className="assistant-error" role="alert">{error}</p>}
-      <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${TEXTBOOK_CREDIT_COST} credits` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
+      <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${countLabel(TEXTBOOK_CREDIT_COST, "credit")}` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
     </form> : <div className="pdf-preview">
       <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGenerated(null)}>Back to my PDFs</button></div>
-      <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{generated.sizing.pages} pages{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{generated.flashcards.length} flashcards</span><span><Check size={15}/>{generated.quiz.questions.length} quiz questions{generated.sizing ? ` (${generated.sizing.caseStudies} case ${generated.sizing.caseStudies === 1 ? "study" : "studies"})` : ""}</span></div>
+      <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{countLabel(generated.sizing.pages, "page")}{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{countLabel(generated.flashcards.length, "flashcard")}</span><span><Check size={15}/>{countLabel(generated.quiz.questions.length, "quiz question")}{generated.sizing ? ` (${countLabel(generated.sizing.caseStudies, "case study", "case studies")})` : ""}</span></div>
       <div className="pdf-preview-list"><strong>Flashcards · edit before saving</strong>{generated.flashcards.map((card, index) => <article key={index}><label>Prompt<input maxLength={800} value={card.front} onChange={(event) => editCard(index, "front", event.target.value)}/></label><label>Answer<textarea rows={4} maxLength={2000} value={card.back} onChange={(event) => editCard(index, "back", event.target.value)}/></label>{hasCodeBlock(card.back) && <RichText text={card.back} className="pdf-preview-rendered" />}</article>)}</div>
       <div className="pdf-preview-list"><strong>{generated.quiz.format === "essay" ? "Essay examination" : "Multiple-choice examination"} · edit before saving</strong>{generated.quiz.questions.map((question, index) => <article key={index}><label>Question {index + 1}{question.kind === "case-study" ? " · Case study" : ""}{question.marks ? ` · ${question.marks} marks` : ""}<textarea rows={question.kind === "case-study" ? 4 : 2} maxLength={2400} value={question.prompt} onChange={(event) => editQuestion(index, event.target.value)}/></label>{generated.quiz.format === "essay" ? <label>Model answer / marking guide<textarea rows={7} maxLength={5000} value={question.modelAnswer ?? ""} onChange={(event) => editModelAnswer(index, event.target.value)}/></label> : <><div className="pdf-options-grid">{question.options.map((option, optionIndex) => <label key={optionIndex}>Choice {String.fromCharCode(65 + optionIndex)}<input maxLength={600} value={option} onChange={(event) => editOption(index, optionIndex, event.target.value)}/></label>)}</div><label>Correct answer<select value={question.answer} onChange={(event) => editCorrectAnswer(index, Number(event.target.value))}>{question.options.map((option, optionIndex) => <option key={optionIndex} value={optionIndex}>{String.fromCharCode(65 + optionIndex)} · {option}</option>)}</select></label></>}{hasCodeBlock(generated.quiz.format === "essay" ? (question.modelAnswer ?? "") : question.prompt) && <RichText text={generated.quiz.format === "essay" ? (question.modelAnswer ?? "") : question.prompt} className="pdf-preview-rendered" />}</article>)}</div>
       {error && <p className="assistant-error" role="alert">{error}</p>}
