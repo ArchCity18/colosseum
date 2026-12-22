@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { Check, PenLine } from "lucide-react";
 import type { LocalQuiz } from "@/lib/local-workspace";
 import { RichText } from "@/components/rich-text";
+import { ConfidencePicker, CalibrationSummary } from "@/components/confidence-picker";
+import type { CalibrationEntry, Confidence } from "@/lib/learning";
 
 type SelfMark = "full" | "partial" | "missed";
 
@@ -12,7 +14,7 @@ type SelfMark = "full" | "partial" | "missed";
  * essay answers are written under exam conditions, then compared
  * against the model answer / marking guide and self-marked.
  */
-export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void }) {
+export function ExamQuiz({ quiz, onExit, onConfidence }: { quiz: LocalQuiz; onExit: () => void; onConfidence?: (entries: CalibrationEntry[]) => void }) {
   const isEssay = quiz.format === "essay";
   const [index, setIndex] = useState(0);
   const [choice, setChoice] = useState<number | null>(null);
@@ -21,6 +23,7 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
   const [essays, setEssays] = useState<string[]>([]);
   const [selfMarks, setSelfMarks] = useState<SelfMark[]>([]);
   const [checked, setChecked] = useState(false);
+  const [confidence, setConfidence] = useState<(Confidence | null)[]>([]);
 
   const totalMarks = useMemo(
     () => quiz.questions.reduce((sum, question) => sum + (question.marks ?? 1), 0),
@@ -48,15 +51,22 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
     setEssays([]);
     setSelfMarks([]);
     setChecked(false);
+    setConfidence([]);
   }
 
   function next() {
+    if (index + 1 >= quiz.questions.length) onConfidence?.(calibrationEntries);
     setIndex((current) => current + 1);
     setChoice(null);
     setEssayText("");
     setChecked(false);
   }
 
+  const calibrationEntries: CalibrationEntry[] = confidence.flatMap((value, position) => {
+    if (!value) return [];
+    const correct = isEssay ? selfMarks[position] === "full" : choices[position] === quiz.questions[position]?.answer;
+    return [{ confidence: value, correct }];
+  });
   const wordCount = essayText.trim() ? essayText.trim().split(/\s+/).length : 0;
 
   return (
@@ -87,6 +97,7 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
               ? "Full marks. Examination ready."
               : "Review the questions where you dropped marks, then sit the paper again."}
           </div>
+          <CalibrationSummary entries={calibrationEntries} />
           <div className="exam-review">
             {quiz.questions.map((question, position) => (
               <article key={position}>
@@ -120,6 +131,7 @@ export function ExamQuiz({ quiz, onExit }: { quiz: LocalQuiz; onExit: () => void
             <span className="exam-question-marks">[{item.marks ?? 1} marks]</span>
           </p>
           <div className="quiz-prompt"><RichText text={item.prompt} /></div>
+          {!checked && <ConfidencePicker value={confidence[index] ?? null} onChange={(value) => setConfidence((c) => { const n=[...c]; n[index]=value; return n; })} />}
 
           {isEssay ? (
             !checked ? (

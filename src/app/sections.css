@@ -2786,3 +2786,21 @@ ol.md-list { list-style: decimal; }
 .textbook-generate-card { margin-bottom: 18px; }
 .textbook-generate-card > h2 { margin: 0 0 4px; font-size: 17px; }
 .textbook-generate-card > p { margin: 0 0 14px; color: var(--muted); max-width: 640px; }
+
+/* Learning-science layer */
+.confidence-picker{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:.8rem 0;font-size:.88rem}
+.confidence-picker>div{display:flex;gap:.4rem;flex-wrap:wrap}
+.confidence-picker button{border:1px solid var(--border,#d8d2c4);background:transparent;border-radius:999px;padding:.35rem .8rem;cursor:pointer;font:inherit}
+.confidence-picker button.is-active{background:#1d4d33;color:#fff;border-color:#1d4d33}
+.calibration-summary{display:flex;flex-direction:column;gap:.25rem;border:1px solid #e3d9bd;background:#fbf6e7;border-radius:14px;padding:.8rem 1rem;margin:1rem 0;text-align:left}
+.flashcard-interval{opacity:.75;font-size:.78rem}
+.flashcard-rating-easy{border-color:#9fc5ae}
+.recall-checkpoint{border:1px dashed #b9cdbd;background:#f4f8f2;border-radius:16px;padding:1rem;margin:1.2rem 0}
+.recall-checkpoint strong{display:flex;align-items:center;gap:.45rem}
+.recall-hint{opacity:.75;font-size:.88rem}
+.recall-answer{border-top:1px solid #d8e2d4;padding-top:.7rem;margin-top:.7rem}
+.textbook-next-actions{border:1px solid var(--border,#d8d2c4);border-radius:16px;padding:1rem;margin-top:1.2rem}
+.textbook-next-actions>div{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.7rem}
+.toolbar-hint{opacity:.75;font-size:.88rem;align-self:center}
+.flashcard-rating-options{grid-template-columns:repeat(4,1fr)}
+@media(max-width:640px){.flashcard-rating-options{grid-template-columns:repeat(2,1fr)}}

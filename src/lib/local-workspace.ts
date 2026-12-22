@@ -6,6 +6,8 @@ import {
 } from "./academic";
 import { isProgrammeId, type ProgrammeSelection } from "./programme";
 import { parseHistoryCollapsed, type LocalChat } from "./chat-history";
+import { parseAssistantStudyMode, type AssistantStudyMode, type Confidence } from "./learning";
+export type { AssistantStudyMode, Confidence } from "./learning";
 
 export type { LocalChat, LocalChatMessage } from "./chat-history";
 
@@ -40,12 +42,13 @@ export type LocalResource = {
   size: number;
   createdAt: string;
 };
-export type FlashcardRating = "again" | "hard" | "good";
+export type FlashcardRating = "again" | "hard" | "good" | "easy";
 export type LocalFlashcardReview = {
   rating: FlashcardRating;
   reviewedAt: string;
   nextReviewAt: string;
   intervalDays: number;
+  confidence?: Confidence;
 };
 export type LocalDeck = {
   id: string;
@@ -55,7 +58,7 @@ export type LocalDeck = {
     id: string;
     front: string;
     back: string;
-    review?: { intervalDays: number; nextReviewAt: string; history: LocalFlashcardReview[] };
+    review?: { intervalDays: number; nextReviewAt: string; ease?: number; reps?: number; lapses?: number; history: LocalFlashcardReview[] };
   }[];
   createdAt: string;
 };
@@ -117,6 +120,10 @@ export type WorkspaceData = {
   programme?: ProgrammeSelection;
   /** Whether the assistant chat-history sidebar is pushed back on desktop. */
   assistantHistoryCollapsed?: boolean;
+  /** Assistant study mode: normal, try-first, or explain-it-back. */
+  assistantStudyMode?: AssistantStudyMode;
+  /** Confidence-calibration log from quizzes/flashcards (this browser). */
+  confidenceLog?: { confidence: Confidence; correct: boolean; at: string }[];
 };
 
 const OWNER_KEY = "colosseum.local-workspace.owner.v1";
@@ -144,7 +151,8 @@ const localResourceSchema = z.object({
   size: z.number().finite().min(0), createdAt: dateField,
 });
 const flashcardReviewSchema = z.object({
-  rating: z.enum(["again", "hard", "good"]), reviewedAt: dateField,
+  rating: z.enum(["again", "hard", "good", "easy"]), reviewedAt: dateField,
+  confidence: z.enum(["guessing", "fairly-sure", "certain"]).optional(),
   nextReviewAt: dateField, intervalDays: z.number().finite().min(0).max(36_500),
 });
 const localDeckSchema = z.object({
@@ -154,6 +162,9 @@ const localDeckSchema = z.object({
     review: z.object({
       intervalDays: z.number().finite().min(0).max(36_500),
       nextReviewAt: dateField,
+      ease: z.number().finite().min(1).max(3).optional(),
+      reps: z.number().int().min(0).max(100_000).optional(),
+      lapses: z.number().int().min(0).max(100_000).optional(),
       history: z.array(flashcardReviewSchema).max(10_000),
     }).optional(),
   })).max(10_000),
@@ -278,6 +289,11 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
       ? { id: programme.data.id as ProgrammeSelection["id"], customLabel: programme.data.customLabel }
       : undefined,
     assistantHistoryCollapsed: parseHistoryCollapsed(raw.assistantHistoryCollapsed),
+    assistantStudyMode: parseAssistantStudyMode(raw.assistantStudyMode),
+    confidenceLog: validItems(raw.confidenceLog, z.object({
+      confidence: z.enum(["guessing", "fairly-sure", "certain"]),
+      correct: z.boolean(), at: dateField,
+    })).slice(-500),
   };
 }
 
