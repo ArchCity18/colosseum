@@ -122,6 +122,8 @@ export type WorkspaceData = {
   assistantHistoryCollapsed?: boolean;
   /** Assistant study mode: normal, try-first, or explain-it-back. */
   assistantStudyMode?: AssistantStudyMode;
+  /** Course assignment + display name for PDFs in the private library. */
+  documentMeta?: { path: string; course: string; displayName?: string }[];
   /** Confidence-calibration log from quizzes/flashcards (this browser). */
   confidenceLog?: { confidence: Confidence; correct: boolean; at: string }[];
 };
@@ -288,6 +290,10 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
     programme: programme.success
       ? { id: programme.data.id as ProgrammeSelection["id"], customLabel: programme.data.customLabel }
       : undefined,
+    documentMeta: validItems(raw.documentMeta, z.object({
+      path: z.string().min(1).max(500), course: z.string().max(200),
+      displayName: z.string().max(200).optional(),
+    })).slice(-500),
     assistantHistoryCollapsed: parseHistoryCollapsed(raw.assistantHistoryCollapsed),
     assistantStudyMode: parseAssistantStudyMode(raw.assistantStudyMode),
     confidenceLog: validItems(raw.confidenceLog, z.object({
