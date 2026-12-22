@@ -10,6 +10,7 @@ import {
 import { readWorkspace, writeWorkspace, type WorkspaceData } from "@/lib/local-workspace";
 import { createClient } from "@/lib/supabase/client";
 import { SavedTextbookReader } from "@/components/textbook-reader";
+import { countLabel } from "@/lib/plural";
 
 function formatBytes(n: number) {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -110,10 +111,10 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
             <span className="pill">{item.code || (item.name === UNSORTED_COURSE ? "NEEDS A COURSE" : "COURSE")}</span>
             <p>{item.description || (item.name === UNSORTED_COURSE ? "Documents and study material not assigned to a course yet." : "Documents, chapters, decks and quizzes for this course.")}</p>
             <div className="course-counts">
-              <span><FileText size={13}/>{item.documents.length} documents</span>
-              <span><BookOpenText size={13}/>{item.textbooks.length} chapters</span>
-              <span><Layers3 size={13}/>{item.decks.length} decks</span>
-              <span><ClipboardCheck size={13}/>{item.quizzes.length} quizzes</span>
+              <span><FileText size={13}/>{countLabel(item.documents.length, "document")}</span>
+              <span><BookOpenText size={13}/>{countLabel(item.textbooks.length, "chapter")}</span>
+              <span><Layers3 size={13}/>{countLabel(item.decks.length, "deck")}</span>
+              <span><ClipboardCheck size={13}/>{countLabel(item.quizzes.length, "quiz", "quizzes")}</span>
             </div>
             <span className="course-open-link">Open course <ArrowRight size={14}/></span>
           </button>
@@ -127,7 +128,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
   return <div className="course-library">
     <button type="button" className="back-link course-back" onClick={() => setSelected(null)}><ArrowLeft size={14}/> All courses</button>
     <div className="course-shelf-heading">
-      <div><h2>{shelf.name}</h2><p>{shelf.total} {shelf.total === 1 ? "item" : "items"} · {shelf.documents.length} documents · {shelf.textbooks.length} chapters · {shelf.decks.length} decks · {shelf.quizzes.length} quizzes</p></div>
+      <div><h2>{shelf.name}</h2><p>{countLabel(shelf.total, "item")} · {countLabel(shelf.documents.length, "document")} · {countLabel(shelf.textbooks.length, "chapter")} · {countLabel(shelf.decks.length, "deck")} · {countLabel(shelf.quizzes.length, "quiz", "quizzes")}</p></div>
       <div className="course-shelf-actions">
         <Link className="button button-secondary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → chapter</Link>
         <Link className="button button-secondary" href={`/flashcards${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → flashcards</Link>
@@ -157,14 +158,14 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
 
     {visible.textbooks.length > 0 && <section className="course-shelf-group" aria-label="Textbook chapters">
       <h3><BookOpenText size={16}/> Textbook chapters</h3>
-      <div className="workspace-grid">{visible.textbooks.map((t) => <article className="item-card" key={t.id}><span className="pill">TEXTBOOK CHAPTER</span><h3>{t.title}</h3><p>{t.chapter.sections.length} sections{t.sourcePages ? ` · from ${t.sourcePages} pages` : ""}</p><button type="button" className="button button-secondary" onClick={() => setActiveTextbook(t.id)}>Read chapter <ArrowRight size={14}/></button></article>)}</div>
+      <div className="workspace-grid">{visible.textbooks.map((t) => <article className="item-card" key={t.id}><span className="pill">TEXTBOOK CHAPTER</span><h3>{t.title}</h3><p>{countLabel(t.chapter.sections.length, "section")}{t.sourcePages ? ` · from ${countLabel(t.sourcePages, "page")}` : ""}</p><button type="button" className="button button-secondary" onClick={() => setActiveTextbook(t.id)}>Read chapter <ArrowRight size={14}/></button></article>)}</div>
     </section>}
 
     {(visible.decks.length > 0 || visible.quizzes.length > 0) && <section className="course-shelf-group" aria-label="Decks and quizzes">
       <h3><Layers3 size={16}/> Decks &amp; quizzes</h3>
       <div className="workspace-grid">
-        {visible.decks.map((deck) => <article className="item-card" key={deck.id}><span className="pill">FLASHCARD DECK</span><h3>{deck.title}</h3><p>{deck.cards.length} cards</p><Link className="button button-secondary" href="/flashcards">Review deck <ArrowRight size={14}/></Link></article>)}
-        {visible.quizzes.map((quiz) => <article className="item-card" key={quiz.id}><span className="pill">{quiz.format === "essay" ? "ESSAY EXAMINATION" : "MULTIPLE CHOICE"}</span><h3>{quiz.title}</h3><p>{quiz.questions.length} questions</p><Link className="button button-secondary" href="/quizzes">Sit the paper <ArrowRight size={14}/></Link></article>)}
+        {visible.decks.map((deck) => <article className="item-card" key={deck.id}><span className="pill">FLASHCARD DECK</span><h3>{deck.title}</h3><p>{countLabel(deck.cards.length, "card")}</p><Link className="button button-secondary" href="/flashcards">Review deck <ArrowRight size={14}/></Link></article>)}
+        {visible.quizzes.map((quiz) => <article className="item-card" key={quiz.id}><span className="pill">{quiz.format === "essay" ? "ESSAY EXAMINATION" : "MULTIPLE CHOICE"}</span><h3>{quiz.title}</h3><p>{countLabel(quiz.questions.length, "question")}</p><Link className="button button-secondary" href="/quizzes">Sit the paper <ArrowRight size={14}/></Link></article>)}
       </div>
     </section>}
 

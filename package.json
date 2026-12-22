@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "check:academic": "tsx src/lib/academic.check.ts",
-    "test": "tsx --test src/lib/academic.test.ts src/lib/local-workspace.test.ts src/lib/app-origin.test.ts src/lib/gemini.test.ts src/lib/groq.test.ts src/lib/transcript-parse.test.ts src/lib/study-set-size.test.ts src/lib/programme.test.ts src/lib/code-text.test.ts src/lib/council.test.ts src/lib/textbook.test.ts src/lib/markdown-text.test.ts src/lib/chat-history.test.ts src/lib/navigation.test.ts src/lib/learning.test.ts src/lib/course-library.test.ts"
+    "test": "tsx --test src/lib/academic.test.ts src/lib/local-workspace.test.ts src/lib/app-origin.test.ts src/lib/gemini.test.ts src/lib/groq.test.ts src/lib/transcript-parse.test.ts src/lib/study-set-size.test.ts src/lib/programme.test.ts src/lib/code-text.test.ts src/lib/council.test.ts src/lib/textbook.test.ts src/lib/markdown-text.test.ts src/lib/chat-history.test.ts src/lib/navigation.test.ts src/lib/learning.test.ts src/lib/course-library.test.ts src/lib/contrast.test.ts src/lib/plural.test.ts"
   },
   "engines": {
     "node": ">=20.9.0"

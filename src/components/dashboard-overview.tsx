@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { countLabel } from "@/lib/plural";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
@@ -189,7 +190,7 @@ export function DashboardOverview(props: DashboardProps) {
             <span className="stat-context">{dueCards === 1 ? "card" : "cards"}</span>
           </div>
           <div className="stat-foot">
-            <span>{totalReviews} reviews completed</span>
+            <span>{countLabel(totalReviews, "review")} completed</span>
             <span className="inline-arrow">
               <ArrowRight size={14} />
             </span>
@@ -402,7 +403,7 @@ export function DashboardOverview(props: DashboardProps) {
                       <span style={{ width: `${reviewPercent}%` }} />
                     </div>
                     <small>
-                      {totalReviews} review{totalReviews === 1 ? "" : "s"} completed so far
+                      {countLabel(totalReviews, "review")} completed so far
                       {dueCards > 0 ? ` · ${dueCards} waiting` : " · nicely done"}
                     </small>
                   </div>
