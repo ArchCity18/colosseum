@@ -105,3 +105,7 @@ The Blueprint currently selects Render's Free web-service plan, which is intende
 9. Study planner, recommendation conversion, accessibility, security review and deployment.
 
 Do not mark a phase complete until its server workflows, UI states and access controls are implemented and verified.
+
+## License
+
+Colosseum is open source under the [MIT License](LICENSE). You may use, copy, modify, and distribute the code, including for commercial purposes, provided the copyright and permission notices are kept. The software is provided "as is", without warranty.
