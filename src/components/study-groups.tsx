@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Check, FileText, Image as ImageIcon, Link2, LoaderCircle, MessageCircle, Paperclip, Plus, Send, ShieldCheck, Smile, UsersRound, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { readWorkspace } from "@/lib/local-workspace";
+import { groupAccessCopy, resolveGroupAccess, type GroupAccessKind } from "@/lib/group-access";
 
 type Group = { id: string; name: string; description: string; course_code: string; created_at: string; role?: string };
 type Reaction = { id: string; message_id: string; user_id: string; emoji: string };
@@ -143,6 +144,9 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [live, setLive] = useState(false);
+  const [accessKind, setAccessKind] = useState<Exclude<GroupAccessKind, "member" | "owner-reconnect"> | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [joining, setJoining] = useState(false);
   const [messageLimit, setMessageLimit] = useState(100);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const signedUrlCache = useRef(new Map<string, { url: string; expiresAt: number }>());
@@ -218,23 +222,52 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
       const client = createClient();
       supabase = client;
       if (!client) { if (active) { setError("Connect Supabase to open a shared group room."); setLoading(false); } return; }
-      const [{ data: userData }, { data: groupData, error: groupError }, { data: memberData }] = await Promise.all([
-        client.auth.getUser(),
-        client.from("study_groups").select("id,name,description,course_code,created_at").eq("id", groupId).maybeSingle(),
-        client.from("group_members").select("role").eq("group_id", groupId).maybeSingle(),
+      const { data: userData, error: authError } = await client.auth.getUser();
+      if (!active) return;
+      if (authError || !userData.user) {
+        setAccessKind("load-error");
+        setError(groupAccessCopy["load-error"].message);
+        setLoading(false);
+        return;
+      }
+      const userId = userData.user.id;
+      setUserId(userId);
+      // Own membership only: filtering by user_id is essential — RLS lets a
+      // member read the whole member list, and maybeSingle() over 2+ rows
+      // errors to null, which locked owners out of their own groups.
+      let [{ data: groupData, error: groupError }, { data: memberData, error: memberError }] = await Promise.all([
+        client.from("study_groups").select("id,name,description,course_code,created_at,created_by").eq("id", groupId).maybeSingle(),
+        client.from("group_members").select("user_id,role").eq("group_id", groupId).eq("user_id", userId).maybeSingle(),
       ]);
       if (!active) return;
-      if (groupError || !groupData || !userData.user) {
-        setError("We couldn’t find this group in your account. You may need to join it with an invitation code.");
+      if (!memberData && !memberError) {
+        // Owner self-heal: if this account created the group but its admin
+        // membership row is missing, the server reconnects it. Non-creators
+        // get an exception and fall through to the join state.
+        const { error: healError } = await client.rpc("ensure_own_group_admin_membership", { p_group_id: groupId });
+        if (!healError) {
+          [{ data: groupData, error: groupError }, { data: memberData, error: memberError }] = await Promise.all([
+            client.from("study_groups").select("id,name,description,course_code,created_at,created_by").eq("id", groupId).maybeSingle(),
+            client.from("group_members").select("user_id,role").eq("group_id", groupId).eq("user_id", userId).maybeSingle(),
+          ]);
+          if (!active) return;
+          if (memberData) setNotice("Welcome back — your owner access to this group was reconnected.");
+        }
+      }
+      const access = resolveGroupAccess({
+        userId,
+        group: groupData ? { id: groupData.id, created_by: (groupData as { created_by?: string }).created_by } : null,
+        ownMembership: memberData,
+        loadFailed: Boolean(groupError || memberError),
+      });
+      if (access !== "member" || !groupData || !memberData) {
+        const kind = access === "member" || access === "owner-reconnect" ? "not-found" : access;
+        setAccessKind(kind);
+        setError(groupAccessCopy[kind].message);
         setLoading(false);
         return;
       }
-      setUserId(userData.user.id);
-      if (!memberData) {
-        setError("This group isn’t connected to your account yet. Return to Study groups and join it with an invitation code.");
-        setLoading(false);
-        return;
-      }
+      setAccessKind(null);
       setGroup({ ...groupData, role: memberData.role } as Group);
       try {
         const pending = JSON.parse(sessionStorage.getItem("colosseum.pending-group-invite") || "null") as { group_id: string; invite_code: string } | null;
@@ -254,7 +287,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
       setLoading(false);
     })();
     return () => { active = false; if (channel && supabase) void supabase.removeChannel(channel); };
-  }, [groupId, messageLimit, refreshRoom, loadMembers]);
+  }, [groupId, messageLimit, refreshRoom, loadMembers, loadAttempt]);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: loading ? "instant" : "smooth", block: "end" }); }, [messages, loading]);
 
@@ -345,6 +378,21 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
     else void refreshRoom(supabase, messageLimit);
   }
 
+  async function joinWithCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const supabase = createClient();
+    if (!supabase) return;
+    setJoining(true);
+    const form = new FormData(event.currentTarget);
+    const { error: joinError } = await supabase.rpc("join_study_group", { p_invite_code: String(form.get("invite_code") ?? "").trim() });
+    setJoining(false);
+    if (joinError) { setError(joinError.message || "That invitation code could not be used. Check it with the group admin."); return; }
+    setError("");
+    setAccessKind(null);
+    setLoading(true);
+    setLoadAttempt((attempt) => attempt + 1);
+  }
+
   const countsByMessage = useMemo(() => {
     const values = new Map<string, Reaction[]>();
     for (const reaction of reactionRows) values.set(reaction.message_id, [...(values.get(reaction.message_id) ?? []), reaction]);
@@ -353,7 +401,11 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
 
   if (!loading && !group) return <section className="section-page group-room-page">
     <Link href="/groups" className="back-link"><ArrowLeft size={14}/> All study groups</Link>
-    <div className="group-room-unavailable"><ShieldCheck size={22}/><h1>This group room isn’t available</h1><p>{error || "We couldn’t find this group in your account."}</p><p>If you were creating a group, return to Study groups and try again. If someone else created it, join with their invitation code.</p><Link href="/groups" className="button button-primary"><ArrowLeft size={14}/> Back to study groups</Link></div>
+    <div className="group-room-unavailable"><ShieldCheck size={22}/><h1>{accessKind ? groupAccessCopy[accessKind].title : "This group room isn’t available"}</h1><p>{error || "We couldn’t find this group in your account."}</p>
+    {accessKind === "load-error"
+      ? <button className="button button-primary" onClick={() => { setError(""); setAccessKind(null); setLoading(true); setLoadAttempt((attempt) => attempt + 1); }}>Try again</button>
+      : <form className="workflow-form group-join-form" onSubmit={joinWithCode}><label className="workflow-field"><span>Invitation code</span><input name="invite_code" required minLength={16} maxLength={20} autoCapitalize="characters" placeholder="16-character code"/></label><button className="button button-primary" disabled={joining}>{joining ? <LoaderCircle size={15} className="group-spin"/> : <ArrowRight size={15}/>} Join this group</button></form>}
+    <Link href="/groups" className="button button-secondary"><ArrowLeft size={14}/> Back to study groups</Link></div>
   </section>;
 
   return <section className="section-page group-room-page">
