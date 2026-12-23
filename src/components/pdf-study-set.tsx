@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, FileText, Layers3, LoaderCircle, Sparkles, Trash2 } from "lucide-react";
+import { Check, FileText, Layers3, LoaderCircle, Sparkles, Trash2, X } from "lucide-react";
 import type { LocalDeck, LocalQuiz, LocalTextbook, QuizFormat } from "@/lib/local-workspace";
 import type { TextbookChapter } from "@/lib/textbook";
 import { TEXTBOOK_CREDIT_COST } from "@/lib/textbook";
@@ -14,11 +14,15 @@ import { hasCodeBlock } from "@/lib/code-text";
 import { assignDocumentCourse, forgetDocument } from "@/lib/course-library";
 import { countLabel } from "@/lib/plural";
 import { readWorkspace, writeWorkspace } from "@/lib/local-workspace";
+import {
+  BATCH_CREDIT_COST, batchCreditTotal, estimatePdfPages, planBatchWithinQuota,
+  runBatchSequentially, validateBatchFiles, type BatchOutput, type BatchStatus,
+} from "@/lib/pdf-batch";
 
 const bucket = "colosseum-textbooks";
-const maxPdfBytes = 50 * 1024 * 1024;
 
 type StoredPdf = { path: string; name: string; size: number; createdAt?: string };
+type QueueItem = { id: string; file: File; status: BatchStatus; error?: string; result?: string; storedPath?: string };
 type GeneratedTextbook = {
   chapter: TextbookChapter;
   sizing?: { pages: number; pagesEstimated: boolean; sections: number; words: number; capped: boolean };
@@ -56,6 +60,14 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
   const [storageError, setStorageError] = useState("");
   const [error, setError] = useState("");
   const [programme] = useProgramme();
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [batchOutput, setBatchOutput] = useState<BatchOutput>(fixedMode ?? "study-set");
+  const [fitWithinHour, setFitWithinHour] = useState(true);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchDone, setBatchDone] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const cancelBatch = useRef(false);
+  const isBatch = queue.length > 1;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -108,29 +120,118 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     return () => { active = false; };
   }, []);
 
-  async function savePdfToLibrary(): Promise<StoredPdf> {
-    if (selectedPdf) return selectedPdf;
-    if (!file) throw new Error("Choose a PDF first.");
-
+  async function uploadFileToLibrary(upload: File): Promise<StoredPdf> {
     const supabase = createClient();
     if (!supabase) throw new Error("Sign in to use your private PDF library.");
     const { data: authData, error: authError } = await supabase.auth.getUser();
     if (authError || !authData.user) throw new Error("Please sign in again before saving this PDF.");
-
-    const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, "_").replace(/_+/g, "_").slice(-120) || "textbook.pdf";
+    const safeName = upload.name.replace(/[^A-Za-z0-9._-]/g, "_").replace(/_+/g, "_").slice(-120) || "textbook.pdf";
     const path = `${authData.user.id}/${crypto.randomUUID()}-${safeName}`;
-    const { error: uploadError } = await supabase.storage.from(bucket).upload(path, file, {
+    const { error: uploadError } = await supabase.storage.from(bucket).upload(path, upload, {
       contentType: "application/pdf",
       upsert: false,
       cacheControl: "3600",
     });
     if (uploadError) throw new Error(explainStorageError(uploadError.message));
-
-    const stored: StoredPdf = { path, name: safeName, size: file.size, createdAt: new Date().toISOString() };
+    const stored: StoredPdf = { path, name: safeName, size: upload.size, createdAt: new Date().toISOString() };
     setSavedPdfs((current) => [stored, ...current]);
+    return stored;
+  }
+
+  async function savePdfToLibrary(): Promise<StoredPdf> {
+    if (selectedPdf) return selectedPdf;
+    if (!file) throw new Error("Choose a PDF first.");
+    const stored = await uploadFileToLibrary(file);
     setSelectedPdf(stored);
     setFile(null);
     return stored;
+  }
+
+  async function addFiles(incoming: File[]) {
+    setError("");
+    setBatchDone(false);
+    const { accepted, rejected } = validateBatchFiles(incoming, queue.map((item) => item.file.name));
+    const checked: File[] = [];
+    const problems = rejected.map((entry) => `${entry.file.name}: ${entry.reason}`);
+    for (const candidate of accepted) {
+      const header = new TextDecoder().decode(await candidate.slice(0, 5).arrayBuffer());
+      if (header !== "%PDF-") problems.push(`${candidate.name}: doesn’t look like a valid PDF.`);
+      else checked.push(candidate);
+    }
+    if (problems.length) setError(problems.join(" "));
+    if (!checked.length) return;
+    setSelectedPdf(null);
+    if (queue.length === 0 && checked.length === 1) { setFile(checked[0]); return; }
+    const base = queue.length === 0 && file ? [{ id: crypto.randomUUID(), file, status: "waiting" as BatchStatus }] : [];
+    setFile(null);
+    setQueue((current) => [...base, ...current, ...checked.map((entry) => ({ id: crypto.randomUUID(), file: entry, status: "waiting" as BatchStatus }))]);
+  }
+
+  function updateQueueItem(id: string, patch: Partial<QueueItem>) {
+    setQueue((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
+  }
+
+  async function processQueueItem(item: QueueItem, generate: boolean): Promise<string> {
+    let storedPath = item.storedPath;
+    if (!storedPath) {
+      updateQueueItem(item.id, { status: "uploading", error: undefined });
+      const stored = await uploadFileToLibrary(item.file);
+      storedPath = stored.path;
+      updateQueueItem(item.id, { storedPath });
+      if (course.trim()) {
+        const workspace = readWorkspace();
+        writeWorkspace({ ...workspace, documentMeta: assignDocumentCourse(workspace.documentMeta ?? [], stored.path, course) });
+      }
+    }
+    if (!generate || batchOutput === "library") {
+      updateQueueItem(item.id, { status: "library-only", result: course.trim() ? `Filed under ${course.trim()} on your course shelf` : "Filed in your library (Unsorted)" });
+      return "library";
+    }
+    updateQueueItem(item.id, { status: "generating" });
+    const createdAt = new Date().toISOString();
+    if (batchOutput === "textbook") {
+      const response = await fetch("/api/textbook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: storedPath, programme: programme ?? undefined }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "The textbook chapter couldn’t be created.");
+      const generatedChapter = result as GeneratedTextbook;
+      const saved = onSaveTextbook?.({ id: crypto.randomUUID(), title: generatedChapter.chapter.title, course, chapter: generatedChapter.chapter, sourcePages: generatedChapter.sizing?.pages, createdAt });
+      if (!saved) throw new Error("Chapter generated but browser storage is full — the PDF is filed in your library; free space and retry.");
+      updateQueueItem(item.id, { status: "done", result: `Chapter saved: “${generatedChapter.chapter.title}”` });
+      return "textbook";
+    }
+    const response = await fetch("/api/study-set", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: storedPath, quizFormat, programme: programme ?? undefined }) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
+    const set = result as GeneratedSet;
+    onSave(
+      { id: crypto.randomUUID(), title: set.title, course, cards: set.flashcards.map((card) => ({ id: crypto.randomUUID(), ...card })), createdAt },
+      { id: crypto.randomUUID(), title: set.quiz.title, course, format: set.quiz.format, questions: set.quiz.questions, createdAt },
+    );
+    updateQueueItem(item.id, { status: "done", result: `Deck + quiz saved: “${set.title}” (${countLabel(set.flashcards.length, "flashcard")}, ${countLabel(set.quiz.questions.length, "question")})` });
+    return "study-set";
+  }
+
+  async function runBatch(items: QueueItem[]) {
+    if (batchRunning || !items.length) return;
+    cancelBatch.current = false;
+    setBatchRunning(true);
+    setBatchDone(false);
+    setError("");
+    const plan = planBatchWithinQuota(items.length, batchOutput);
+    let generateBudget = fitWithinHour && plan.exceedsQuota ? plan.generateCount : items.length;
+    await runBatchSequentially(items, async (item) => {
+      const generate = generateBudget > 0;
+      if (generate && batchOutput !== "library") generateBudget -= 1;
+      return processQueueItem(item, generate);
+    }, {
+      isCancelled: () => cancelBatch.current,
+      onSettled: (index, result) => {
+        if (result.status === "failed") updateQueueItem(items[index].id, { status: "failed", error: result.error });
+        if (result.status === "cancelled") updateQueueItem(items[index].id, { status: "cancelled", error: undefined });
+      },
+    });
+    setBatchRunning(false);
+    setBatchDone(true);
   }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
@@ -272,28 +373,46 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       <section className="pdf-form-step" aria-label="Choose your PDF">
         <h3><span className="pdf-step-number">1</span>Choose your PDF</h3>
         {!fixedMode && <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to the length of your PDF: longer PDFs get more cards and more questions.</span></div>}
-        <label className="pdf-dropzone">
-          <input type="file" accept="application/pdf,.pdf" onChange={(event) => {
-            const nextFile = event.target.files?.[0] ?? null;
-            setError(""); setSelectedPdf(null);
-            if (nextFile && nextFile.size > maxPdfBytes) { setFile(null); setError("Choose a PDF that is 50 MB or smaller."); return; }
-            if (nextFile) {
-              void nextFile.slice(0, 5).arrayBuffer().then((header) => {
-                if (new TextDecoder().decode(header) !== "%PDF-") {
-                  setFile(null);
-                  setError("That file doesn’t look like a valid PDF. Please choose another one.");
-                } else {
-                  setFile(nextFile);
-                }
-              });
-              return;
-            }
-            setFile(nextFile);
-          }}/>
+        <label className={`pdf-dropzone ${dragOver ? "is-drag-over" : ""}`}
+          onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(event) => { event.preventDefault(); setDragOver(false); void addFiles(Array.from(event.dataTransfer.files)); }}>
+          <input type="file" accept="application/pdf,.pdf" multiple onChange={(event) => { void addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}/>
           <span className="pdf-drop-icon"><FileText size={19}/></span>
-          <strong>{selectedName || "Choose a PDF textbook or chapter"}</strong>
-          <small>{selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB"}</small>
+          <strong>{isBatch ? `${queue.length} PDFs queued — add more` : selectedName || "Choose PDF textbooks or chapters"}</strong>
+          <small>{isBatch ? "Drop more PDFs here, or tap to add" : selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB each · select or drop several at once"}</small>
         </label>
+        
+        {queue.length > 0 && <section className="pdf-batch-queue" aria-label="PDF upload queue">
+          <div className="saved-pdf-heading"><strong>{countLabel(queue.length, "PDF")} queued</strong>
+            {!batchRunning && <button type="button" className="subtle-button" onClick={() => { setQueue([]); setBatchDone(false); }}>Clear all</button>}
+          </div>
+          <ul className="pdf-batch-list">
+            {queue.map((item) => <li key={item.id} className={`pdf-batch-row status-${item.status}`}>
+              <FileText size={15}/>
+              <span className="pdf-batch-meta"><strong>{item.file.name}</strong>
+                <small>{(item.file.size / (1024 * 1024)).toFixed(1)} MB · about {countLabel(estimatePdfPages(item.file.size), "page")} (estimated)</small>
+                {item.result && <small className="pdf-batch-result">{item.result}</small>}
+                {item.error && <small className="pdf-batch-error" role="alert">{item.error}</small>}
+              </span>
+              <span className="pdf-batch-status" aria-live="polite">
+                {item.status === "waiting" && "Waiting"}
+                {item.status === "uploading" && <><LoaderCircle size={13} className="pdf-spinner"/> Uploading…</>}
+                {item.status === "generating" && <><LoaderCircle size={13} className="pdf-spinner"/> Generating…</>}
+                {item.status === "done" && <><Check size={13}/> Done</>}
+                {item.status === "library-only" && <><Check size={13}/> In library</>}
+                {item.status === "failed" && "Failed"}
+                {item.status === "cancelled" && "Cancelled"}
+              </span>
+              {!batchRunning && item.status === "failed" && <button type="button" className="button button-secondary" onClick={() => void runBatch([{ ...item, status: "waiting", error: undefined }])}>Retry</button>}
+              {!batchRunning && <button type="button" className="delete-button" aria-label={`Remove ${item.file.name} from queue`} onClick={() => setQueue((current) => current.filter((entry) => entry.id !== item.id))}><X size={14}/></button>}
+            </li>)}
+          </ul>
+          {batchDone && <p className="form-footnote" role="status">
+            Batch finished: {countLabel(queue.filter((i) => i.status === "done").length, "generated item")}, {queue.filter((i) => i.status === "library-only").length} filed in library, {queue.filter((i) => i.status === "failed").length} failed, {queue.filter((i) => i.status === "cancelled").length} cancelled.
+            Chapters are in the <Link href="/textbook">Textbook section</Link>, decks and quizzes in Flashcards/Quizzes, documents on the <Link href="/courses">Courses shelf</Link>{course.trim() ? ` under ${course.trim()}` : " under Unsorted"}.
+          </p>}
+        </section>}
         {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Or use a saved PDF</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={loading} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={loading} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
         {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
         {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
@@ -307,7 +426,18 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       </section>
       <section className="pdf-form-step" aria-label="What you get">
         <h3><span className="pdf-step-number">3</span>What you get</h3>
-        {!fixedMode && <><div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="PDF output mode">
+        {isBatch && <div className="workflow-field"><span>Batch output — applies to all {queue.length} PDFs</span><div className="exam-format-switch pdf-batch-output" role="radiogroup" aria-label="Batch output mode">
+          <button type="button" role="radio" aria-checked={batchOutput === "textbook"} className={batchOutput === "textbook" ? "is-active" : ""} onClick={() => setBatchOutput("textbook")}><strong>All textbook chapters</strong><small>{countLabel(BATCH_CREDIT_COST.textbook, "PDF credit")} each · auto-saved</small></button>
+          <button type="button" role="radio" aria-checked={batchOutput === "study-set"} className={batchOutput === "study-set" ? "is-active" : ""} onClick={() => setBatchOutput("study-set")}><strong>All flashcards + quiz</strong><small>1 PDF credit each · auto-saved</small></button>
+          <button type="button" role="radio" aria-checked={batchOutput === "library"} className={batchOutput === "library" ? "is-active" : ""} onClick={() => setBatchOutput("library")}><strong>Library only</strong><small>Upload and file on the course shelf · 0 credits</small></button>
+        </div>
+        <p className="form-footnote">Total: {countLabel(batchCreditTotal(queue.length, batchOutput), "PDF credit")} for {countLabel(queue.length, "PDF")}. Files process one at a time; one failure never stops the rest.</p>
+        {planBatchWithinQuota(queue.length, batchOutput).exceedsQuota && <div className="pdf-batch-quota" role="alert">
+          <p>That is more than the 5 PDF credits per hour. You can generate the first {planBatchWithinQuota(queue.length, batchOutput).generateCount} now and file the rest in your library to generate later, or try all and let the later ones fail on quota.</p>
+          <label><input type="checkbox" checked={fitWithinHour} onChange={(event) => setFitWithinHour(event.target.checked)}/> Generate what fits this hour, file the rest (recommended)</label>
+        </div>}
+        </div>}
+        {!isBatch && !fixedMode && <><div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="PDF output mode">
           <button type="button" role="radio" aria-checked={mode === "study-set"} className={mode === "study-set" ? "is-active" : ""} onClick={() => setMode("study-set")}>
             <strong>Flashcards + quiz</strong><small>Deck and examination paper · 1 PDF credit</small>
           </button>
@@ -316,7 +446,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
           </button>
         </div></div>
         <p className="form-footnote">Textbook chapters live in the <Link href="/textbook">Textbook section</Link> — generate and read them there.</p></>}
-        {mode === "study-set" && <div className="workflow-field"><span>Examination style</span><div className="exam-format-switch" role="radiogroup" aria-label="Quiz format">
+        {(isBatch ? batchOutput === "study-set" : mode === "study-set") && <div className="workflow-field"><span>Examination style</span><div className="exam-format-switch" role="radiogroup" aria-label="Quiz format">
           <button type="button" role="radio" aria-checked={quizFormat === "multiple-choice"} className={quizFormat === "multiple-choice" ? "is-active" : ""} onClick={() => setQuizFormat("multiple-choice")}>
             <strong>Multiple choice</strong><small>10–40 questions by PDF length · case studies included · A–D · instant marking</small>
           </button>
@@ -344,7 +474,13 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
         <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Google may retain API prompts for abuse monitoring, and product improvement data use depends on your API project’s free or paid tier. Generated cards and quiz are saved in this browser after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
       </details>
       {error && <p className="assistant-error" role="alert">{error}</p>}
-      <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${countLabel(TEXTBOOK_CREDIT_COST, "credit")}` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
+      {isBatch ? <>
+        {batchRunning
+          ? <button type="button" className="button button-secondary pdf-generate-button" onClick={() => { cancelBatch.current = true; }}>Cancel remaining files</button>
+          : <button type="button" className="button button-primary pdf-generate-button" disabled={storageLoading || Boolean(storageError)} onClick={() => void runBatch(queue.filter((item) => item.status !== "done" && item.status !== "library-only"))}>
+              <Sparkles size={15}/>{batchOutput === "library" ? `Upload ${countLabel(queue.length, "PDF")} to library · 0 credits` : `Process ${countLabel(queue.length, "PDF")} · ${countLabel(batchCreditTotal(queue.length, batchOutput), "PDF credit")} total`}
+            </button>}
+      </> : <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${countLabel(TEXTBOOK_CREDIT_COST, "credit")}` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>}
     </form> : <div className="pdf-preview">
       <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => { if (window.confirm("Discard this generated study set? It used a PDF credit and has not been saved yet.")) setGenerated(null); }}>Back to my PDFs</button></div>
       <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{countLabel(generated.sizing.pages, "page")}{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{countLabel(generated.flashcards.length, "flashcard")}</span><span><Check size={15}/>{countLabel(generated.quiz.questions.length, "quiz question")}{generated.sizing ? ` (${countLabel(generated.sizing.caseStudies, "case study", "case studies")})` : ""}</span></div>

@@ -2840,3 +2840,38 @@ ol.md-list { list-style: decimal; }
   .course-document-row{flex-wrap:wrap}
   .course-document-actions{justify-content:flex-start;width:100%}
 }
+
+/* Multiple PDF batch upload */
+.pdf-dropzone.is-drag-over { border-color: var(--green); background: var(--green-soft); }
+.pdf-batch-queue { display: flex; flex-direction: column; gap: 8px; }
+.pdf-batch-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pdf-batch-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface-subtle); color: var(--ink);
+}
+.pdf-batch-row > svg { flex: none; color: var(--green); }
+.pdf-batch-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pdf-batch-meta strong { font-size: 13px; overflow-wrap: anywhere; }
+.pdf-batch-meta small { font-size: 12px; color: var(--muted); }
+.pdf-batch-result { color: var(--green) !important; }
+.pdf-batch-error { color: var(--danger, #b3261e) !important; }
+.pdf-batch-status { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-secondary); white-space: nowrap; }
+.pdf-batch-row.status-failed { border-color: var(--danger, #b3261e); }
+.pdf-batch-output { grid-template-columns: repeat(3, 1fr); }
+.pdf-batch-quota {
+  padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+  background: var(--surface-subtle); color: var(--ink-secondary); font-size: 13px; line-height: 1.5;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.pdf-batch-quota p { margin: 0; }
+.pdf-batch-quota label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+@media (max-width: 640px) {
+  .pdf-batch-output { grid-template-columns: 1fr; }
+  .pdf-batch-row { flex-wrap: wrap; }
+  .pdf-batch-status { order: 3; }
+}
+.exam-format-switch.pdf-batch-output { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pdf-batch-quota input[type="checkbox"] { width: 16px; height: 16px; flex: none; margin-top: 2px; accent-color: var(--green); }
+.pdf-batch-queue .saved-pdf-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+@media (max-width: 640px) { .exam-format-switch.pdf-batch-output { grid-template-columns: 1fr; } }
