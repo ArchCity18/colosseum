@@ -409,7 +409,9 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
             substituted,
             notices,
             incomplete:
-              "Not enough assistant credits left for a full council verdict (it uses 3). Here are the models' answers without a verdict — turn AI Council off to ask with 1 credit.",
+              extra === "unavailable"
+                ? `The credit check was unavailable, so no verdict was produced. You were charged ${creditsCharged} credit${creditsCharged === 1 ? "" : "s"} for the models' answers below — please try again in a minute.`
+                : `Not enough assistant credits left for a full council verdict (it uses 3). You were charged ${creditsCharged} credit${creditsCharged === 1 ? "" : "s"} for the models' answers below, without a verdict — turn AI Council off to ask with 1 credit.`,
             creditsCharged,
           },
         },

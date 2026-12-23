@@ -52,6 +52,7 @@ export function scheduleCard(state: SrsState, rating: SrsRating, now = new Date(
   } else {
     intervalDays = prev === 0 ? 4 : Math.max(4, Math.round(prev * ease * 1.3)); ease = clampEase(ease + 0.15);
   }
+  intervalDays = Math.min(intervalDays, 365);
   const delayMs = rating === "again" ? 10 * 60_000 : intervalDays * 24 * 60 * 60_000;
   return { intervalDays, ease, reps, lapses, nextReviewAt: new Date(now.getTime() + delayMs).toISOString() };
 }
@@ -66,7 +67,9 @@ export function intervalLabel(state: SrsState, rating: SrsRating): string {
 }
 
 export function isCardDue(review: { nextReviewAt?: string } | undefined, now = Date.now()): boolean {
-  return !review?.nextReviewAt || new Date(review.nextReviewAt).getTime() <= now;
+  if (!review?.nextReviewAt) return true;
+  const t = new Date(review.nextReviewAt).getTime();
+  return Number.isNaN(t) || t <= now;
 }
 
 /** Due cards first, most overdue first; new cards after overdue reviews. */
@@ -102,6 +105,8 @@ export function calibrationMessage(entries: CalibrationEntry[]): string | null {
     return `${stats.certainWrong} answer${stats.certainWrong === 1 ? " was" : "s were"} marked Certain but wrong — those are your highest-value reviews. Certainty is not the same as knowing.`;
   if (stats.guessingRight > 0)
     return `You knew more than you thought: ${stats.guessingRight} guess${stats.guessingRight === 1 ? "" : "es"} turned out right. Trust the retrieval, then verify.`;
+  const wrong = entries.filter((e) => !e.correct).length;
+  if (wrong > 0) return `${wrong} answer${wrong === 1 ? " was" : "s were"} wrong without full certainty — review those, then re-rate your confidence honestly next time.`;
   return "Well calibrated — your confidence matched your answers.";
 }
 
@@ -124,16 +129,8 @@ export type RecallCheckpoint = { sectionIndex: number; prompt: string; answer: s
  * else a key term to define from memory. Answer stays hidden until tapped. */
 export function textbookCheckpoints(chapter: TextbookChapter): RecallCheckpoint[] {
   return chapter.sections.map((section, index) => {
-    const question = chapter.reviewQuestions[index];
-    const term = chapter.keyTerms[index % Math.max(1, chapter.keyTerms.length)];
-    if (question) {
-      return {
-        sectionIndex: index,
-        prompt: question,
-        answer: term ? `Check yourself against the section, then this key term — ${term.term}: ${term.definition}` : "Check yourself against the section above. If you could not say it in your own words, re-read that part and try again.",
-      };
-    }
-    if (term) return { sectionIndex: index, prompt: `Define “${term.term}” from memory, in your own words.`, answer: `${term.term}: ${term.definition}` };
+    const term = chapter.keyTerms[index]; // unique per section, never repeated
+    if (term) return { sectionIndex: index, prompt: `From “${section.heading}”, define “${term.term}” from memory, in your own words.`, answer: `${term.term}: ${term.definition}` };
     return { sectionIndex: index, prompt: `Summarise “${section.heading}” from memory in two sentences.`, answer: "Compare with the section above — name one thing you missed before moving on." };
   });
 }

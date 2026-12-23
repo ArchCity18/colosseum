@@ -128,6 +128,7 @@ function StudyGroupIndex() {
 }
 
 function StudyGroupRoom({ groupId }: { groupId: string }) {
+  const router = useRouter();
   const [group, setGroup] = useState<Group | null>(null);
   const [userId, setUserId] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -153,7 +154,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const loadMessages = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>, limit = 100): Promise<ChatMessage[]> => {
+  const loadMessages = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>, limit = 100): Promise<ChatMessage[] | null> => {
     const { data, error: queryError } = await supabase.from("messages").select("id,group_id,sender_id,body,message_type,attachment_path,attachment_name,attachment_mime_type,created_at,sender:profiles!messages_sender_id_fkey(display_name)").eq("group_id", groupId).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(limit + 1);
     if (queryError) {
       const code = queryError.code ? ` (${queryError.code})` : "";
@@ -166,7 +167,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
             : "We couldn’t load this group’s messages from Supabase.";
       console.error("Study-group message query failed", { code: queryError.code });
       setError(`${message}${code}`);
-      return [];
+      return null;
     }
     setHasOlderMessages((data ?? []).length > limit);
     const rows = await Promise.all((data ?? []).slice(0, limit).map(async (row) => {
@@ -193,20 +194,21 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
 
   const loadReactions = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>, messageIds: string[]) => {
     if (!messageIds.length) { setReactionRows([]); return; }
-    const { data } = await supabase.from("message_reactions").select("id,message_id,user_id,emoji").eq("group_id", groupId).in("message_id", messageIds);
-    setReactionRows((data ?? []) as Reaction[]);
+    const { data, error } = await supabase.from("message_reactions").select("id,message_id,user_id,emoji").eq("group_id", groupId).in("message_id", messageIds);
+    if (!error) setReactionRows((data ?? []) as Reaction[]);
   }, [groupId]);
 
   const refreshRoom = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>, limit = 100) => {
     const rows = await loadMessages(supabase, limit);
-    await loadReactions(supabase, rows.map((row) => row.id));
+    if (rows) await loadReactions(supabase, rows.map((row) => row.id));
   }, [loadMessages, loadReactions]);
 
   const loadMembers = useCallback(async (supabase: NonNullable<ReturnType<typeof createClient>>) => {
-    const { data } = await supabase.from("group_members")
+    const { data, error } = await supabase.from("group_members")
       .select("user_id,role,profiles(display_name)")
       .eq("group_id", groupId)
       .order("joined_at", { ascending: true });
+    if (error) return;
     setMembers((data ?? []).map((row) => {
       const profile = row.profiles as unknown as { display_name?: string } | null;
       return { user_id: row.user_id, role: row.role, display_name: profile?.display_name?.trim() || "Classmate" };
@@ -219,6 +221,10 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
     let channel: ReturnType<NonNullable<ReturnType<typeof createClient>>["channel"]> | null = null;
     void (async () => {
       await Promise.resolve();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) {
+        if (active) { setAccessKind("not-found"); setError(groupAccessCopy["not-found"].message); setLoading(false); }
+        return;
+      }
       const client = createClient();
       supabase = client;
       if (!client) { if (active) { setError("Connect Supabase to open a shared group room."); setLoading(false); } return; }
@@ -240,11 +246,13 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
         client.from("group_members").select("user_id,role").eq("group_id", groupId).eq("user_id", userId).maybeSingle(),
       ]);
       if (!active) return;
+      let healFailed = false;
       if (!memberData && !memberError) {
         // Owner self-heal: if this account created the group but its admin
         // membership row is missing, the server reconnects it. Non-creators
         // get an exception and fall through to the join state.
         const { error: healError } = await client.rpc("ensure_own_group_admin_membership", { p_group_id: groupId });
+        healFailed = Boolean(healError);
         if (!healError) {
           [{ data: groupData, error: groupError }, { data: memberData, error: memberError }] = await Promise.all([
             client.from("study_groups").select("id,name,description,course_code,created_at,created_by").eq("id", groupId).maybeSingle(),
@@ -258,7 +266,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
         userId,
         group: groupData ? { id: groupData.id, created_by: (groupData as { created_by?: string }).created_by } : null,
         ownMembership: memberData,
-        loadFailed: Boolean(groupError || memberError),
+        loadFailed: Boolean(groupError || memberError || (healFailed && (groupData as { created_by?: string } | null)?.created_by === userId)),
       });
       if (access !== "member" || !groupData || !memberData) {
         const kind = access === "member" || access === "owner-reconnect" ? "not-found" : access;
@@ -299,6 +307,21 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
     });
     if (roleError) setError(roleError.message || "That member role could not be changed.");
     else { setNotice("Member role updated."); await loadMembers(supabase); }
+  }
+
+  async function leaveGroup() {
+    if (!window.confirm("Leave this study group? You will need a new invitation code to rejoin.")) return;
+    const supabase = createClient(); if (!supabase) return;
+    const { error: leaveError } = await supabase.rpc("leave_study_group", { p_group_id: groupId });
+    if (leaveError) setError(leaveError.message || "You could not leave this group.");
+    else router.replace("/groups");
+  }
+  async function removeMember(memberId: string, name: string) {
+    if (!window.confirm(`Remove ${name} from this group?`)) return;
+    const supabase = createClient(); if (!supabase) return;
+    const { error: removeError } = await supabase.rpc("remove_group_member", { p_group_id: groupId, p_user_id: memberId });
+    if (removeError) setError(removeError.message || "That member could not be removed.");
+    else { setNotice("Member removed."); await loadMembers(supabase); }
   }
 
   async function issueInvite() {
@@ -384,9 +407,10 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
     if (!supabase) return;
     setJoining(true);
     const form = new FormData(event.currentTarget);
-    const { error: joinError } = await supabase.rpc("join_study_group", { p_invite_code: String(form.get("invite_code") ?? "").trim() });
+    const { data: joinedId, error: joinError } = await supabase.rpc("join_study_group", { p_invite_code: String(form.get("invite_code") ?? "").trim() });
     setJoining(false);
     if (joinError) { setError(joinError.message || "That invitation code could not be used. Check it with the group admin."); return; }
+    if (joinedId && String(joinedId) !== groupId) { router.replace(`/groups/${joinedId}`); return; }
     setError("");
     setAccessKind(null);
     setLoading(true);
@@ -414,7 +438,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
     {inviteCode && <div className="group-invite-ready"><span>Share this code with your classmates <small>It expires in 30 days and can be used up to 100 times.</small></span><strong>{inviteCode.match(/.{1,4}/g)?.join(" ")}</strong><button className="icon-button" onClick={() => void copyInvite()} aria-label="Copy invite code"><Check size={16}/></button></div>}
     {error && <div className="notice group-error" role="alert"><ShieldCheck size={15}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14}/></button></div>}
     {notice && <div className="notice group-error" role="status"><Check size={15}/><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={14}/></button></div>}
-    {members.length > 0 && <div className="group-members-panel"><strong>Members</strong><div className="group-members-list">{members.map((member) => <span className="group-member-chip" key={member.user_id}>{member.user_id === userId ? "You" : member.display_name}{group?.role === "admin" && member.user_id !== userId ? <select aria-label={`Role for ${member.display_name}`} value={member.role} onChange={(event) => void changeMemberRole(member.user_id, event.target.value)}><option value="student">Student</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select> : <small>{member.role}</small>}</span>)}</div></div>}
+    {members.length > 0 && <div className="group-members-panel"><strong>Members</strong><button type="button" className="subtle-button" onClick={() => void leaveGroup()}>Leave group</button><div className="group-members-list">{members.map((member) => <span className="group-member-chip" key={member.user_id}>{member.user_id === userId ? "You" : member.display_name}{group?.role === "admin" && member.user_id !== userId ? <><select aria-label={`Role for ${member.display_name}`} value={member.role} onChange={(event) => void changeMemberRole(member.user_id, event.target.value)}><option value="student">Student</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select><button type="button" className="subtle-button" aria-label={`Remove ${member.display_name}`} onClick={() => void removeMember(member.user_id, member.display_name)}>Remove</button></> : <small>{member.role}</small>}</span>)}</div></div>}
     <div className={`group-chat-panel ${dragging ? "is-dragging" : ""}`} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragOver={(event) => event.preventDefault()} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}>
       <div className="group-chat-topline"><div><MessageCircle size={15}/><strong>Group conversation</strong><span>Messages and files are shared with group members.</span></div><span className="group-chat-count">{messages.length ? `Showing ${messages.length}` : "A fresh start"}</span></div>
       {hasOlderMessages && <div className="group-load-older"><button className="button button-secondary" onClick={() => { const nextLimit = messageLimit + 100; setMessageLimit(nextLimit); const supabase = createClient(); if (supabase) void refreshRoom(supabase, nextLimit); }}>Load older messages</button></div>}

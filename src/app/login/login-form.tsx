@@ -27,6 +27,8 @@ function getAppOrigin() {
 export function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
+  const rawNext = params.get("next") ?? "/";
+  const nextPath = rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/login") ? rawNext : "/";
   // The URL is the source of truth for the auth view, so Back, refresh,
   // and shared links (e.g. /login?mode=reset from Help) all land on the
   // right form.
@@ -91,7 +93,7 @@ export function LoginForm() {
         const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
         if (error) show(error.message, "error");
         else {
-          router.replace("/");
+          router.replace(nextPath);
           router.refresh();
         }
       } else if (mode === "signup") {
@@ -113,7 +115,7 @@ export function LoginForm() {
         if (error) show(error.message, "error");
         else if (data.session) {
           show("Your account is ready.", "success");
-          router.replace("/");
+          router.replace(nextPath);
           router.refresh();
         } else {
           show("Check your email for a confirmation link to finish setting up your account.", "success");
@@ -133,6 +135,7 @@ export function LoginForm() {
         const { error } = await supabase.auth.updateUser({ password });
         if (error) show(error.message, "error");
         else {
+          await supabase.auth.signOut();
           setPassword("");
           router.replace("/login?updated=1");
           show("Password updated. Sign in with your new password.", "success");
@@ -156,7 +159,7 @@ export function LoginForm() {
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${getAppOrigin()}/auth/callback?next=%2F` },
+        options: { redirectTo: `${getAppOrigin()}/auth/callback?next=${encodeURIComponent(nextPath)}` },
       });
       if (error) {
         show("Google sign-in could not start. Check your Supabase Auth configuration.", "error");
@@ -323,7 +326,7 @@ onClick={() => switchMode("signin")}
                     type={showPassword ? "text" : "password"}
                     autoComplete={mode === "signin" ? "current-password" : "new-password"}
                     required
-                    minLength={8}
+                    minLength={mode === "signin" ? undefined : 8}
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     placeholder={mode === "signin" ? "Enter your password" : "Choose a password"}

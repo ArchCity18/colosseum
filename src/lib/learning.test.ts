@@ -64,9 +64,9 @@ test("textbook checkpoints: one per section, answer hidden content present", () 
   };
   const checkpoints = textbookCheckpoints(chapter);
   assert.equal(checkpoints.length, 2);
-  assert.match(checkpoints[0].prompt, /Why start/);
-  assert.match(checkpoints[1].prompt, /Define/);
-  assert.match(checkpoints[1].answer, /running total/);
+  assert.match(checkpoints[0].prompt, /define “Accumulator”/);
+  assert.match(checkpoints[0].answer, /running total/);
+  assert.match(checkpoints[1].prompt, /Summarise “Bounds”/);
 });
 
 test("assistant study modes parse and instruct", () => {

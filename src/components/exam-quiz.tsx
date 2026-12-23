@@ -69,6 +69,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence }: { quiz: LocalQuiz; onEx
   });
   const wordCount = essayText.trim() ? essayText.trim().split(/\s+/).length : 0;
 
+  if (quiz.questions.length === 0) return <div className="item-card quiz-run exam-paper"><button className="back-link" onClick={onExit}>← Back to your quizzes</button><p className="quiz-prompt">This quiz has no questions yet. Generate a study set or add questions first.</p></div>;
   return (
     <div className="item-card quiz-run exam-paper">
       <button className="back-link" onClick={onExit}>← Back to your quizzes</button>
@@ -164,6 +165,10 @@ export function ExamQuiz({ quiz, onExit, onConfidence }: { quiz: LocalQuiz; onEx
               </>
             ) : (
               <>
+                <div className="exam-model-answer">
+                  <strong>Your answer</strong>
+                  <RichText text={essays[index] || essayText} />
+                </div>
                 <div className="exam-model-answer">
                   <strong>Model answer / marking guide</strong>
                   <RichText text={item.modelAnswer || "No model answer was saved for this question."} />

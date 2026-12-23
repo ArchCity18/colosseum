@@ -48,7 +48,7 @@ function schemasFor(size: StudySetSize) {
           options: z.array(z.string().trim().min(1).max(600)).length(4),
           answer: z.number().int().min(0).max(3),
           marks: z.number().int().min(1).max(2).default(1),
-        })).length(size.mcq.total),
+        })).length(size.mcq.total).refine((qs) => qs.filter((q) => q.kind === "case-study").length === size.mcq.caseStudies, "case-study count must match tier"),
       }),
     }),
     essay: z.object({
@@ -61,7 +61,7 @@ function schemasFor(size: StudySetSize) {
           prompt: z.string().trim().min(10).max(2400),
           modelAnswer: z.string().trim().min(50).max(5000),
           marks: z.number().int().min(5).max(25),
-        })).length(size.essay.total),
+        })).length(size.essay.total).refine((qs) => qs.filter((q) => q.kind === "case-study").length === size.essay.caseStudies, "case-study count must match tier"),
       }),
     }),
   };

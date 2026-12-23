@@ -50,9 +50,16 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       if (!supabase) { if (active) { setError("Sign in to see your private documents."); setLoading(false); } return; }
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError || !authData.user) { if (active) { setError("Please sign in again to open your documents."); setLoading(false); } return; }
-      const { data: rows, error: listError } = await supabase.storage.from("colosseum-textbooks").list(authData.user.id, {
-        limit: 200, sortBy: { column: "created_at", order: "desc" },
-      });
+      const rows: { name: string; metadata?: { size?: number }; created_at?: string }[] = [];
+      let listError: { message: string } | null = null;
+      for (let offset = 0; ; offset += 200) {
+        const page = await supabase.storage.from("colosseum-textbooks").list(authData.user.id, {
+          limit: 200, offset, sortBy: { column: "created_at", order: "desc" },
+        });
+        if (page.error) { listError = page.error; break; }
+        rows.push(...(page.data || []));
+        if (!page.data || page.data.length < 200) break;
+      }
       if (!active) return;
       if (listError) setError(listError.message);
       else setDocuments((rows || []).filter((item) => item.name?.toLowerCase().endsWith(".pdf")).map((item) => ({
@@ -69,8 +76,10 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
   const shelf = selected ? shelves.find((item) => item.name.toLowerCase() === selected.toLowerCase()) : undefined;
   const courseNames = shelves.filter((item) => item.name !== UNSORTED_COURSE).map((item) => item.name);
 
-  function updateMeta(next: WorkspaceData["documentMeta"]) {
-    writeWorkspace({ ...readWorkspace(), documentMeta: next });
+  function updateMeta(next: WorkspaceData["documentMeta"]): boolean {
+    const ok = writeWorkspace({ ...readWorkspace(), documentMeta: next });
+    if (!ok) onNotice("Couldn’t save that change in this browser — storage may be full.");
+    return ok;
   }
   function assign(path: string, course: string) {
     if (course === "__new__") {
@@ -78,8 +87,8 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       if (!name?.trim()) return;
       course = name.trim();
     }
-    updateMeta(assignDocumentCourse(readWorkspace().documentMeta ?? [], path, course));
-    onNotice(course ? `Moved to ${course}.` : "Moved to Unsorted.");
+    if (updateMeta(assignDocumentCourse(readWorkspace().documentMeta ?? [], path, course.slice(0, 200))))
+      onNotice(course ? `Moved to ${course}.` : "Moved to Unsorted.");
   }
   function rename(path: string, current: string) {
     const name = window.prompt("Document name:", current);

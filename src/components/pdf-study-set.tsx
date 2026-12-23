@@ -11,7 +11,7 @@ import { createClient } from "@/lib/supabase/client";
 import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { hasCodeBlock } from "@/lib/code-text";
-import { assignDocumentCourse } from "@/lib/course-library";
+import { assignDocumentCourse, forgetDocument } from "@/lib/course-library";
 import { countLabel } from "@/lib/plural";
 import { readWorkspace, writeWorkspace } from "@/lib/local-workspace";
 
@@ -77,10 +77,16 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
         if (active) { setStorageError("Please sign in again to open your private PDF library."); setStorageLoading(false); }
         return;
       }
-      const { data, error: listError } = await supabase.storage.from(bucket).list(authData.user.id, {
-        limit: 100,
-        sortBy: { column: "created_at", order: "desc" },
-      });
+      const data: { name: string; metadata?: { size?: number }; created_at?: string }[] = [];
+      let listError: { message: string } | null = null;
+      for (let offset = 0; ; offset += 100) {
+        const page = await supabase.storage.from(bucket).list(authData.user.id, {
+          limit: 100, offset, sortBy: { column: "created_at", order: "desc" },
+        });
+        if (page.error) { listError = page.error; break; }
+        data.push(...(page.data || []));
+        if (!page.data || page.data.length < 100) break;
+      }
       if (!active) return;
       if (listError) {
         setStorageError(explainStorageError(listError.message));
@@ -174,12 +180,16 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     const { error: deleteError } = await supabase.storage.from(bucket).remove([pdf.path]);
     if (deleteError) { setError(explainStorageError(deleteError.message)); return; }
     setSavedPdfs((current) => current.filter((item) => item.path !== pdf.path));
+    const ws = readWorkspace(); writeWorkspace({ ...ws, documentMeta: forgetDocument(ws.documentMeta ?? [], pdf.path) });
     if (selectedPdf?.path === pdf.path) setSelectedPdf(null);
     setError("");
   }
 
   function save() {
     if (!generated) return;
+    const blankCard = generated.flashcards.findIndex((c) => !c.front.trim() || !c.back.trim());
+    const blankQ = generated.quiz.questions.findIndex((q) => !q.prompt.trim() || (q.options?.length ? q.options.some((o) => !o.trim()) : !(q.modelAnswer ?? "").trim()));
+    if (blankCard >= 0 || blankQ >= 0) { setError(blankCard >= 0 ? `Flashcard ${blankCard + 1} is blank — fill in both sides before saving.` : `Question ${blankQ + 1} is blank — fill in the prompt and every answer before saving.`); return; }
     const createdAt = new Date().toISOString();
     const deck: LocalDeck = {
       id: crypto.randomUUID(),
@@ -241,7 +251,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
 
   if (generatedTextbook) {
     return <div className="pdf-study-flow"><div className="pdf-preview">
-      <div className="pdf-preview-heading"><div><span className="panel-kicker">TEXTBOOK CHAPTER · READY TO REVIEW</span><h3>{generatedTextbook.chapter.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGeneratedTextbook(null)}>Back to my PDFs</button></div>
+      <div className="pdf-preview-heading"><div><span className="panel-kicker">TEXTBOOK CHAPTER · READY TO REVIEW</span><h3>{generatedTextbook.chapter.title}</h3></div><button type="button" className="subtle-button" onClick={() => { if (textbookSaved || window.confirm("Discard this generated chapter? It used PDF credits and has not been saved yet.")) setGeneratedTextbook(null); }}>Back to my PDFs</button></div>
       <div className="pdf-preview-summary">
         {generatedTextbook.sizing && <span><FileText size={15}/>{generatedTextbook.sizing.pagesEstimated ? "About " : ""}{countLabel(generatedTextbook.sizing.pages, "page")}{generatedTextbook.sizing.pagesEstimated ? " (estimated)" : ""}</span>}
         <span><Layers3 size={15}/>{countLabel(generatedTextbook.chapter.sections.length, "section")} · about {(generatedTextbook.sizing?.words ?? 0).toLocaleString()} words</span>
@@ -336,7 +346,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       {error && <p className="assistant-error" role="alert">{error}</p>}
       <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${countLabel(TEXTBOOK_CREDIT_COST, "credit")}` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>
     </form> : <div className="pdf-preview">
-      <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => setGenerated(null)}>Back to my PDFs</button></div>
+      <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => { if (window.confirm("Discard this generated study set? It used a PDF credit and has not been saved yet.")) setGenerated(null); }}>Back to my PDFs</button></div>
       <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{countLabel(generated.sizing.pages, "page")}{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{countLabel(generated.flashcards.length, "flashcard")}</span><span><Check size={15}/>{countLabel(generated.quiz.questions.length, "quiz question")}{generated.sizing ? ` (${countLabel(generated.sizing.caseStudies, "case study", "case studies")})` : ""}</span></div>
       <div className="pdf-preview-list"><strong>Flashcards · edit before saving</strong>{generated.flashcards.map((card, index) => <article key={index}><label>Prompt<input maxLength={800} value={card.front} onChange={(event) => editCard(index, "front", event.target.value)}/></label><label>Answer<textarea rows={4} maxLength={2000} value={card.back} onChange={(event) => editCard(index, "back", event.target.value)}/></label>{hasCodeBlock(card.back) && <RichText text={card.back} className="pdf-preview-rendered" />}</article>)}</div>
       <div className="pdf-preview-list"><strong>{generated.quiz.format === "essay" ? "Essay examination" : "Multiple-choice examination"} · edit before saving</strong>{generated.quiz.questions.map((question, index) => <article key={index}><label>Question {index + 1}{question.kind === "case-study" ? " · Case study" : ""}{question.marks ? ` · ${question.marks} marks` : ""}<textarea rows={question.kind === "case-study" ? 4 : 2} maxLength={2400} value={question.prompt} onChange={(event) => editQuestion(index, event.target.value)}/></label>{generated.quiz.format === "essay" ? <label>Model answer / marking guide<textarea rows={7} maxLength={5000} value={question.modelAnswer ?? ""} onChange={(event) => editModelAnswer(index, event.target.value)}/></label> : <><div className="pdf-options-grid">{question.options.map((option, optionIndex) => <label key={optionIndex}>Choice {String.fromCharCode(65 + optionIndex)}<input maxLength={600} value={option} onChange={(event) => editOption(index, optionIndex, event.target.value)}/></label>)}</div><label>Correct answer<select value={question.answer} onChange={(event) => editCorrectAnswer(index, Number(event.target.value))}>{question.options.map((option, optionIndex) => <option key={optionIndex} value={optionIndex}>{String.fromCharCode(65 + optionIndex)} · {option}</option>)}</select></label></>}{hasCodeBlock(generated.quiz.format === "essay" ? (question.modelAnswer ?? "") : question.prompt) && <RichText text={generated.quiz.format === "essay" ? (question.modelAnswer ?? "") : question.prompt} className="pdf-preview-rendered" />}</article>)}</div>

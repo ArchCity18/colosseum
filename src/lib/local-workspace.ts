@@ -356,6 +356,20 @@ export function writeWorkspace(data: WorkspaceData): boolean {
   return true;
 }
 
+/** Persist and report the parsed result; dropped=true when schema parsing
+ * removed/shortened items so callers never claim a silent loss was saved. */
+export function persistWorkspace(data: WorkspaceData): { ok: boolean; data: WorkspaceData; dropped: boolean } {
+  const parsed = parseWorkspaceData(data);
+  const count = (d: WorkspaceData) => [d.chats,d.groups,d.tasks,d.courses,d.resources,d.decks,d.quizzes,d.results,d.textbooks ?? [],d.documentMeta ?? []].reduce((n,a)=>n+a.length,0);
+  const dropped = count(parsed) < count(data) || JSON.stringify(parsed).length < JSON.stringify(data).length - 2 && count(parsed) !== count(data);
+  if (typeof window === "undefined" || !activeWorkspaceUserId()) return { ok: false, data: parsed, dropped };
+  try {
+    window.localStorage.setItem(storageKeyFor(activeWorkspaceUserId()!), JSON.stringify(parsed));
+  } catch { return { ok: false, data: parsed, dropped }; }
+  window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
+  return { ok: true, data: parsed, dropped };
+}
+
 /** Clear the current account's browser workspace and any legacy unscoped data. */
 export function clearWorkspace() {
   if (typeof window === "undefined") return;

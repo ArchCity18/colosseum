@@ -4,7 +4,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getRequestAppOrigin } from "@/lib/app-origin";
 
 function safeNextPath(value: string | null) {
-  return value === "/login?mode=recovery" ? value : "/";
+  if (!value) return "/";
+  if (value === "/login?mode=recovery") return value;
+  // Same-site paths only: no protocol-relative or backslash tricks.
+  if (value.startsWith("/") && !value.startsWith("//") && !value.includes("\\")) return value;
+  return "/";
 }
 
 export async function GET(request: NextRequest) {
