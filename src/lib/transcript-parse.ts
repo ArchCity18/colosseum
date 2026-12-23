@@ -22,7 +22,7 @@ export function parseTranscriptTable(raw: string): ParsedTranscriptRow[] {
   if (!text) return [];
 
   const rowPattern =
-    /\b([A-Z]{2,6}\d{3}[A-Z]?)\s+(.+?)\s+(100|200|300|400|500|600|700)\s+([1-3])\s+(\d+(?:\.\d+)?)\s+(\d{1,3}(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+([A-F][+-]?)(?=\s|$)/g;
+    /\b([A-Za-z]{2,6}\d{3,4}[A-Za-z]?)\s+(.+?)\s+(100|200|300|400|500|600|700)\s+([1-3])\s+(\d+(?:\.\d+)?)\s+(\d{1,3}(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+([A-Fa-f][+-]?)(?=\s|$)/g;
 
   const rows: ParsedTranscriptRow[] = [];
   for (const match of text.matchAll(rowPattern)) {
@@ -34,14 +34,15 @@ export function parseTranscriptTable(raw: string): ParsedTranscriptRow[] {
     if (!(mark >= 0 && mark <= 100)) continue;
     if (!(weighted >= 0)) continue;
     const points = Math.round((weighted / credits) * 100) / 100;
+    if (!(points >= 0 && points <= 4.3)) continue;
     const course = title.replace(/\s+/g, " ").trim();
     if (course.length < 2 || course.length > 160) continue;
     rows.push({
       term: `Level ${level} Sem ${semester}`,
-      code,
+      code: code.toUpperCase(),
       course,
       credits,
-      grade,
+      grade: grade.toUpperCase(),
       points,
       confidence: "high",
     });
@@ -67,7 +68,7 @@ export function parseDelimitedTranscript(raw: string, defaultTerm: string): Pars
     if (parts.length >= 6) {
       const credits = Number(parts[3]);
       const points = Number(parts[5]);
-      if (Number.isFinite(credits) && credits > 0 && Number.isFinite(points) && points >= 0) {
+      if (Number.isFinite(credits) && credits > 0 && credits <= 30 && Number.isFinite(points) && points >= 0 && points <= 4.3) {
         rows.push({
           term: parts[0] || defaultTerm,
           code: parts[1] || "",
@@ -81,7 +82,7 @@ export function parseDelimitedTranscript(raw: string, defaultTerm: string): Pars
     } else if (parts.length >= 4) {
       const credits = Number(parts[1]);
       const points = Number(parts[3]);
-      if (Number.isFinite(credits) && credits > 0 && Number.isFinite(points) && points >= 0) {
+      if (Number.isFinite(credits) && credits > 0 && credits <= 30 && Number.isFinite(points) && points >= 0 && points <= 4.3) {
         rows.push({
           term: defaultTerm,
           code: "",
@@ -99,6 +100,8 @@ export function parseDelimitedTranscript(raw: string, defaultTerm: string): Pars
 
 export function parseTranscriptText(raw: string, defaultTerm: string): ParsedTranscriptRow[] {
   const tableRows = parseTranscriptTable(raw);
-  if (tableRows.length > 0) return tableRows;
-  return parseDelimitedTranscript(raw, defaultTerm);
+  const delimited = parseDelimitedTranscript(raw, defaultTerm);
+  if (!tableRows.length) return delimited;
+  const seen = new Set(tableRows.map((r) => `${r.term}|${r.code}|${r.course.toLowerCase()}`));
+  return [...tableRows, ...delimited.filter((r) => !seen.has(`${r.term}|${r.code}|${r.course.toLowerCase()}`))];
 }

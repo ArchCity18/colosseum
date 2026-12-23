@@ -39,7 +39,7 @@ test("parses headings, tables, lists and rules from a tutor answer", () => {
   const lists = blocks.filter((b) => b.type === "list");
   assert.equal(lists.length, 2);
   assert.deepEqual(lists[0], { type: "list", ordered: false, items: ["Recursive triggers can loop", "Keep them short"] });
-  assert.deepEqual(lists[1], { type: "list", ordered: true, items: ["Identify a rule", "Sketch the tables"] });
+  assert.deepEqual(lists[1], { type: "list", ordered: true, items: ["Identify a rule", "Sketch the tables"], start: 1 });
 });
 
 test("inline formatting: code literal, bold, italic, identifiers intact", () => {

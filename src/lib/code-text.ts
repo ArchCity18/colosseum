@@ -19,7 +19,7 @@ export type TextSegment =
  */
 export function parseCodeSegments(input: string): TextSegment[] {
   const segments: TextSegment[] = [];
-  const fence = /```([A-Za-z0-9+#._-]{0,24})[ \t]*\r?\n?/g;
+  const fence = /(?:^|\n)[ \t]{0,3}```([A-Za-z0-9+#._-]{0,24})[^\n]*\r?\n?/g;
   let cursor = 0;
   let match: RegExpExecArray | null;
   while ((match = fence.exec(input)) !== null) {
@@ -27,7 +27,7 @@ export function parseCodeSegments(input: string): TextSegment[] {
     const codeStart = match.index + match[0].length;
     const closeIndex = input.indexOf("```", codeStart);
     if (match.index > cursor) {
-      segments.push({ type: "text", text: input.slice(cursor, match.index) });
+      segments.push({ type: "text", text: input.slice(cursor, match.index + (match[0].startsWith("\n") ? 1 : 0)) });
     }
     if (closeIndex === -1) {
       segments.push({ type: "code", language, code: stripTrailingNewline(input.slice(codeStart)) });

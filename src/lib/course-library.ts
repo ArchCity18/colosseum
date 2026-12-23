@@ -93,19 +93,18 @@ export function filterShelf(shelf: CourseShelf, query: string): CourseShelf {
   const q = query.trim().toLowerCase();
   if (!q) return shelf;
   const match = (value: string) => value.toLowerCase().includes(q);
-  return {
-    ...shelf,
-    documents: shelf.documents.filter((doc) => match(doc.displayName)),
-    textbooks: shelf.textbooks.filter((item) => match(item.title)),
-    decks: shelf.decks.filter((item) => match(item.title)),
-    quizzes: shelf.quizzes.filter((item) => match(item.title)),
-    resources: shelf.resources.filter((item) => match(item.name) || match(item.fileName)),
-  };
+  const documents = shelf.documents.filter((doc) => match(doc.displayName));
+  const textbooks = shelf.textbooks.filter((item) => match(item.title));
+  const decks = shelf.decks.filter((item) => match(item.title));
+  const quizzes = shelf.quizzes.filter((item) => match(item.title));
+  const resources = shelf.resources.filter((item) => match(item.name) || match(item.fileName));
+  return { ...shelf, documents, textbooks, decks, quizzes, resources,
+    total: documents.length + textbooks.length + decks.length + quizzes.length + resources.length };
 }
 
 /** Assign (or reassign) a document to a course; empty course means Unsorted. */
 export function assignDocumentCourse(meta: DocumentMeta[], path: string, course: string): DocumentMeta[] {
-  const name = normalizeCourseName(course);
+  const name = normalizeCourseName(course).slice(0, 200);
   const existing = meta.find((item) => item.path === path);
   if (!name && !existing?.displayName) return meta.filter((item) => item.path !== path);
   if (existing) return meta.map((item) => (item.path === path ? { ...item, course: name } : item));

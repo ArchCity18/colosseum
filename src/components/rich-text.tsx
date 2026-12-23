@@ -118,7 +118,7 @@ function MarkdownBlocks({ text }: { text: string }) {
         if (block.type === "list") {
           const ListTag = block.ordered ? "ol" : "ul";
           return (
-            <ListTag key={index} className="md-list">
+            <ListTag key={index} className="md-list" {...(block.ordered && block.start ? { start: block.start } : {})}>
               {block.items.map((item, itemIndex) => (
                 <li key={itemIndex}><InlineText text={item} /></li>
               ))}

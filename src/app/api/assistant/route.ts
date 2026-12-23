@@ -16,8 +16,12 @@ const SYSTEM_INSTRUCTION = "You are Colosseum’s study tutor. Help the student 
 
 const messageSchema = z.object({
   role: z.enum(["user", "model"]),
-  content: z.string().trim().min(1).max(3000),
-});
+  content: z.string().trim().min(1).max(30000),
+}).superRefine((m, ctx) => {
+  if (m.role === "user" && m.content.length > 3000) ctx.addIssue({ code: "custom", message: "Question is too long." });
+}).transform((m) => m.role === "model" && m.content.length > 3000
+  ? { ...m, content: `${m.content.slice(0, 3000)}… [earlier answer truncated]` }
+  : m);
 
 const requestSchema = z.object({
   messages: z.array(messageSchema).min(1).max(12),

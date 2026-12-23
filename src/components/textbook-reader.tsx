@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
 import { Brain, Check, Copy, Download, Eye, Layers3, ListChecks, Printer } from "lucide-react";
 import { textbookCheckpoints } from "@/lib/learning";
@@ -19,6 +19,7 @@ function slug(text: string) {
  * questions. Print stylesheet in sections.css; markdown download/copy.
  */
 export function TextbookReader({ chapter, course, sourcePages }: { chapter: TextbookChapter; course?: string; sourcePages?: number }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [copied, setCopied] = useState(false);
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const checkpoints = textbookCheckpoints(chapter);
@@ -63,30 +64,30 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
       <nav className="textbook-toc" aria-label="Chapter contents">
         <strong>Contents</strong>
         <ol>
-          <li><a href="#textbook-objectives">Learning objectives</a></li>
-          <li><a href="#textbook-introduction">Introduction</a></li>
+          <li><a href={`#${uid}-textbook-objectives`}>Learning objectives</a></li>
+          <li><a href={`#${uid}-textbook-introduction`}>Introduction</a></li>
           {chapter.sections.map((section, index) => (
-            <li key={index}><a href={`#textbook-section-${index + 1}`}>{index + 1}. {section.heading}</a></li>
+            <li key={index}><a href={`#${uid}-textbook-section-${index + 1}`}>{index + 1}. {section.heading}</a></li>
           ))}
-          <li><a href="#textbook-key-terms">Key terms</a></li>
-          <li><a href="#textbook-summary">Chapter summary</a></li>
-          <li><a href="#textbook-review">Review questions</a></li>
+          <li><a href={`#${uid}-textbook-key-terms`}>Key terms</a></li>
+          <li><a href={`#${uid}-textbook-summary`}>Chapter summary</a></li>
+          <li><a href={`#${uid}-textbook-review`}>Review questions</a></li>
         </ol>
       </nav>
 
-      <section id="textbook-objectives" className="textbook-block">
+      <section id={`${uid}-textbook-objectives`} className="textbook-block">
         <h3>Learning objectives</h3>
         <p>After studying this chapter, you should be able to:</p>
         <ul>{chapter.objectives.map((objective, index) => <li key={index}>{objective}</li>)}</ul>
       </section>
 
-      <section id="textbook-introduction" className="textbook-block">
+      <section id={`${uid}-textbook-introduction`} className="textbook-block">
         <h3>Introduction</h3>
         <RichText text={chapter.introduction} className="textbook-prose" />
       </section>
 
       {chapter.sections.map((section, index) => (
-        <section key={index} id={`textbook-section-${index + 1}`} className="textbook-block">
+        <section key={index} id={`${uid}-textbook-section-${index + 1}`} className="textbook-block">
           <h3>{index + 1}. {section.heading}</h3>
           <RichText text={section.body} className="textbook-prose" />
           {section.workedExample && (
@@ -106,7 +107,7 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
         </section>
       ))}
 
-      <section id="textbook-key-terms" className="textbook-block">
+      <section id={`${uid}-textbook-key-terms`} className="textbook-block">
         <h3>Key terms</h3>
         <dl className="textbook-glossary">
           {chapter.keyTerms.map((item, index) => (
@@ -115,12 +116,12 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
         </dl>
       </section>
 
-      <section id="textbook-summary" className="textbook-block">
+      <section id={`${uid}-textbook-summary`} className="textbook-block">
         <h3>Chapter summary</h3>
         <RichText text={chapter.summary} className="textbook-prose" />
       </section>
 
-      <section id="textbook-review" className="textbook-block">
+      <section id={`${uid}-textbook-review`} className="textbook-block">
         <h3>Review questions</h3>
         <ol>{chapter.reviewQuestions.map((question, index) => <li key={index}>{question}</li>)}</ol>
         <div className="textbook-next-actions">

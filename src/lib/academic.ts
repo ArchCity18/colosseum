@@ -301,7 +301,8 @@ const NON_GPA_STATUSES = new Set<CourseStatus>(["withdrawn", "incomplete"]);
 function courseKey(item: CourseRecordInput): string {
   const code = (item.code ?? "").trim().toUpperCase();
   if (code) return `code:${code}`;
-  return `name:${item.course.trim().toLowerCase()}`;
+  const level = parseLevel(item.term);
+  return `name:${item.course.trim().toLowerCase()}:${level ?? ""}`;
 }
 
 function termSortValue(term: string): number | null {
@@ -333,7 +334,7 @@ export function evaluateAcademicRecords(
     const grouped = new Map<string, CourseRecordInput[]>();
     for (const item of chronological) {
       const status = item.status ?? "completed";
-      if (NON_GPA_STATUSES.has(status)) continue;
+      if (NON_GPA_STATUSES.has(status) || item.forceExcluded) continue;
       const key = courseKey(item);
       const list = grouped.get(key) ?? [];
       list.push(item);

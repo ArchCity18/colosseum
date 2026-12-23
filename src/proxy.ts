@@ -6,7 +6,12 @@ import { isPrivatePath, isPublicPath } from "@/lib/site";
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const appOrigin = getRequestAppOrigin(new URL(request.url));
-  const redirectTo = (path: string) => NextResponse.redirect(new URL(path, appOrigin));
+  let refreshedCookies: { name: string; value: string; options?: object }[] = [];
+  const redirectTo = (path: string) => {
+    const r = NextResponse.redirect(new URL(path, appOrigin));
+    refreshedCookies.forEach(({ name, value, options }) => r.cookies.set(name, value, options as never));
+    return r;
+  };
   if (pathname === "/auth/callback") return NextResponse.next();
   // Health ping, robots, and sitemap must stay public and cheap:
   // no session lookup, no MFA gate.
@@ -34,6 +39,7 @@ export async function proxy(request: NextRequest) {
       setAll: (cookiesToSet) => {
         cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
         response = NextResponse.next({ request });
+        refreshedCookies = cookiesToSet;
         cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
         response.headers.set("Cache-Control", "private, no-store");
       },
@@ -52,7 +58,7 @@ export async function proxy(request: NextRequest) {
   if (!isPublic && !isSignedIn) {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
     if (pathname === "/") return redirectTo("/welcome");
-    return redirectTo("/login");
+    return redirectTo(`/login?next=${encodeURIComponent(pathname + request.nextUrl.search)}`);
   }
 
   if (needsMfa && isKnownPrivate && pathname !== "/auth/callback") {
@@ -64,7 +70,9 @@ export async function proxy(request: NextRequest) {
     return redirectTo("/");
   }
 
-  if (pathname === "/login" && isSignedIn) {
+  const loginState = request.nextUrl.searchParams.get("mode");
+  const isAuthNotice = loginState === "recovery" || request.nextUrl.searchParams.has("verified") || request.nextUrl.searchParams.has("updated");
+  if (pathname === "/login" && isSignedIn && !isAuthNotice) {
     return redirectTo(needsMfa ? "/mfa" : "/");
   }
 

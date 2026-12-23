@@ -98,6 +98,7 @@ export function DashboardOverview(props: DashboardProps) {
   const openLocalTasks = local.tasks.filter((t) => !t.completed);
   const combinedTasks = openLocalTasks
     .map((t) => ({ id: t.id, title: t.title, dueAt: t.dueAt || null }))
+    .sort((a, b) => (a.dueAt ? new Date(a.dueAt).getTime() : Infinity) - (b.dueAt ? new Date(b.dueAt).getTime() : Infinity))
     .slice(0, 5);
 
   const displayCredits = props.accountCgpa !== null ? props.accountCredits : academicReport.totalCredits;
@@ -180,7 +181,7 @@ export function DashboardOverview(props: DashboardProps) {
           </div>
         </Link>
 
-        <Link className="stat-card" href="/planner">
+        <Link className="stat-card" href="/flashcards">
           <div className="stat-label">
             <span>Cards due</span>
             <Clock3 size={15} />
@@ -214,7 +215,7 @@ export function DashboardOverview(props: DashboardProps) {
           </div>
         </Link>
 
-        <Link className="stat-card gpa-card-link" href="/academic#grade-summary">
+        <Link className="stat-card gpa-card-link" href="/academic">
           <div className="stat-label">
             <span>Academic record</span>
             <ChartNoAxesCombined size={15} />
@@ -446,7 +447,7 @@ export function DashboardOverview(props: DashboardProps) {
                     <span className="task-check" />
                     <div>
                       <strong>{task.title}</strong>
-                      <span>Due {shortDate(task.dueAt)}</span>
+                      <span>{task.dueAt ? (`Due ${shortDate(task.dueAt)}`) : "No due date"}</span>
                     </div>
                   </div>
                 ))}

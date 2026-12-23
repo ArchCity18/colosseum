@@ -1,3 +1,5 @@
+import { parseCodeSegments } from "./code-text";
+
 /**
  * Minimal, safe markdown block/inline parsing for study text.
  *
@@ -14,7 +16,7 @@
 export type MarkdownBlock =
   | { type: "heading"; level: number; text: string }
   | { type: "paragraph"; text: string }
-  | { type: "list"; ordered: boolean; items: string[] }
+  | { type: "list"; ordered: boolean; items: string[]; start?: number }
   | { type: "table"; header: string[]; rows: string[][] }
   | { type: "quote"; text: string }
   | { type: "rule" };
@@ -28,7 +30,7 @@ export type InlinePart = {
   href?: string;
 };
 
-const HEADING = /^(#{1,6})\s*(.+?)\s*#*\s*$/;
+const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,}|(?:-\s+){2,}-?|(?:\*\s+){2,}\*?)\s*$/;
 const UL_ITEM = /^\s*[-*+•▪◦]\s+(?:\[[ xX]\]\s+)?(.+)$/;
 const OL_ITEM = /^\s*(\d{1,3})[.)]\s+(.+)$/;
@@ -182,7 +184,7 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
         }
         break;
       }
-      blocks.push({ type: "list", ordered, items });
+      blocks.push(ol ? { type: "list", ordered, items, start: Number(ol[1]) } : { type: "list", ordered, items });
       continue;
     }
 
@@ -262,20 +264,23 @@ export function parseInlineFormatting(text: string): InlinePart[] {
 /** Plain-text version of model markdown, for copy-to-clipboard. */
 export function markdownToPlainText(input: string): string {
   const out: string[] = [];
-  for (const block of parseMarkdownBlocks(input)) {
+  for (const segment of parseCodeSegments(input)) {
+    if (segment.type === "code") { out.push(segment.code); continue; }
+    for (const block of parseMarkdownBlocks(segment.text)) {
     if (block.type === "heading") out.push(block.text);
     else if (block.type === "paragraph" || block.type === "quote")
       out.push(parseInlineFormatting(block.text).map((p) => p.text).join(""));
     else if (block.type === "list")
       out.push(
         block.items
-          .map((item, i) => `${block.ordered ? `${i + 1}.` : "•"} ${parseInlineFormatting(item).map((p) => p.text).join("")}`)
+          .map((item, i) => `${block.ordered ? `${(block.start ?? 1) + i}.` : "•"} ${parseInlineFormatting(item).map((p) => p.text).join("")}`)
           .join("\n")
       );
     else if (block.type === "table") {
       const row = (cells: string[]) =>
         cells.map((c) => parseInlineFormatting(c).map((p) => p.text).join("")).join("  |  ");
       out.push([row(block.header), ...block.rows.map(row)].join("\n"));
+    }
     }
   }
   return out.join("\n\n").trim();

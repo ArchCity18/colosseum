@@ -151,7 +151,9 @@ export function StudyAssistant({
   function saveConversation(nextMessages: AssistantMessage[], existingId: string | null) {
     if (nextMessages.length === 0) return existingId;
     const id = existingId ?? newId();
-    const existing = chats.find((chat) => chat.id === id);
+    const latestChats = readWorkspace().chats;
+    const existing = latestChats.find((chat) => chat.id === id);
+    if (nextMessages.length > 200) nextMessages = nextMessages.slice(-200);
     const now = new Date().toISOString();
     const chat: LocalChat = {
       id,
@@ -160,7 +162,7 @@ export function StudyAssistant({
       updatedAt: now,
       messages: nextMessages,
     };
-    const { chats: next, pruned } = upsertChat(chats, chat);
+    const { chats: next, pruned } = upsertChat(latestChats, chat);
     persistChats(next);
     if (pruned) setNotice("Oldest chats were removed to keep history within its storage limit (50 chats).");
     setActiveChatId(id);
@@ -168,6 +170,7 @@ export function StudyAssistant({
   }
 
   function openChat(chat: LocalChat) {
+    if (loading) return;
     setMessages(chat.messages);
     setActiveChatId(chat.id);
     setError("");
@@ -177,6 +180,7 @@ export function StudyAssistant({
   }
 
   function startNewChat() {
+    if (loading) return;
     setMessages([]);
     setActiveChatId(null);
     setDraft("");
@@ -187,6 +191,7 @@ export function StudyAssistant({
   }
 
   function removeChat(id: string) {
+    if (loading) return;
     persistChats(deleteChat(chats, id));
     setConfirmDeleteId(null);
     if (id === activeChatId) {
@@ -252,7 +257,11 @@ export function StudyAssistant({
       setMessages(withReply);
       saveConversation(withReply, chatId);
     } catch (cause) {
-      setMessages((current) => current.filter((item, index) => index !== current.length - 1 || item.role !== "user"));
+      setMessages(messages);
+      if (chatId) {
+        if (messages.length) saveConversation(messages, chatId);
+        else persistChats(deleteChat(readWorkspace().chats, chatId));
+      }
       setDraft(content);
       setError(cause instanceof Error ? cause.message : "The assistant couldn’t reply. Please try again.");
     } finally {
@@ -339,7 +348,7 @@ export function StudyAssistant({
                         <span className="assistant-history-title">{chat.title}</span>
                         <span className="assistant-history-meta">
                           {new Date(chat.updatedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
-                          {" · "}{chat.messages.length} messages
+                          {" · "}{chat.messages.length} message{chat.messages.length === 1 ? "" : "s"}
                           {chatUsesCouncil(chat) ? " · Council" : ""}
                         </span>
                       </button>

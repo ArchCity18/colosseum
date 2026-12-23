@@ -34,6 +34,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
   const [isAnimating, setIsAnimating] = useState(false);
   const [ratings, setRatings] = useState<Record<string, FlashcardRating>>({});
   const [confidence, setConfidence] = useState<Record<string, Confidence>>({});
+  const [seenAnswers, setSeenAnswers] = useState<Record<string, boolean>>({});
   const calibrationEntries: CalibrationEntry[] = Object.entries(confidence).flatMap(([id, value]) => ratings[id] ? [{ confidence: value, correct: ratings[id] !== "again" }] : []);
   const animationTimer = useRef<number | null>(null);
   const queueCards = useMemo(() => queueIds.flatMap((id) => {
@@ -59,11 +60,12 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
 
   const flipCard = useCallback(() => {
     if (!card || isAnimating || isComplete) return;
+    if (!flipped && card) setSeenAnswers((s) => ({ ...s, [card.id]: true }));
     setFlipped((value) => !value);
     setIsAnimating(true);
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     animationTimer.current = window.setTimeout(() => setIsAnimating(false), reducedMotion ? 30 : 680);
-  }, [card, isAnimating, isComplete]);
+  }, [card, flipped, isAnimating, isComplete]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -143,7 +145,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
     <div className="flashcard-progress-track" role="progressbar" aria-label="Session progress" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }}/></div>
     <div className="flashcard-topic-line"><span>{deck.course || "Deck review"}</span><span>Card {cardIndex + 1} of {queueIds.length}</span></div>
 
-    {card && !flipped && !ratings[card.id] && <ConfidencePicker value={confidence[card.id] ?? null} onChange={(value) => setConfidence((c) => ({ ...c, [card.id]: value }))} />}
+    {card && !flipped && !seenAnswers[card.id] && !ratings[card.id] && <ConfidencePicker value={confidence[card.id] ?? null} onChange={(value) => setConfidence((c) => ({ ...c, [card.id]: value }))} />}
     {card && <div className="flashcard-scene">
       <div
         key={card.id}
