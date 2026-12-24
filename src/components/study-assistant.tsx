@@ -19,6 +19,7 @@ import {
 } from "@/lib/chat-history";
 import { newId, readWorkspace, writeWorkspace, WORKSPACE_EVENT } from "@/lib/local-workspace";
 import type { AssistantStudyMode } from "@/lib/learning";
+import { CreditsIndicator, useAiCredits } from "@/components/credits-indicator";
 
 export type AssistantMessage = { role: "user" | "model"; content: string; council?: CouncilInfo };
 
@@ -80,6 +81,7 @@ export function StudyAssistant({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const { state: creditsState, refresh: refreshCredits } = useAiCredits("assistant");
 
   // Load this account's saved conversations from this browser, and stay
   // in sync if the workspace changes (account switch, clear).
@@ -266,6 +268,7 @@ export function StudyAssistant({
       setError(cause instanceof Error ? cause.message : "The assistant couldn’t reply. Please try again.");
     } finally {
       setLoading(false);
+      void refreshCredits();
       inputRef.current?.focus();
     }
   }
@@ -514,6 +517,7 @@ export function StudyAssistant({
             </button>
           </div>
         </form>
+        <CreditsIndicator state={creditsState} label="assistant" />
         <p className="assistant-privacy">
           Your message is sent to Google Gemini to generate a reply
           {councilOn ? ", and with AI Council on, also to Groq-hosted models (GPT-OSS answers, Qwen judges) so they can be compared" : ""}.

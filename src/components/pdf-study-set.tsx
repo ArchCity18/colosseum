@@ -13,6 +13,8 @@ import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { hasCodeBlock } from "@/lib/code-text";
 import { assignDocumentCourse, forgetDocument } from "@/lib/course-library";
 import { countLabel } from "@/lib/plural";
+import { CreditsIndicator, useAiCredits } from "@/components/credits-indicator";
+import { PDF_CREDITS_PER_HOUR } from "@/lib/ai-credits";
 import { readWorkspace, writeWorkspace } from "@/lib/local-workspace";
 import {
   BATCH_CREDIT_COST, batchCreditTotal, estimatePdfPages, planBatchWithinQuota,
@@ -67,6 +69,10 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
   const [batchDone, setBatchDone] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const cancelBatch = useRef(false);
+  const { state: creditsState, refresh: refreshCredits } = useAiCredits("textbook_pdf");
+  // Real remaining credits when known; the full hourly allowance only as a
+  // planning fallback while status is loading/unavailable (server enforces).
+  const creditsAvailable = creditsState.kind === "ready" ? creditsState.status.remaining : PDF_CREDITS_PER_HOUR;
   const isBatch = queue.length > 1;
 
   useEffect(() => {
@@ -217,7 +223,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     setBatchRunning(true);
     setBatchDone(false);
     setError("");
-    const plan = planBatchWithinQuota(items.length, batchOutput);
+    const plan = planBatchWithinQuota(items.length, batchOutput, creditsAvailable);
     let generateBudget = fitWithinHour && plan.exceedsQuota ? plan.generateCount : items.length;
     await runBatchSequentially(items, async (item) => {
       const generate = generateBudget > 0;
@@ -232,6 +238,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     });
     setBatchRunning(false);
     setBatchDone(true);
+    void refreshCredits();
   }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
@@ -271,6 +278,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       setError(cause instanceof Error ? cause.message : "That couldn’t be created. The PDF remains in your private library if it uploaded successfully.");
     } finally {
       setLoading(false);
+      void refreshCredits();
     }
   }
 
@@ -426,14 +434,15 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       </section>
       <section className="pdf-form-step" aria-label="What you get">
         <h3><span className="pdf-step-number">3</span>What you get</h3>
+        <CreditsIndicator state={creditsState} label="PDF" />
         {isBatch && <div className="workflow-field"><span>Batch output — applies to all {queue.length} PDFs</span><div className="exam-format-switch pdf-batch-output" role="radiogroup" aria-label="Batch output mode">
           <button type="button" role="radio" aria-checked={batchOutput === "textbook"} className={batchOutput === "textbook" ? "is-active" : ""} onClick={() => setBatchOutput("textbook")}><strong>All textbook chapters</strong><small>{countLabel(BATCH_CREDIT_COST.textbook, "PDF credit")} each · auto-saved</small></button>
           <button type="button" role="radio" aria-checked={batchOutput === "study-set"} className={batchOutput === "study-set" ? "is-active" : ""} onClick={() => setBatchOutput("study-set")}><strong>All flashcards + quiz</strong><small>1 PDF credit each · auto-saved</small></button>
           <button type="button" role="radio" aria-checked={batchOutput === "library"} className={batchOutput === "library" ? "is-active" : ""} onClick={() => setBatchOutput("library")}><strong>Library only</strong><small>Upload and file on the course shelf · 0 credits</small></button>
         </div>
         <p className="form-footnote">Total: {countLabel(batchCreditTotal(queue.length, batchOutput), "PDF credit")} for {countLabel(queue.length, "PDF")}. Files process one at a time; one failure never stops the rest.</p>
-        {planBatchWithinQuota(queue.length, batchOutput).exceedsQuota && <div className="pdf-batch-quota" role="alert">
-          <p>That is more than the 5 PDF credits per hour. You can generate the first {planBatchWithinQuota(queue.length, batchOutput).generateCount} now and file the rest in your library to generate later, or try all and let the later ones fail on quota.</p>
+        {planBatchWithinQuota(queue.length, batchOutput, creditsAvailable).exceedsQuota && <div className="pdf-batch-quota" role="alert">
+          <p>This batch needs {countLabel(batchCreditTotal(queue.length, batchOutput), "PDF credit")} but you have {creditsState.kind === "ready" ? `${countLabel(creditsAvailable, "PDF credit")} left this hour` : `at most ${countLabel(PDF_CREDITS_PER_HOUR, "PDF credit")} per hour`}. You can generate the first {planBatchWithinQuota(queue.length, batchOutput, creditsAvailable).generateCount} now and file the rest in your library to generate later, or try all and let the later ones fail on quota.</p>
           <label><input type="checkbox" checked={fitWithinHour} onChange={(event) => setFitWithinHour(event.target.checked)}/> Generate what fits this hour, file the rest (recommended)</label>
         </div>}
         </div>}

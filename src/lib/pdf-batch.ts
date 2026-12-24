@@ -2,7 +2,9 @@ export type BatchOutput = "textbook" | "study-set" | "library";
 export type BatchStatus = "waiting" | "uploading" | "generating" | "done" | "failed" | "cancelled" | "library-only";
 
 export const MAX_PDF_BYTES = 50 * 1024 * 1024;
-export const PDF_CREDITS_PER_HOUR = 5;
+import { PDF_CREDITS_PER_HOUR } from "./ai-credits";
+
+export { PDF_CREDITS_PER_HOUR };
 export const BATCH_CREDIT_COST: Record<BatchOutput, number> = {
   textbook: 2,
   "study-set": 1,

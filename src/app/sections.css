@@ -2875,3 +2875,12 @@ ol.md-list { list-style: decimal; }
 .pdf-batch-quota input[type="checkbox"] { width: 16px; height: 16px; flex: none; margin-top: 2px; accent-color: var(--green); }
 .pdf-batch-queue .saved-pdf-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 @media (max-width: 640px) { .exam-format-switch.pdf-batch-output { grid-template-columns: 1fr; } }
+.credits-indicator {
+  margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-secondary);
+}
+.credits-indicator.is-empty { color: var(--danger, #b3261e); font-weight: 600; }
+.pdf-form-step .credits-indicator {
+  padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+.assistant-controls .credits-indicator { max-width: 720px; margin: 8px auto 0; text-align: center; font-size: 12px; }
