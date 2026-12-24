@@ -114,6 +114,21 @@ export default function HelpPage() {
           </p>
         </section>
 
+        <section>
+          <h2>Studying offline</h2>
+          <p>
+            After you have opened Colosseum online once on a device, your flashcard decks, quizzes,
+            textbook chapters and course shelves keep working without a connection, and progress you
+            make offline is saved on that device. On a course shelf,{" "}
+            <strong>Make available offline</strong> pins a PDF to the device so it reads offline;
+            recently opened PDFs (up to 25 MB) are kept automatically, within a 200 MB offline
+            budget. Offline copies belong to your account on that device and are removed when you
+            sign out. Generation, uploads, the study assistant, AI Council and study groups need a
+            connection. Browsers can still clear site storage under storage pressure, so keep
+            anything irreplaceable in your private library online as well.
+          </p>
+        </section>
+
         <div className="privacy-actions">
           <Link href="/welcome">Back to Colosseum</Link>
           <Link href="/login">Sign in</Link>

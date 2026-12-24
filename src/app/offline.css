@@ -1,0 +1,90 @@
+/* Offline mode: banner, document badges, disabled-with-reason states.
+   Colours come from the shared theme tokens so both themes stay readable. */
+
+.offline-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: #163828;
+  color: #f2f5f2;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.offline-banner strong { font-weight: 700; }
+.offline-banner.is-reconnected { background: #1f4b36; }
+.offline-banner.is-update { background: var(--panel, #fff); color: var(--ink, #14201a); border-bottom: 1px solid var(--line, #d8ded8); }
+.offline-banner-action {
+  margin-left: auto;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.offline-banner-close {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+}
+.offline-banner.is-update .offline-banner-close { margin-left: 0; }
+
+.offline-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--green-soft, #e3efe6);
+  color: #163828;
+  border: 1px solid var(--green-border, #b9d4c2);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+[data-theme="dark"] .offline-badge { color: #94c2a3; }
+
+.offline-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line, #d8ded8);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--surface-subtle, #f2f5f2);
+  color: var(--muted, #5a6a60);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.course-document-actions { flex-wrap: wrap; }
+.offline-doc-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.pdf-viewer-offline-state { font-size: 0.8rem; color: var(--muted, #5a6a60); }
+
+@media (max-width: 640px) {
+  .offline-banner { font-size: 0.84rem; padding: 9px 12px; }
+}
+
+/* The sidebar is fixed to the viewport top; shift the whole shell down
+   while a banner is showing so it never covers the brand/nav. */
+body:has(.offline-banner) { padding-top: 52px; }
+body:has(.offline-banner) .sidebar { top: 52px; }
+@media (max-width: 640px) {
+  body:has(.offline-banner) { padding-top: 96px; }
+  body:has(.offline-banner) .sidebar { top: 96px; }
+}

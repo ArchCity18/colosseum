@@ -3,7 +3,9 @@
 import { ChangeEvent, DragEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Check, FileText, Image as ImageIcon, Link2, LoaderCircle, MessageCircle, Paperclip, Plus, Send, ShieldCheck, Smile, UsersRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Check, CloudOff, FileText, Image as ImageIcon, Link2, LoaderCircle, MessageCircle, Paperclip, Plus, Send, ShieldCheck, Smile, UsersRound, X } from "lucide-react";
+import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
+import { useOnline } from "@/components/offline-provider";
 import { createClient } from "@/lib/supabase/client";
 import { readWorkspace } from "@/lib/local-workspace";
 import { groupAccessCopy, resolveGroupAccess, type GroupAccessKind } from "@/lib/group-access";
@@ -27,6 +29,7 @@ export function StudyGroups({ groupId }: { groupId?: string }) {
 }
 
 function StudyGroupIndex() {
+  const online = useOnline();
   const router = useRouter();
   const [groups, setGroups] = useState<Group[]>([]);
   const localGroupCount = useSyncExternalStore(subscribeToLocalGroups, getLocalGroupCount, () => 0);
@@ -45,7 +48,12 @@ function StudyGroupIndex() {
         if (!supabase) { setError("Connect Supabase to use shared study groups."); return; }
         const { data: { user }, error: authError } = await supabase.auth.getUser();
         if (!active) return;
-        if (authError || !user) { setError("We couldn’t verify your sign-in session. Sign out, sign back in, and try again."); return; }
+        if (authError || !user) {
+          setError(navigator.onLine
+            ? "We couldn’t verify your sign-in session. Sign out, sign back in, and try again."
+            : "You&rsquo;re offline — study groups need a connection. Your decks, quizzes and chapters on this device still work.");
+          return;
+        }
 
         const { data: membershipRows, error: queryError } = await supabase.from("group_members").select("role, study_groups(id,name,description,course_code,created_at)").eq("user_id", user.id).order("joined_at", { ascending: false });
         if (!active) return;
@@ -118,8 +126,9 @@ function StudyGroupIndex() {
 
   return <section className="section-page study-groups-page">
     <Link href="/" className="back-link"><ArrowLeft size={14}/> Dashboard</Link>
-    <div className="section-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">LEARN TOGETHER</span><h1>Study groups</h1></div><div className="section-heading-actions"><button className="button button-secondary" onClick={() => { setShowJoin((value) => !value); setShowCreate(false); setError(""); }}>Join with code</button><button className="button button-primary" onClick={() => { setShowCreate((value) => !value); setShowJoin(false); setError(""); }}><Plus size={15}/> Create group</button></div></div>
+    <div className="section-heading"><div className="section-icon"><UsersRound size={20}/></div><div><span className="panel-kicker">LEARN TOGETHER</span><h1>Study groups</h1></div><div className="section-heading-actions"><button className="button button-secondary" disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => { setShowJoin((value) => !value); setShowCreate(false); setError(""); }}>Join with code</button><button className="button button-primary" disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => { setShowCreate((value) => !value); setShowJoin(false); setError(""); }}><Plus size={15}/> Create group</button></div></div>
     <p className="section-description">A shared space to talk through class, trade useful links, and keep your group’s study material together.</p>
+    {!online && <p className="offline-note" role="status"><CloudOff size={15}/><span><strong>Study groups need a connection.</strong> Creating, joining and messaging resume when you&rsquo;re back online; offline study from this device still works.</span></p>}
     {localGroupCount > 0 && <div className="group-legacy-note"><ShieldCheck size={15}/><span>You have {localGroupCount} older group{localGroupCount === 1 ? "" : "s"} saved only in this browser. They haven’t been moved into the shared group system; create a new group here to open a live room.</span></div>}
     {(showCreate || showJoin) && <div className="item-card group-form-card"><div className="item-card-top"><div><span className="panel-kicker">{showCreate ? "START A SPACE" : "JOIN YOUR CLASSMATES"}</span><h2>{showCreate ? "Create a study group" : "Join a study group"}</h2></div><button className="icon-button" onClick={() => { setShowCreate(false); setShowJoin(false); }} aria-label="Close form"><X size={17}/></button></div>{showCreate ? <form className="workflow-form" onSubmit={createGroup}><label className="workflow-field"><span>Group name</span><input name="name" required minLength={2} maxLength={100} placeholder="e.g. Biology study circle"/></label><label className="workflow-field"><span>Course code <small>(optional)</small></span><input name="course_code" maxLength={40} placeholder="e.g. BIO 204"/></label><label className="workflow-field"><span>What are you studying? <small>(optional)</small></span><textarea name="description" maxLength={500} rows={2} placeholder="A short note to help your classmates find the right group."/></label><button className="button button-primary" disabled={busy}>{busy ? <LoaderCircle className="group-spin" size={15}/> : <Plus size={15}/>} Create group</button></form> : <form className="workflow-form" onSubmit={joinGroup}><label className="workflow-field"><span>Invitation code</span><input name="invite_code" required minLength={16} maxLength={20} autoCapitalize="characters" placeholder="16-character code"/></label><button className="button button-primary" disabled={busy}>{busy ? <LoaderCircle className="group-spin" size={15}/> : <ArrowRight size={15}/>} Join group</button></form>}</div>}
     {error && <div className="notice group-error" role="alert"><ShieldCheck size={15}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14}/></button></div>}
@@ -128,6 +137,7 @@ function StudyGroupIndex() {
 }
 
 function StudyGroupRoom({ groupId }: { groupId: string }) {
+  const online = useOnline();
   const router = useRouter();
   const [group, setGroup] = useState<Group | null>(null);
   const [userId, setUserId] = useState("");
@@ -451,7 +461,7 @@ function StudyGroupRoom({ groupId }: { groupId: string }) {
         <div className="group-composer-toolbar"><div className="group-kind-switch" role="group" aria-label="Message type"><button type="button" className={kind === "chat" ? "selected" : ""} onClick={() => setKind("chat")}>Message</button><button type="button" className={kind === "feedback" ? "selected" : ""} onClick={() => setKind("feedback")}><Smile size={13}/> Feedback</button></div><span>Enter to send · Shift + Enter for a new line</span></div>
         {file && <div className="group-file-chip">{file.type.startsWith("image/") ? <ImageIcon size={14}/> : <FileText size={14}/>}<span>{file.name} · {formatFileSize(file.size)}</span><button type="button" onClick={() => setFile(null)} aria-label="Remove attached file"><X size={14}/></button></div>}
         <textarea value={body} onChange={(event) => setBody(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={10000} rows={3} placeholder={kind === "feedback" ? "Share a thought or suggestion with the group…" : "Write a message or paste a link…"} aria-label="Write a group message"/>
-        <div className="group-composer-bottom"><input ref={fileRef} type="file" accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp" hidden onChange={onFileChange}/><button type="button" className="group-attach-button" onClick={() => fileRef.current?.click()} aria-label="Attach a PDF or image"><Paperclip size={16}/><span>Attach</span></button><small>PDF or image · up to 50 MB</small><button className="button button-primary group-send-button" disabled={sending || (!body.trim() && !file)}>{sending ? <LoaderCircle size={15} className="group-spin"/> : <Send size={15}/>} Send</button></div>
+        <div className="group-composer-bottom"><input ref={fileRef} type="file" accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp" hidden onChange={onFileChange}/><button type="button" className="group-attach-button" disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => fileRef.current?.click()} aria-label="Attach a PDF or image"><Paperclip size={16}/><span>Attach</span></button><small>PDF or image · up to 50 MB</small><button className="button button-primary group-send-button" disabled={!online || sending || (!body.trim() && !file)} title={!online ? OFFLINE_DISABLED_REASON : undefined}>{sending ? <LoaderCircle size={15} className="group-spin"/> : <Send size={15}/>} Send</button></div>
       </form>
     </div>
     <div className="group-room-privacy"><ShieldCheck size={14}/><span>Only members of this group can read its messages and download shared files. Links open in a new tab.</span></div>

@@ -105,7 +105,11 @@ export function AcademicIntelligence({ results, settings, onChange, onCreateTask
     } catch (reason) {
       if (reason instanceof DOMException && reason.name === "AbortError") return;
       setAccountStatus("error");
-      setAccountMessage(reason instanceof Error ? reason.message : "Could not load account records.");
+      setAccountMessage(
+        typeof navigator !== "undefined" && !navigator.onLine
+          ? "You're offline — showing results stored on this device. Account records refresh when you're back online."
+          : reason instanceof Error ? reason.message : "Could not load account records.",
+      );
     }
   }
 

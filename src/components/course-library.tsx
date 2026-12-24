@@ -2,12 +2,19 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, BookOpenText, ClipboardCheck, Download, FileText, FolderOpen, Layers3, LoaderCircle, Pencil, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, BookOpenText, Check, ClipboardCheck, CloudOff, Download, FileText, FolderOpen, Layers3, LoaderCircle, Pencil, Pin, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
 import {
   assignDocumentCourse, buildCourseShelves, filterShelf, forgetDocument, isOwnDocumentPath,
   renameDocument, signedUrlRequest, UNSORTED_COURSE, type StoredDocument,
 } from "@/lib/course-library";
-import { readWorkspace, writeWorkspace, type WorkspaceData } from "@/lib/local-workspace";
+import { activeWorkspaceUserId, readWorkspace, writeWorkspace, type WorkspaceData } from "@/lib/local-workspace";
+import { OFFLINE_DISABLED_REASON, type OfflineDocumentMeta } from "@/lib/offline";
+import {
+  OFFLINE_DOCUMENTS_EVENT, getOfflineDocument, listOfflineDocuments, readDocumentListSnapshot,
+  removeOfflineDocument, saveDocumentListSnapshot, setOfflineDocumentPinned, shouldAutoCache,
+  storeOfflineDocument, touchOfflineDocument,
+} from "@/lib/offline-documents";
+import { useOnline } from "@/components/offline-provider";
 import { createClient } from "@/lib/supabase/client";
 import { SavedTextbookReader } from "@/components/textbook-reader";
 import { countLabel } from "@/lib/plural";
@@ -35,6 +42,21 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
   const [query, setQuery] = useState("");
   const [viewing, setViewing] = useState<(StoredDocument & { displayName: string; course: string }) | null>(null);
   const [activeTextbook, setActiveTextbook] = useState<string | null>(null);
+  const online = useOnline();
+  const [offlineDocs, setOfflineDocs] = useState<OfflineDocumentMeta[]>([]);
+  const [pinningPath, setPinningPath] = useState<string | null>(null);
+  const offlineByPath = useMemo(() => new Map(offlineDocs.map((doc) => [doc.path, doc])), [offlineDocs]);
+
+  useEffect(() => {
+    const refresh = () => {
+      const userId = activeWorkspaceUserId();
+      if (!userId) { setOfflineDocs([]); return; }
+      void listOfflineDocuments(userId).then(setOfflineDocs).catch(() => undefined);
+    };
+    refresh();
+    window.addEventListener(OFFLINE_DOCUMENTS_EVENT, refresh);
+    return () => window.removeEventListener(OFFLINE_DOCUMENTS_EVENT, refresh);
+  }, [online]);
 
   useEffect(() => {
     const initial = new URLSearchParams(window.location.search).get("course");
@@ -46,6 +68,27 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
     if (previewDocuments) return;
     let active = true;
     async function load() {
+      // Offline: shelves come from this device — the last document list
+      // plus whatever copies are stored here. No sign-in bounce: a network
+      // failure is not a sign-out.
+      if (!navigator.onLine) {
+        const userId = activeWorkspaceUserId();
+        if (active) {
+          if (userId) {
+            const snapshot = readDocumentListSnapshot(userId);
+            const cached = await listOfflineDocuments(userId).catch(() => []);
+            const known = new Map(snapshot.map((doc) => [doc.path, doc]));
+            for (const doc of cached) {
+              if (!known.has(doc.path)) known.set(doc.path, { path: doc.path, name: doc.displayName, size: doc.size });
+            }
+            setDocuments([...known.values()]);
+            setOfflineDocs(cached);
+          }
+          setError("");
+          setLoading(false);
+        }
+        return;
+      }
       const supabase = createClient();
       if (!supabase) { if (active) { setError("Sign in to see your private documents."); setLoading(false); } return; }
       const { data: authData, error: authError } = await supabase.auth.getUser();
@@ -62,15 +105,19 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       }
       if (!active) return;
       if (listError) setError(listError.message);
-      else setDocuments((rows || []).filter((item) => item.name?.toLowerCase().endsWith(".pdf")).map((item) => ({
-        path: `${authData.user.id}/${item.name}`, name: item.name,
-        size: Number(item.metadata?.size || 0), createdAt: item.created_at,
-      })));
+      else {
+        const docs = (rows || []).filter((item) => item.name?.toLowerCase().endsWith(".pdf")).map((item) => ({
+          path: `${authData.user.id}/${item.name}`, name: item.name,
+          size: Number(item.metadata?.size || 0), createdAt: item.created_at,
+        }));
+        setDocuments(docs);
+        saveDocumentListSnapshot(authData.user.id, docs);
+      }
       setLoading(false);
     }
     void load();
     return () => { active = false; };
-  }, [previewDocuments]);
+  }, [previewDocuments, online]);
 
   const shelves = useMemo(() => buildCourseShelves(data, documents), [data, documents]);
   const shelf = selected ? shelves.find((item) => item.name.toLowerCase() === selected.toLowerCase()) : undefined;
@@ -95,6 +142,41 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
     if (name === null) return;
     updateMeta(renameDocument(readWorkspace().documentMeta ?? [], path, name));
   }
+  async function makeAvailableOffline(doc: StoredDocument & { displayName: string }, course: string) {
+    const userId = activeWorkspaceUserId();
+    if (!userId) { onNotice("Sign in to keep documents offline on this device."); return; }
+    setPinningPath(doc.path);
+    try {
+      const cached = offlineByPath.get(doc.path);
+      if (cached) {
+        const ok = await setOfflineDocumentPinned(userId, doc.path, true);
+        onNotice(ok ? `“${doc.displayName}” is available offline on this device.` : "Couldn't pin that offline copy — try again.");
+        return;
+      }
+      if (!navigator.onLine) {
+        onNotice("You&rsquo;re offline and this document isn't on this device yet. Pin it while online and it will read offline.");
+        return;
+      }
+      const supabase = createClient();
+      if (!supabase) { onNotice("Sign in to keep documents offline on this device."); return; }
+      const { data: blob, error: downloadError } = await supabase.storage.from("colosseum-textbooks").download(doc.path);
+      if (downloadError || !blob) { onNotice("Couldn't download that document for offline use. Check your connection and try again."); return; }
+      const result = await storeOfflineDocument({
+        userId, path: doc.path, displayName: doc.displayName, course, blob, pinned: true,
+      });
+      onNotice(result.ok
+        ? `“${doc.displayName}” is available offline on this device${result.evicted ? ` (${countLabel(result.evicted, "older recent copy", "older recent copies")} removed to make room)` : ""}.`
+        : result.message);
+    } finally {
+      setPinningPath(null);
+    }
+  }
+  async function removeOfflineCopy(doc: StoredDocument & { displayName: string }) {
+    const userId = activeWorkspaceUserId();
+    if (!userId) return;
+    await removeOfflineDocument(userId, doc.path).catch(() => undefined);
+    onNotice(`Removed the offline copy of “${doc.displayName}” from this device. It stays in your private library online.`);
+  }
   async function removeDocument(doc: StoredDocument & { displayName: string }) {
     if (!window.confirm(`Delete “${doc.displayName}” from your private library? This can't be undone.`)) return;
     const supabase = createClient();
@@ -102,6 +184,8 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
     const { error: deleteError } = await supabase.storage.from("colosseum-textbooks").remove([doc.path]);
     if (deleteError) { onNotice(deleteError.message); return; }
     setDocuments((current) => current.filter((item) => item.path !== doc.path));
+    const owner = activeWorkspaceUserId();
+    if (owner) await removeOfflineDocument(owner, doc.path).catch(() => undefined);
     updateMeta(forgetDocument(readWorkspace().documentMeta ?? [], doc.path));
     onNotice(`Deleted “${doc.displayName}”.`);
   }
@@ -109,6 +193,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
   if (!shelf) {
     return <div className="course-library">
       <div className="privacy-callout"><FolderOpen size={16}/><span>Every document you put into Colosseum lives here, organised by course. Documents are <strong>private to your account</strong> — reading links are temporary signed links, never public.</span></div>
+      {!online && <p className="offline-note"><CloudOff size={15}/><span>You&rsquo;re offline — shelves are built from this device. Documents with an <strong>Available offline</strong> badge read now; the rest need a connection.</span></p>}
       {loading && <p className="form-footnote"><LoaderCircle size={14} className="pdf-spinner"/> Loading your documents…</p>}
       {error && <p className="assistant-error" role="alert">{error}</p>}
       {shelves.length ? <div className="workspace-grid">{shelves.map((item) => {
@@ -139,19 +224,29 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
     <div className="course-shelf-heading">
       <div><h2>{shelf.name}</h2><p>{countLabel(shelf.total, "item")} · {countLabel(shelf.documents.length, "document")} · {countLabel(shelf.textbooks.length, "chapter")} · {countLabel(shelf.decks.length, "deck")} · {countLabel(shelf.quizzes.length, "quiz", "quizzes")}</p></div>
       <div className="course-shelf-actions">
-        <Link className="button button-secondary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → chapter</Link>
-        <Link className="button button-secondary" href={`/flashcards${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → flashcards</Link>
+        {online ? <>
+          <Link className="button button-secondary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → chapter</Link>
+          <Link className="button button-secondary" href={`/flashcards${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → flashcards</Link>
+        </> : <span className="offline-note"><CloudOff size={15}/><span>Uploads and generation need a connection — reading what&rsquo;s on this device still works.</span></span>}
       </div>
     </div>
     <label className="course-search"><Search size={15}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search in ${shelf.name}…`} aria-label={`Search in ${shelf.name}`}/></label>
 
     <section className="course-shelf-group" aria-label="Documents">
       <h3><FileText size={16}/> Documents</h3>
-      {visible.documents.length ? <div className="item-list">{visible.documents.map((doc) => <div className="list-row course-document-row" key={doc.path}>
+      {visible.documents.length ? <div className="item-list">{visible.documents.map((doc) => {
+        const offlineCopy = offlineByPath.get(doc.path);
+        const readableOffline = Boolean(offlineCopy);
+        return <div className="list-row course-document-row" key={doc.path}>
         <div className="activity-icon activity-resource"><FileText size={15}/></div>
-        <div className="list-main"><strong>{doc.displayName}</strong><span>{formatBytes(doc.size)}{doc.createdAt ? ` · ${formatDate(doc.createdAt)}` : ""} · private to your account</span></div>
+        <div className="list-main"><strong>{doc.displayName}</strong><span>{formatBytes(doc.size)}{doc.createdAt ? ` · ${formatDate(doc.createdAt)}` : ""} · private to your account{offlineCopy ? <> · <span className="offline-badge"><Check size={11}/>{offlineCopy.pinned ? "Available offline" : "On this device"}</span></> : null}{!online && !readableOffline ? " · needs a connection to read" : ""}</span></div>
         <div className="course-document-actions">
-          <button type="button" className="button button-primary" onClick={() => setViewing({ ...doc, course: shelf.name })}>Read</button>
+          <button type="button" className="button button-primary" disabled={!online && !readableOffline} title={!online && !readableOffline ? OFFLINE_DISABLED_REASON : undefined} onClick={() => setViewing({ ...doc, course: shelf.name })}>Read</button>
+          <span className="offline-doc-actions">
+            {offlineCopy
+              ? <button type="button" className="button button-secondary" onClick={() => void removeOfflineCopy(doc)}>Remove offline copy</button>
+              : <button type="button" className="button button-secondary" disabled={!online || pinningPath === doc.path} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void makeAvailableOffline(doc, shelf.name)}><Pin size={13}/>{pinningPath === doc.path ? "Saving offline…" : "Make available offline"}</button>}
+          </span>
           <label className="course-assign"><span className="sr-only">Assign {doc.displayName} to a course</span>
             <select value={shelf.name === UNSORTED_COURSE ? "" : shelf.name} onChange={(event) => assign(doc.path, event.target.value)}>
               <option value="">Unsorted</option>
@@ -160,9 +255,10 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
             </select>
           </label>
           <button type="button" className="icon-button" aria-label={`Rename ${doc.displayName}`} onClick={() => rename(doc.path, doc.displayName)}><Pencil size={14}/></button>
-          <button type="button" className="delete-button" aria-label={`Delete ${doc.displayName}`} onClick={() => void removeDocument(doc)}><Trash2 size={14}/></button>
+          <button type="button" className="delete-button" aria-label={`Delete ${doc.displayName}`} disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void removeDocument(doc)}><Trash2 size={14}/></button>
         </div>
-      </div>)}</div> : <p className="course-empty-note">{query ? "No documents match your search." : "No documents yet — upload a PDF and it will appear here to read in Colosseum."}</p>}
+      </div>;})}
+      </div> : <p className="course-empty-note">{query ? "No documents match your search." : "No documents yet — upload a PDF and it will appear here to read in Colosseum."}</p>}
     </section>
 
     {visible.textbooks.length > 0 && <section className="course-shelf-group" aria-label="Textbook chapters">
@@ -194,28 +290,82 @@ export function PdfViewer({ document: doc, onClose, previewUrl }: { document: St
   const [url, setUrl] = useState(previewUrl ?? "");
   const [error, setError] = useState("");
   const [nonce, setNonce] = useState(0);
+  const [source, setSource] = useState<"signed" | "offline" | "">("");
+  const [offlineState, setOfflineState] = useState("");
+  const online = useOnline();
 
   useEffect(() => {
     if (previewUrl) return;
     let active = true;
-    async function sign() {
-      setError(""); setUrl("");
+    let objectUrl = "";
+    async function open() {
+      setError(""); setUrl(""); setSource("");
+      const userId = activeWorkspaceUserId();
+      const cached = userId ? await getOfflineDocument(userId, doc.path).catch(() => null) : null;
+      if (!active) return;
+      // Offline: read the on-device copy. Online: signed link as before,
+      // with the cached copy as fallback if signing fails.
+      if (!navigator.onLine) {
+        if (cached) {
+          objectUrl = URL.createObjectURL(cached.blob);
+          setUrl(objectUrl); setSource("offline");
+          if (userId) void touchOfflineDocument(userId, doc.path);
+        } else {
+          setError("You&rsquo;re offline and this document isn't stored on this device. Pin it with “Make available offline” while online to read it without a connection.");
+        }
+        return;
+      }
       const supabase = createClient();
       if (!supabase) { if (active) setError("Sign in to read this document."); return; }
       const { data: authData } = await supabase.auth.getUser();
+      if (!active) return;
       if (!authData.user || !isOwnDocumentPath(doc.path, authData.user.id)) {
-        if (active) setError("This document isn’t in your private library.");
+        if (cached) {
+          objectUrl = URL.createObjectURL(cached.blob);
+          setUrl(objectUrl); setSource("offline");
+        } else if (active) setError("This document isn’t in your private library.");
         return;
       }
       const request = signedUrlRequest(doc.path);
       const { data, error: signError } = await supabase.storage.from(request.bucket).createSignedUrl(request.path, request.expiresIn);
       if (!active) return;
-      if (signError || !data?.signedUrl) setError("Couldn't open this document. The link may have expired — tap Refresh link.");
-      else setUrl(data.signedUrl);
+      if (signError || !data?.signedUrl) {
+        if (cached) {
+          objectUrl = URL.createObjectURL(cached.blob);
+          setUrl(objectUrl); setSource("offline");
+          setOfflineState("Couldn't refresh the signed link — reading the copy on this device.");
+        } else {
+          setError("Couldn't open this document. The link may have expired — tap Refresh link.");
+        }
+        return;
+      }
+      setUrl(data.signedUrl); setSource("signed");
+      // Auto-cache recently opened PDFs (size-guarded, unpinned) so the
+      // last few documents read offline too. Failure is reported in the
+      // reader bar, never hidden, and never blocks reading.
+      if (cached) {
+        setOfflineState(cached.meta.pinned ? "Available offline on this device." : "On this device for offline reading.");
+        void touchOfflineDocument(authData.user.id, doc.path);
+      } else if (shouldAutoCache(doc.size)) {
+        setOfflineState("Saving a copy on this device for offline reading…");
+        const { data: blob, error: downloadError } = await supabase.storage.from(request.bucket).download(doc.path);
+        if (!active) return;
+        if (downloadError || !blob) {
+          setOfflineState("Couldn't save an offline copy this time — reading online still works.");
+          return;
+        }
+        const result = await storeOfflineDocument({
+          userId: authData.user.id, path: doc.path, displayName: doc.displayName,
+          course: doc.course, blob, pinned: false,
+        });
+        if (active) setOfflineState(result.ok ? "Saved on this device — this document now reads offline too." : result.message);
+      } else if (doc.size > 0) {
+        setOfflineState("This PDF is over 25 MB, so it isn't auto-saved offline. Use “Make available offline” on the shelf to pin it.");
+      }
     }
-    void sign();
-    return () => { active = false; };
-  }, [doc.path, nonce, previewUrl]);
+    void open();
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [doc.path, doc.displayName, doc.course, doc.size, nonce, previewUrl]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -224,6 +374,17 @@ export function PdfViewer({ document: doc, onClose, previewUrl }: { document: St
   }, [onClose]);
 
   async function download() {
+    const userId = activeWorkspaceUserId();
+    if (!navigator.onLine && userId) {
+      const cached = await getOfflineDocument(userId, doc.path).catch(() => null);
+      if (cached) {
+        const objectUrl = URL.createObjectURL(cached.blob);
+        const anchor = document.createElement("a");
+        anchor.href = objectUrl; anchor.download = doc.displayName; anchor.click();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+      }
+      return;
+    }
     const supabase = createClient();
     if (!supabase) return;
     const request = signedUrlRequest(doc.path, doc.displayName);
@@ -235,16 +396,18 @@ export function PdfViewer({ document: doc, onClose, previewUrl }: { document: St
   return <div className="pdf-viewer-backdrop" role="dialog" aria-modal="true" aria-label={`Reading ${doc.displayName}`}>
     <div className="pdf-viewer">
       <header className="pdf-viewer-bar">
-        <div className="pdf-viewer-title"><FileText size={16}/><strong>{doc.displayName}</strong><small>Private · temporary signed link</small></div>
+        <div className="pdf-viewer-title"><FileText size={16}/><strong>{doc.displayName}</strong><small>{source === "offline" ? "Private · reading the copy on this device" : "Private · temporary signed link"}{offlineState ? <> · <span className="pdf-viewer-offline-state">{offlineState}</span></> : null}</small></div>
         <div className="pdf-viewer-actions">
-          <Link className="button button-secondary" href={`/textbook?pdf=${encodeURIComponent(doc.path)}${courseQuery}`}><BookOpenText size={14}/> Make chapter</Link>
-          <Link className="button button-secondary" href={`/flashcards?pdf=${encodeURIComponent(doc.path)}${courseQuery}`}><Sparkles size={14}/> Flashcards + quiz</Link>
-          <button type="button" className="button button-secondary" onClick={() => setNonce((n) => n + 1)}><RefreshCw size={14}/> Refresh link</button>
+          {online ? <>
+            <Link className="button button-secondary" href={`/textbook?pdf=${encodeURIComponent(doc.path)}${courseQuery}`}><BookOpenText size={14}/> Make chapter</Link>
+            <Link className="button button-secondary" href={`/flashcards?pdf=${encodeURIComponent(doc.path)}${courseQuery}`}><Sparkles size={14}/> Flashcards + quiz</Link>
+            <button type="button" className="button button-secondary" onClick={() => setNonce((n) => n + 1)}><RefreshCw size={14}/> Refresh link</button>
+          </> : <span className="offline-badge"><CloudOff size={11}/> Offline copy</span>}
           <button type="button" className="button button-secondary" onClick={() => void download()}><Download size={14}/> Download</button>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Close reader"><X size={18}/></button>
         </div>
       </header>
-      {error ? <div className="pdf-viewer-error"><p role="alert">{error}</p><button type="button" className="button button-primary" onClick={() => setNonce((n) => n + 1)}>Refresh link</button></div>
+      {error ? <div className="pdf-viewer-error"><p role="alert">{error}</p>{online && <button type="button" className="button button-primary" onClick={() => setNonce((n) => n + 1)}>Refresh link</button>}</div>
         : url ? <iframe className="pdf-viewer-frame" src={url} title={doc.displayName} />
         : <p className="pdf-viewer-loading"><LoaderCircle size={16} className="pdf-spinner"/> Opening your document…</p>}
     </div>

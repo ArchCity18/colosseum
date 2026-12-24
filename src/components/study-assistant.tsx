@@ -1,7 +1,9 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, Copy, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, CloudOff, Copy, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
+import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
+import { useOnline } from "@/components/offline-provider";
 import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { CouncilPanel } from "@/components/council-panel";
@@ -68,6 +70,7 @@ export function StudyAssistant({
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [programme] = useProgramme();
+  const online = useOnline();
   const [councilOn, setCouncilOn] = useState(false);
   const [studyMode, setStudyMode] = useState<AssistantStudyMode>("normal");
   const [loadingSeconds, setLoadingSeconds] = useState(0);
@@ -470,19 +473,20 @@ export function StudyAssistant({
 
       <div className="assistant-controls">
         <ProgrammeSelect compact showWhenSet={false} />
+        {!online && <p className="offline-note" role="status"><CloudOff size={15}/><span><strong>The assistant and AI Council need a connection.</strong> Your chat history on this device is still readable; sending resumes when you&rsquo;re back online.</span></p>}
         {error && <p className="assistant-error" role="alert">{error}</p>}
         {notice && <p className="assistant-notice" role="status">{notice}</p>}
         <form className="assistant-composer" onSubmit={send}>
           <textarea
             ref={inputRef}
             aria-label="Your question"
-            placeholder="Ask a question or describe what you’re studying…"
+            placeholder={online ? "Ask a question or describe what you’re studying…" : "Offline — sending needs a connection"}
             rows={1}
             maxLength={3000}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onComposerKeyDown}
-            disabled={loading}
+            disabled={loading || !online}
           />
           <div className="assistant-composer-row">
             <button
@@ -490,9 +494,9 @@ export function StudyAssistant({
               className={councilOn ? "council-chip active" : "council-chip"}
               aria-pressed={councilOn}
               aria-label={councilChipAriaLabel(councilOn)}
-              title={councilChipAriaLabel(councilOn)}
               onClick={() => setCouncilOn((value) => !value)}
-              disabled={loading}
+              disabled={loading || !online}
+              title={!online ? OFFLINE_DISABLED_REASON : councilChipAriaLabel(councilOn)}
             >
               <Scale size={13} /> {councilChipLabel(councilOn)}
             </button>
@@ -511,7 +515,8 @@ export function StudyAssistant({
               type="submit"
               className="assistant-send"
               aria-label="Send message"
-              disabled={loading || !draft.trim()}
+              title={!online ? OFFLINE_DISABLED_REASON : undefined}
+              disabled={loading || !online || !draft.trim()}
             >
               <ArrowUp size={16} />
             </button>

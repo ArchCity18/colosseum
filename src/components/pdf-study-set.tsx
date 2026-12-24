@@ -2,7 +2,9 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, FileText, Layers3, LoaderCircle, Sparkles, Trash2, X } from "lucide-react";
+import { Check, CloudOff, FileText, Layers3, LoaderCircle, Sparkles, Trash2, X } from "lucide-react";
+import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
+import { useOnline } from "@/components/offline-provider";
 import type { LocalDeck, LocalQuiz, LocalTextbook, QuizFormat } from "@/lib/local-workspace";
 import type { TextbookChapter } from "@/lib/textbook";
 import { TEXTBOOK_CREDIT_COST } from "@/lib/textbook";
@@ -69,6 +71,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
   const [batchDone, setBatchDone] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const cancelBatch = useRef(false);
+  const online = useOnline();
   const { state: creditsState, refresh: refreshCredits } = useAiCredits("textbook_pdf");
   // Real remaining credits when known; the full hourly allowance only as a
   // planning fallback while status is loading/unavailable (server enforces).
@@ -85,6 +88,13 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
   useEffect(() => {
     let active = true;
     async function loadSavedPdfs() {
+      if (!navigator.onLine) {
+        if (active) {
+          setStorageError("You're offline — uploads and generation need a connection. Your decks, quizzes and chapters on this device still work.");
+          setStorageLoading(false);
+        }
+        return;
+      }
       const supabase = createClient();
       if (!supabase) {
         if (active) { setStorageError("Sign in to use your private PDF library."); setStorageLoading(false); }
@@ -124,7 +134,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     }
     void loadSavedPdfs();
     return () => { active = false; };
-  }, []);
+  }, [online]);
 
   async function uploadFileToLibrary(upload: File): Promise<StoredPdf> {
     const supabase = createClient();
@@ -378,6 +388,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
 
   return <div className="pdf-study-flow">
     {!generated ? <form className="workflow-form" onSubmit={generate}>
+      {!online && <p className="offline-note" role="status"><CloudOff size={15}/><span><strong>Generation is paused offline.</strong> Uploading a PDF and making flashcards, quizzes or chapters needs a connection — reviewing what you already have still works.</span></p>}
       <section className="pdf-form-step" aria-label="Choose your PDF">
         <h3><span className="pdf-step-number">1</span>Choose your PDF</h3>
         {!fixedMode && <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to the length of your PDF: longer PDFs get more cards and more questions.</span></div>}
@@ -385,7 +396,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
           onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(event) => { event.preventDefault(); setDragOver(false); void addFiles(Array.from(event.dataTransfer.files)); }}>
-          <input type="file" accept="application/pdf,.pdf" multiple onChange={(event) => { void addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}/>
+          <input type="file" accept="application/pdf,.pdf" multiple disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onChange={(event) => { void addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}/>
           <span className="pdf-drop-icon"><FileText size={19}/></span>
           <strong>{isBatch ? `${queue.length} PDFs queued — add more` : selectedName || "Choose PDF textbooks or chapters"}</strong>
           <small>{isBatch ? "Drop more PDFs here, or tap to add" : selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB each · select or drop several at once"}</small>
@@ -421,7 +432,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
             Chapters are in the <Link href="/textbook">Textbook section</Link>, decks and quizzes in Flashcards/Quizzes, documents on the <Link href="/courses">Courses shelf</Link>{course.trim() ? ` under ${course.trim()}` : " under Unsorted"}.
           </p>}
         </section>}
-        {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Or use a saved PDF</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={loading} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={loading} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
+        {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Or use a saved PDF</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={14}/><span><strong>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={!online || loading} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={!online || loading} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
         {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
         {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
       </section>
@@ -486,10 +497,10 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       {isBatch ? <>
         {batchRunning
           ? <button type="button" className="button button-secondary pdf-generate-button" onClick={() => { cancelBatch.current = true; }}>Cancel remaining files</button>
-          : <button type="button" className="button button-primary pdf-generate-button" disabled={storageLoading || Boolean(storageError)} onClick={() => void runBatch(queue.filter((item) => item.status !== "done" && item.status !== "library-only"))}>
+          : <button type="button" className="button button-primary pdf-generate-button" disabled={!online || storageLoading || Boolean(storageError)} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void runBatch(queue.filter((item) => item.status !== "done" && item.status !== "library-only"))}>
               <Sparkles size={15}/>{batchOutput === "library" ? `Upload ${countLabel(queue.length, "PDF")} to library · 0 credits` : `Process ${countLabel(queue.length, "PDF")} · ${countLabel(batchCreditTotal(queue.length, batchOutput), "PDF credit")} total`}
             </button>}
-      </> : <button className="button button-primary pdf-generate-button" disabled={(!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${countLabel(TEXTBOOK_CREDIT_COST, "credit")}` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>}
+      </> : <button className="button button-primary pdf-generate-button" disabled={!online || (!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)} title={!online ? OFFLINE_DISABLED_REASON : undefined}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${countLabel(TEXTBOOK_CREDIT_COST, "credit")}` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>}
     </form> : <div className="pdf-preview">
       <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => { if (window.confirm("Discard this generated study set? It used a PDF credit and has not been saved yet.")) setGenerated(null); }}>Back to my PDFs</button></div>
       <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{countLabel(generated.sizing.pages, "page")}{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{countLabel(generated.flashcards.length, "flashcard")}</span><span><Check size={15}/>{countLabel(generated.quiz.questions.length, "quiz question")}{generated.sizing ? ` (${countLabel(generated.sizing.caseStudies, "case study", "case studies")})` : ""}</span></div>

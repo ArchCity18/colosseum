@@ -32,7 +32,10 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { navigation } from "@/lib/navigation";
 import { isPrivatePath, isPublicPath } from "@/lib/site";
-import { setActiveWorkspaceUser } from "@/lib/local-workspace";
+import { activeWorkspaceUserId, setActiveWorkspaceUser } from "@/lib/local-workspace";
+import { shouldKeepLocalOwner } from "@/lib/offline";
+import { clearOfflineDocumentsForUser } from "@/lib/offline-documents";
+import { warmOfflineShell } from "@/components/offline-provider";
 
 const iconMap = {
   LayoutDashboard,
@@ -120,21 +123,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (mounted) setPlatformAdmin(Boolean(role));
       };
 
-      supabase.auth.getUser().then(({ data }) => {
-        if (data.user) void syncUser(data.user);
+      // Local session first (no network): offline, the student keeps
+      // studying from this device instead of being bounced to /login.
+      // getUser() then verifies with the server when reachable; online
+      // auth rules are unchanged.
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session?.user) void syncUser(data.session.user);
       });
+      supabase.auth.getUser().then(({ data, error }) => {
+        if (data.user) void syncUser(data.user);
+        else if (error && navigator.onLine && !activeWorkspaceUserId()) {
+          setProfile(null);
+        }
+      }).catch(() => undefined);
 
       const {
         data: { subscription },
-      } = supabase.auth.onAuthStateChange((_event, session) => {
+      } = supabase.auth.onAuthStateChange((event, session) => {
         const user = session?.user;
         if (!user) {
-          setActiveWorkspaceUser(null);
-          setProfile(null);
-          setPlatformAdmin(false);
+          // Distinguish offline from signed out: only an explicit sign-out
+          // (or an online no-session state) clears the local owner and the
+          // account's offline documents. A network failure never does.
+          const explicitSignOut = event === "SIGNED_OUT";
+          if (!shouldKeepLocalOwner({ online: navigator.onLine, hasSession: false, explicitSignOut })) {
+            const previousOwner = activeWorkspaceUserId();
+            if (previousOwner) void clearOfflineDocumentsForUser(previousOwner).catch(() => undefined);
+            setActiveWorkspaceUser(null);
+            setProfile(null);
+            setPlatformAdmin(false);
+          }
         } else {
           window.setTimeout(() => {
+            const previousOwner = activeWorkspaceUserId();
+            if (previousOwner && previousOwner !== user.id) {
+              // Account switch on a shared device: the previous account's
+              // offline PDFs do not carry over.
+              void clearOfflineDocumentsForUser(previousOwner).catch(() => undefined);
+            }
             void syncUser(user);
+            warmOfflineShell();
           }, 0);
         }
       });
@@ -175,8 +203,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setNotice("Sign-out is available once account access is connected.");
       return;
     }
+    const owner = activeWorkspaceUserId();
     const { error } = await supabase.auth.signOut();
     if (!error) {
+      // Offline copies belong to the account, not the device: remove them.
+      if (owner) await clearOfflineDocumentsForUser(owner).catch(() => undefined);
       setActiveWorkspaceUser(null);
       setProfile(null);
       setProfileOpen(false);
