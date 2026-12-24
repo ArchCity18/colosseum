@@ -106,7 +106,7 @@ const faqs = [
   },
   {
     q: "Is it free?",
-    a: "Yes. Study groups, flashcards, quizzes, and academic tracking are free. AI features have hourly fair-use limits — up to 40 assistant questions, 5 textbook-PDF study sets, and 8 transcript extractions per hour — so the free service keeps working for everyone.",
+    a: "Yes. Study groups, flashcards, quizzes, and academic tracking are free. AI features have hourly fair-use limits — up to 40 assistant questions, 12 textbook-PDF credits, and 8 transcript extractions per hour — so the free service keeps working for everyone.",
   },
 ];
 

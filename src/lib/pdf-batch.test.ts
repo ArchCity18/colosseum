@@ -28,9 +28,13 @@ test("credit totals per output mode", () => {
 });
 
 test("quota plan generates what fits the hour and files the rest", () => {
-  // 4 textbook chapters = 8 credits > 5/hr: 2 generate (4 credits), 2 library-only.
-  assert.deepEqual(planBatchWithinQuota(4, "textbook"), {
-    generateCount: 2, libraryOnlyCount: 2, creditsNeeded: 8, exceedsQuota: true,
+  // 7 textbook chapters = 14 credits > 12/hr: 6 generate (12 credits), 1 library-only.
+  assert.deepEqual(planBatchWithinQuota(7, "textbook"), {
+    generateCount: 6, libraryOnlyCount: 1, creditsNeeded: 14, exceedsQuota: true,
+  });
+  // With only 3 credits actually remaining, 1 of 4 chapters generates now.
+  assert.deepEqual(planBatchWithinQuota(4, "textbook", 3), {
+    generateCount: 1, libraryOnlyCount: 3, creditsNeeded: 8, exceedsQuota: true,
   });
   assert.deepEqual(planBatchWithinQuota(3, "study-set"), {
     generateCount: 3, libraryOnlyCount: 0, creditsNeeded: 3, exceedsQuota: false,

@@ -59,7 +59,7 @@ export function resolveTextbookPlan(pdfBytes: Uint8Array): TextbookPlan {
   return textbookPlanForPages(size.pages, size.pagesEstimated);
 }
 
-/** Credits charged against the textbook_pdf hourly quota (5/hour). */
+/** Credits charged against the textbook_pdf hourly quota (12/hour). */
 export const TEXTBOOK_CREDIT_COST = 2;
 
 export function buildTextbookPrompt(plan: TextbookPlan, programme?: ProgrammeSelection | null): string {
