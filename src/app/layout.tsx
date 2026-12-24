@@ -4,6 +4,7 @@ import { Fraunces, Inter } from "next/font/google";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 const fraunces = Fraunces({ subsets: ["latin"], variable: "--font-display", display: "swap" });
 import { AppShell } from "@/components/app-shell";
+import { OfflineProvider } from "@/components/offline-provider";
 import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 import "./sections.css";
@@ -15,8 +16,15 @@ import "./privacy.css";
 import "./mobile-responsive.css";
 import "./design.css";
 import "./modern.css";
+import "./offline.css";
+
+export const viewport = {
+  themeColor: "#0a0f0c",
+};
 
 export const metadata: Metadata = {
+  applicationName: "Colosseum",
+  appleWebApp: { capable: true, title: "Colosseum", statusBarStyle: "black-translucent" },
   metadataBase: new URL(SITE_URL),
   title: {
     default: "Colosseum — Academic workspace",
@@ -45,7 +53,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className={`${inter.variable} ${fraunces.variable}`}>
       <body>
-        <AppShell>{children}</AppShell>
+        <OfflineProvider><AppShell>{children}</AppShell></OfflineProvider>
       </body>
     </html>
   );

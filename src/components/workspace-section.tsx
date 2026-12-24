@@ -7,13 +7,13 @@ import { ArrowRight, BookOpen, BookOpenText, CalendarDays, ChartNoAxesCombined, 
 import { DEFAULT_ACADEMIC_SETTINGS } from "@/lib/academic";
 import { interleave, type CalibrationEntry } from "@/lib/learning";
 import { countLabel } from "@/lib/plural";
+import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
+import { useOnline } from "@/components/offline-provider";
 import { SAMPLE_DECK_ID, SAMPLE_QUIZ_ID, sampleDeck, sampleQuiz, starterLibrary } from "@/lib/starter-library";
 import { clearWorkspace, LocalCourse, LocalDeck, LocalGroup, LocalQuiz, LocalResource, LocalResult, LocalTask, LocalTextbook, localInviteCode, newId, readWorkspace, WorkspaceData, writeWorkspace, persistWorkspace } from "@/lib/local-workspace";
 
 // Load heavy, section-specific tools only on the pages that use them.
-const AcademicIntelligence = dynamic(() => import("@/components/academic-intelligence").then((m) => m.AcademicIntelligence));
-const StudyAssistant = dynamic(() => import("@/components/study-assistant").then((m) => m.StudyAssistant));
-const PdfStudySet = dynamic(() => import("@/components/pdf-study-set").then((m) => m.PdfStudySet));
+
 const MfaSettings = dynamic(() => import("@/components/mfa-settings").then((m) => m.MfaSettings));
 const ProgrammeSelect = dynamic(() => import("@/components/programme-select").then((m) => m.ProgrammeSelect));
 // Shared loader so the study chunk can be prefetched before the click
@@ -32,9 +32,37 @@ function prefetchFlashcardStudy() {
 // deck opens inside a transition instead, keeping the deck list on
 // screen until the study session is ready to show.
 const FlashcardStudy = dynamic(loadFlashcardStudy);
-const TextbookReader = dynamic(() => import("@/components/textbook-reader").then((m) => m.SavedTextbookReader));
-const ExamQuiz = dynamic(() => import("@/components/exam-quiz").then((m) => m.ExamQuiz));
-const CourseLibrary = dynamic(() => import("@/components/course-library").then((m) => m.CourseLibrary));
+const loadTextbookReader = () => import("@/components/textbook-reader").then((m) => m.SavedTextbookReader);
+const loadExamQuiz = () => import("@/components/exam-quiz").then((m) => m.ExamQuiz);
+const loadCourseLibrary = () => import("@/components/course-library").then((m) => m.CourseLibrary);
+const loadPdfStudySet = () => import("@/components/pdf-study-set").then((m) => m.PdfStudySet);
+const loadStudyAssistant = () => import("@/components/study-assistant").then((m) => m.StudyAssistant);
+const loadAcademicIntelligence = () => import("@/components/academic-intelligence").then((m) => m.AcademicIntelligence);
+const TextbookReader = dynamic(loadTextbookReader);
+const ExamQuiz = dynamic(loadExamQuiz);
+const CourseLibrary = dynamic(loadCourseLibrary);
+const PdfStudySet = dynamic(loadPdfStudySet);
+const StudyAssistant = dynamic(loadStudyAssistant);
+const AcademicIntelligence = dynamic(loadAcademicIntelligence);
+
+/**
+ * Offline study needs every lazily-loaded study chunk in the service
+ * worker's static cache before signal drops. Warm them through these
+ * exact loaders (the bundler emits a chunk per importer, so warming from
+ * another file would cache a duplicate the app never requests).
+ */
+let studyChunksWarmed = false;
+function warmStudyChunks() {
+  if (studyChunksWarmed || !navigator.onLine) return;
+  studyChunksWarmed = true;
+  prefetchFlashcardStudy();
+  void loadExamQuiz().catch(() => undefined);
+  void loadTextbookReader().catch(() => undefined);
+  void loadCourseLibrary().catch(() => undefined);
+  void loadPdfStudySet().catch(() => undefined);
+  void loadStudyAssistant().catch(() => undefined);
+  void loadAcademicIntelligence().catch(() => undefined);
+}
 
 type Section = "groups"|"courses"|"resources"|"textbook"|"flashcards"|"quizzes"|"assistant"|"academic"|"planner"|"settings"|"help";
 const metadata: Record<Section, { title: string; description: string }> = {
@@ -66,11 +94,13 @@ const sectionIcons: Record<Section, typeof UsersRound> = {
 };
 
 export function WorkspaceSection({section, groupId}:{section:Section;groupId?:string}) {
+  const online = useOnline();
   const [data,setData]=useState<WorkspaceData>({chats:[],groups:[],tasks:[],courses:[],resources:[],decks:[],quizzes:[],results:[],textbooks:[]});
   const [modal,setModal]=useState(""); const [notice,setNotice]=useState(""); const [activeQuiz,setActiveQuiz]=useState<string|null>(null); const [activeTextbook,setActiveTextbook]=useState<string|null>(null); const [addCardDeckId,setAddCardDeckId]=useState<string|null>(null); const [mixedQuiz,setMixedQuiz]=useState<LocalQuiz|null>(null);
   const [openingDeckId,setOpeningDeckId]=useState<string|null>(null); const [,startDeckTransition]=useTransition();
   const openDeck=(deckId:string)=>{prefetchFlashcardStudy();setOpeningDeckId(deckId);startDeckTransition(()=>{setModal(`review:${deckId}`);setOpeningDeckId(null)})};
   useEffect(()=>{const sync=()=>setData(readWorkspace());sync();window.addEventListener("colosseum:workspace",sync);window.addEventListener("storage",sync);return()=>{window.removeEventListener("colosseum:workspace",sync);window.removeEventListener("storage",sync)}},[]);
+  useEffect(()=>{const id=window.setTimeout(warmStudyChunks,500);return()=>window.clearTimeout(id)},[]);
   // On the flashcards page, opening a deck is the primary action: fetch
   // its chunk in idle time so the click itself never waits on it.
   useEffect(()=>{
@@ -148,9 +178,9 @@ export function WorkspaceSection({section, groupId}:{section:Section;groupId?:st
     <Modal title="Textbook chapter" open={Boolean(activeTextbook)} close={()=>setActiveTextbook(null)}>{activeTextbook&&(()=>{const t=(data.textbooks??[]).find(x=>x.id===activeTextbook);return t?<TextbookReader textbook={t}/>:null})()}</Modal>
   </WorkspaceLayout>;
 
-  if(section==="flashcards") return <WorkspaceLayout section={section} title={page.title} description={page.description} notice={notice} setNotice={setNotice} actions={<>{button("Create a deck",()=>setModal("deck"))}<button className="button button-secondary" onClick={()=>setModal("pdf")}>Make a set from PDF</button></>}>
+  if(section==="flashcards") return <WorkspaceLayout section={section} title={page.title} description={page.description} notice={notice} setNotice={setNotice} actions={<>{button("Create a deck",()=>setModal("deck"))}<button className="button button-secondary" disabled={!online} title={!online?OFFLINE_DISABLED_REASON:undefined} onClick={()=>setModal("pdf")}>Make a set from PDF</button></>}>
     {modal.startsWith("review:") ? (()=>{const deck=data.decks.find(item=>item.id===modal.slice(7));return deck?<Modal title={`Study · ${deck.title}`} open close={()=>setModal("")}><FlashcardStudy deck={deck} onDeckChange={updateDeck} onClose={()=>setModal("")}/></Modal>:null})() : <>
-      <div className="workspace-toolbar">{button("Create flashcard deck",()=>setModal("deck"))}<button className="button button-secondary" onClick={()=>setModal("pdf")}>Make flashcards + quiz from PDF</button></div>
+      <div className="workspace-toolbar">{button("Create flashcard deck",()=>setModal("deck"))}<button className="button button-secondary" disabled={!online} title={!online?OFFLINE_DISABLED_REASON:undefined} onClick={()=>setModal("pdf")}>Make flashcards + quiz from PDF</button></div>
       {data.decks.length ? <div className="workspace-grid">{data.decks.map(deck=>{
         const stats=deckStats.get(deck.id)??{due:0,reviews:0};
         const due=stats.due;
@@ -167,7 +197,7 @@ export function WorkspaceSection({section, groupId}:{section:Section;groupId?:st
     <Modal title="Add a flashcard" open={modal==="add-card"} close={()=>setModal("")}><form className="workflow-form" onSubmit={e=>submit(e,"card")}><p className="form-intro">Add another prompt and answer to this deck.</p><Field label="Prompt"><textarea name="front" required rows={2} placeholder="What do you want to remember?"/></Field><Field label="Answer"><textarea name="back" required rows={2} placeholder="Write the answer in your own words"/></Field><button className="button button-primary">Add card</button></form></Modal>
     <Modal title="Make a study set from a PDF" open={modal==="pdf"} close={()=>setModal("")}><PdfStudySet courses={courses.map(item=>item.name)} onSaveTextbook={saveTextbook} onSave={(deck,quiz)=>{act(d=>({...d,decks:[deck,...d.decks],quizzes:[quiz,...d.quizzes]}));setNotice(`Saved “${deck.title}” and a quiz to your study tools.`);setModal("")}}/></Modal>
   </WorkspaceLayout>;
-  if(section==="quizzes") return <WorkspaceLayout section={section} title={page.title} description={page.description} notice={notice} setNotice={setNotice} actions={<>{button("Create practice quiz",()=>setModal("quiz"))}<button className="button button-secondary" onClick={()=>setModal("pdf")}>Upload PDF → examination</button></>}><div className="privacy-callout"><CircleHelp size={16}/><span>Upload a chapter PDF and choose multiple choice or essay — Colosseum drafts an examination-style paper with marks. These are your own practice questions, not official exam questions from your school.</span></div><div className="workspace-toolbar"><button className="button button-secondary" onClick={startMixedReview}>Mixed review — interleaved across quizzes</button><span className="toolbar-hint">Mixing topics feels harder and retains better than one-topic blocks.</span></div>{mixedQuiz?<ExamQuiz quiz={mixedQuiz} onExit={()=>setMixedQuiz(null)} onConfidence={logConfidence}/>:activeQuiz?(()=>{const q=data.quizzes.find(x=>x.id===activeQuiz);if(!q)return null;return <ExamQuiz quiz={q} onExit={()=>setActiveQuiz(null)} onConfidence={logConfidence}/>})():data.quizzes.length?<div className="workspace-grid">{data.quizzes.map(q=><article className="item-card" key={q.id}><div className="item-card-top"><BookOpen size={18}/>{rowActions("quizzes",q.id)}</div><span className="pill">{q.format==="essay"?"ESSAY EXAMINATION":"MULTIPLE CHOICE"}</span><h3>{q.title}</h3><p>{q.course||"General practice"} · {q.questions.length} {q.questions.length===1?"question":"questions"} · {q.questions.reduce((sum,item)=>sum+(item.marks??1),0)} marks</p><button className="button button-secondary" onClick={()=>setActiveQuiz(q.id)}>Sit the paper <ArrowRight size={14}/></button></article>)}</div>:<Empty title="Make an examination for yourself." detail="Upload a chapter PDF and pick multiple choice or essay, or write a question by hand." />}<Modal title="Create a practice quiz" open={modal==="quiz"} close={()=>setModal("")}><form className="workflow-form" onSubmit={e=>submit(e,"quiz")}><p className="form-intro">Choose the examination style, then write your question.</p><Field label="Examination style"><select name="format" defaultValue="multiple-choice"><option value="multiple-choice">Multiple choice</option><option value="essay">Essay</option></select></Field><Field label="Quiz title"><input name="title" required placeholder="e.g. Cell structure check-in"/></Field><Field label="Course"><input name="course" list="course-options" placeholder="Optional course"/><datalist id="course-options">{courses.map(c=><option key={c.id} value={c.name}/>)}</datalist></Field><Field label="Question"><textarea name="prompt" required rows={3} placeholder="What do you want to test yourself on?"/></Field><p className="form-footnote">Multiple choice: fill choices A–D below. Essay: fill the model answer and marks instead.</p><Field label="Answer choice A"><input name="a" placeholder="First possible answer"/></Field><Field label="Answer choice B"><input name="b" placeholder="Second possible answer"/></Field><Field label="Answer choice C (optional)"><input name="c" placeholder="Another possible answer"/></Field><Field label="Answer choice D (optional)"><input name="d" placeholder="Another possible answer"/></Field><Field label="Correct answer"><select name="answer"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></Field><Field label="Essay model answer / marking guide"><textarea name="modelAnswer" rows={4} placeholder="Key points an examiner would award marks for"/></Field><Field label="Essay marks"><input name="marks" type="number" min="1" max="25" defaultValue="10"/></Field><button className="button button-primary">Save my quiz</button></form></Modal><Modal title="Make an examination from a PDF" open={modal==="pdf"} close={()=>setModal("")}><PdfStudySet courses={courses.map(item=>item.name)} onSaveTextbook={saveTextbook} onSave={(deck,quiz)=>{act(d=>({...d,decks:[deck,...d.decks],quizzes:[quiz,...d.quizzes]}));setNotice(`Saved “${quiz.title}” (${quiz.format==="essay"?"essay":"multiple choice"}) and its flashcard deck.`);setModal("")}}/></Modal></WorkspaceLayout>;
+  if(section==="quizzes") return <WorkspaceLayout section={section} title={page.title} description={page.description} notice={notice} setNotice={setNotice} actions={<>{button("Create practice quiz",()=>setModal("quiz"))}<button className="button button-secondary" disabled={!online} title={!online?OFFLINE_DISABLED_REASON:undefined} onClick={()=>setModal("pdf")}>Upload PDF → examination</button></>}><div className="privacy-callout"><CircleHelp size={16}/><span>Upload a chapter PDF and choose multiple choice or essay — Colosseum drafts an examination-style paper with marks. These are your own practice questions, not official exam questions from your school.</span></div><div className="workspace-toolbar"><button className="button button-secondary" onClick={startMixedReview}>Mixed review — interleaved across quizzes</button><span className="toolbar-hint">Mixing topics feels harder and retains better than one-topic blocks.</span></div>{mixedQuiz?<ExamQuiz quiz={mixedQuiz} onExit={()=>setMixedQuiz(null)} onConfidence={logConfidence}/>:activeQuiz?(()=>{const q=data.quizzes.find(x=>x.id===activeQuiz);if(!q)return null;return <ExamQuiz quiz={q} onExit={()=>setActiveQuiz(null)} onConfidence={logConfidence}/>})():data.quizzes.length?<div className="workspace-grid">{data.quizzes.map(q=><article className="item-card" key={q.id}><div className="item-card-top"><BookOpen size={18}/>{rowActions("quizzes",q.id)}</div><span className="pill">{q.format==="essay"?"ESSAY EXAMINATION":"MULTIPLE CHOICE"}</span><h3>{q.title}</h3><p>{q.course||"General practice"} · {q.questions.length} {q.questions.length===1?"question":"questions"} · {q.questions.reduce((sum,item)=>sum+(item.marks??1),0)} marks</p><button className="button button-secondary" onClick={()=>setActiveQuiz(q.id)}>Sit the paper <ArrowRight size={14}/></button></article>)}</div>:<Empty title="Make an examination for yourself." detail="Upload a chapter PDF and pick multiple choice or essay, or write a question by hand." />}<Modal title="Create a practice quiz" open={modal==="quiz"} close={()=>setModal("")}><form className="workflow-form" onSubmit={e=>submit(e,"quiz")}><p className="form-intro">Choose the examination style, then write your question.</p><Field label="Examination style"><select name="format" defaultValue="multiple-choice"><option value="multiple-choice">Multiple choice</option><option value="essay">Essay</option></select></Field><Field label="Quiz title"><input name="title" required placeholder="e.g. Cell structure check-in"/></Field><Field label="Course"><input name="course" list="course-options" placeholder="Optional course"/><datalist id="course-options">{courses.map(c=><option key={c.id} value={c.name}/>)}</datalist></Field><Field label="Question"><textarea name="prompt" required rows={3} placeholder="What do you want to test yourself on?"/></Field><p className="form-footnote">Multiple choice: fill choices A–D below. Essay: fill the model answer and marks instead.</p><Field label="Answer choice A"><input name="a" placeholder="First possible answer"/></Field><Field label="Answer choice B"><input name="b" placeholder="Second possible answer"/></Field><Field label="Answer choice C (optional)"><input name="c" placeholder="Another possible answer"/></Field><Field label="Answer choice D (optional)"><input name="d" placeholder="Another possible answer"/></Field><Field label="Correct answer"><select name="answer"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></Field><Field label="Essay model answer / marking guide"><textarea name="modelAnswer" rows={4} placeholder="Key points an examiner would award marks for"/></Field><Field label="Essay marks"><input name="marks" type="number" min="1" max="25" defaultValue="10"/></Field><button className="button button-primary">Save my quiz</button></form></Modal><Modal title="Make an examination from a PDF" open={modal==="pdf"} close={()=>setModal("")}><PdfStudySet courses={courses.map(item=>item.name)} onSaveTextbook={saveTextbook} onSave={(deck,quiz)=>{act(d=>({...d,decks:[deck,...d.decks],quizzes:[quiz,...d.quizzes]}));setNotice(`Saved “${quiz.title}” (${quiz.format==="essay"?"essay":"multiple choice"}) and its flashcard deck.`);setModal("")}}/></Modal></WorkspaceLayout>;
 
   if(section==="assistant") return <WorkspaceLayout section={section} title={page.title} description={page.description} notice={notice} setNotice={setNotice}><StudyAssistant/></WorkspaceLayout>;
   if(section==="settings") return <WorkspaceLayout section={section} title={page.title} description={page.description} notice={notice} setNotice={setNotice}><div className="item-card"><h3>Your programme</h3><ProgrammeSelect /></div><MfaSettings/><div className="item-card"><h3>Your data on this device and account</h3><p>Group memberships, group messages, and shared attachments are stored in Supabase and available to group members. Courses, planner tasks, flashcards, quizzes, and resource-list details are stored in this browser under your account and do not sync to other devices or appear for another account on this browser. Academic results can be saved to your private Supabase account or kept in this browser.</p><p>Clearing browser-only data can’t be undone. It does not delete group content or academic records saved to your account. See the <Link href="/privacy">Privacy page</Link> for details and account deletion requests.</p><button className="button button-secondary danger-button" onClick={()=>{if(confirm("Delete the study data saved in this browser? This can’t be undone.")){clearWorkspace();setData(readWorkspace());setNotice("Your browser-only study data has been cleared.")}}}>Clear browser-only study data</button></div></WorkspaceLayout>;

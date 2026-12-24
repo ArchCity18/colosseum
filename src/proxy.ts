@@ -15,7 +15,10 @@ export async function proxy(request: NextRequest) {
   if (pathname === "/auth/callback") return NextResponse.next();
   // Health ping, robots, and sitemap must stay public and cheap:
   // no session lookup, no MFA gate.
-  if (pathname === "/api/ping" || pathname === "/robots.txt" || pathname === "/sitemap.xml") {
+  if (
+    pathname === "/api/ping" || pathname === "/robots.txt" || pathname === "/sitemap.xml" ||
+    pathname === "/sw.js" || pathname === "/offline.html" || pathname === "/manifest.webmanifest"
+  ) {
     return NextResponse.next();
   }
   const isPublic = isPublicPath(pathname);
@@ -88,5 +91,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|sw.js|offline.html|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml)$).*)"],
 };

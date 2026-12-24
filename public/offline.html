@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Offline — Colosseum</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #0a0f0c; color: #f2f5f2; display: grid; place-items: center; min-height: 100dvh; padding: 24px; box-sizing: border-box; }
+  main { max-width: 440px; text-align: center; }
+  h1 { font-size: 28px; margin: 16px 0 8px; }
+  p { color: #a8beaf; line-height: 1.55; margin: 0 0 20px; }
+  nav { display: grid; gap: 10px; }
+  a { display: block; padding: 13px 16px; border: 1px solid rgba(211,162,79,.55); border-radius: 12px; color: #f2f5f2; text-decoration: none; font-weight: 600; }
+  a:hover, a:focus { background: rgba(211,162,79,.12); }
+  small { display: block; margin-top: 18px; color: #7d9184; line-height: 1.5; }
+</style>
+</head>
+<body>
+<main>
+  <svg width="72" height="72" viewBox="0 0 64 64" aria-hidden="true">
+    <rect width="64" height="64" rx="14" fill="#0a0f0c"/>
+    <g fill="none" stroke="#d3a24f" stroke-width="3">
+      <path d="M14 50V30a18 14 0 0 1 36 0v20"/>
+      <path d="M14 38h36"/>
+      <path d="M22 50V38a4 5 0 0 1 8 0v12"/>
+      <path d="M36 50V38a4 5 0 0 1 8 0v12"/>
+    </g>
+    <path d="M10 54h44" stroke="#57a773" stroke-width="3" stroke-linecap="round"/>
+  </svg>
+  <h1>You're offline</h1>
+  <p>This page needs a connection, but your study material on this device still works. Pick up where you left off:</p>
+  <nav>
+    <a href="/flashcards">Review flashcards</a>
+    <a href="/quizzes">Sit a quiz</a>
+    <a href="/textbook">Read a textbook chapter</a>
+    <a href="/courses">Open your courses</a>
+  </nav>
+  <small>Decks, quizzes, chapters and documents you made available offline are stored on this device only. Generation, the assistant, uploads and study groups return when you're back online.</small>
+</main>
+</body>
+</html>
