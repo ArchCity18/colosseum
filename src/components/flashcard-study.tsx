@@ -37,10 +37,13 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
   const [seenAnswers, setSeenAnswers] = useState<Record<string, boolean>>({});
   const calibrationEntries: CalibrationEntry[] = Object.entries(confidence).flatMap(([id, value]) => ratings[id] ? [{ confidence: value, correct: ratings[id] !== "again" }] : []);
   const animationTimer = useRef<number | null>(null);
-  const queueCards = useMemo(() => queueIds.flatMap((id) => {
-    const card = deck.cards.find((item) => item.id === id);
-    return card ? [card] : [];
-  }), [deck.cards, queueIds]);
+  const queueCards = useMemo(() => {
+    const byId = new Map(deck.cards.map((item) => [item.id, item]));
+    return queueIds.flatMap((id) => {
+      const card = byId.get(id);
+      return card ? [card] : [];
+    });
+  }, [deck.cards, queueIds]);
   const card = queueCards[cardIndex] ?? null;
   const ratedCount = Object.keys(ratings).length;
   const rememberedCount = Object.values(ratings).filter((rating) => rating !== "again").length;
@@ -120,10 +123,17 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
     }
   }
 
-  const nearestDue = useMemo(() => deck.cards
-    .map((item) => item.review?.nextReviewAt)
-    .filter((value): value is string => Boolean(value))
-    .sort((left, right) => new Date(left).getTime() - new Date(right).getTime())[0], [deck.cards]);
+  const nearestDue = useMemo(() => {
+    let nearest: string | undefined;
+    let nearestTime = Infinity;
+    for (const item of deck.cards) {
+      const value = item.review?.nextReviewAt;
+      if (!value) continue;
+      const time = new Date(value).getTime();
+      if (time < nearestTime) { nearestTime = time; nearest = value; }
+    }
+    return nearest;
+  }, [deck.cards]);
 
   if (deck.cards.length === 0) {
     return <div className="flashcard-study-empty"><BookOpen size={20}/><h3>This deck has no cards yet.</h3><p>Add a card to start a study session.</p><button className="button button-secondary" onClick={onClose}>Back to decks</button></div>;

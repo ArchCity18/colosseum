@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
 import { ArrowRight, BookOpen, BookOpenText, CalendarDays, ChartNoAxesCombined, Check, CircleHelp, FileText, FolderOpen, Layers3, Plus, Settings2, Sparkles, Trash2, UsersRound, X } from "lucide-react";
 import { DEFAULT_ACADEMIC_SETTINGS } from "@/lib/academic";
@@ -16,7 +16,22 @@ const StudyAssistant = dynamic(() => import("@/components/study-assistant").then
 const PdfStudySet = dynamic(() => import("@/components/pdf-study-set").then((m) => m.PdfStudySet));
 const MfaSettings = dynamic(() => import("@/components/mfa-settings").then((m) => m.MfaSettings));
 const ProgrammeSelect = dynamic(() => import("@/components/programme-select").then((m) => m.ProgrammeSelect));
-const FlashcardStudy = dynamic(() => import("@/components/flashcard-study").then((m) => m.FlashcardStudy));
+// Shared loader so the study chunk can be prefetched before the click
+// (hover/focus/touch on a deck, or idle time on the flashcards page).
+// Without it, opening a deck waited on the chunk download and suspended
+// the whole page to the root "Loading Colosseum…" fallback.
+const loadFlashcardStudy = () => import("@/components/flashcard-study").then((m) => m.FlashcardStudy);
+let flashcardStudyPrefetched = false;
+function prefetchFlashcardStudy() {
+  if (flashcardStudyPrefetched) return;
+  flashcardStudyPrefetched = true;
+  void loadFlashcardStudy();
+}
+// No `loading` fallback here: with one, React batches the reveal and
+// the card appeared ~300ms after its code was ready (measured). The
+// deck opens inside a transition instead, keeping the deck list on
+// screen until the study session is ready to show.
+const FlashcardStudy = dynamic(loadFlashcardStudy);
 const TextbookReader = dynamic(() => import("@/components/textbook-reader").then((m) => m.SavedTextbookReader));
 const ExamQuiz = dynamic(() => import("@/components/exam-quiz").then((m) => m.ExamQuiz));
 const CourseLibrary = dynamic(() => import("@/components/course-library").then((m) => m.CourseLibrary));
@@ -53,7 +68,20 @@ const sectionIcons: Record<Section, typeof UsersRound> = {
 export function WorkspaceSection({section, groupId}:{section:Section;groupId?:string}) {
   const [data,setData]=useState<WorkspaceData>({chats:[],groups:[],tasks:[],courses:[],resources:[],decks:[],quizzes:[],results:[],textbooks:[]});
   const [modal,setModal]=useState(""); const [notice,setNotice]=useState(""); const [activeQuiz,setActiveQuiz]=useState<string|null>(null); const [activeTextbook,setActiveTextbook]=useState<string|null>(null); const [addCardDeckId,setAddCardDeckId]=useState<string|null>(null); const [mixedQuiz,setMixedQuiz]=useState<LocalQuiz|null>(null);
+  const [openingDeckId,setOpeningDeckId]=useState<string|null>(null); const [,startDeckTransition]=useTransition();
+  const openDeck=(deckId:string)=>{prefetchFlashcardStudy();setOpeningDeckId(deckId);startDeckTransition(()=>{setModal(`review:${deckId}`);setOpeningDeckId(null)})};
   useEffect(()=>{const sync=()=>setData(readWorkspace());sync();window.addEventListener("colosseum:workspace",sync);window.addEventListener("storage",sync);return()=>{window.removeEventListener("colosseum:workspace",sync);window.removeEventListener("storage",sync)}},[]);
+  // On the flashcards page, opening a deck is the primary action: fetch
+  // its chunk in idle time so the click itself never waits on it.
+  useEffect(()=>{
+    if(section!=="flashcards")return;
+    if(typeof window.requestIdleCallback==="function"){const id=window.requestIdleCallback(()=>prefetchFlashcardStudy(),{timeout:2000});return()=>window.cancelIdleCallback(id)}
+    const id=window.setTimeout(prefetchFlashcardStudy,300);return()=>window.clearTimeout(id);
+  },[section]);
+  const deckStats=useMemo(()=>new Map(data.decks.map(deck=>[deck.id,{
+    due:deck.cards.filter(card=>!card.review?.nextReviewAt||new Date(card.review.nextReviewAt).getTime()<=Date.now()).length,
+    reviews:deck.cards.reduce((total,card)=>total+(card.review?.history.length??0),0),
+  }])),[data.decks]);
   const page=metadata[section]; const group=groupId?data.groups.find(x=>x.id===groupId):null;
   const act=(fn:(next:WorkspaceData)=>WorkspaceData)=>{const result=persistWorkspace(fn(readWorkspace()));setData(result.data);if(!result.ok||result.dropped)setNotice("Couldn’t save everything in this browser — storage may be full or an entry was too long. Shorten it or free space, then try again.");return result.ok&&!result.dropped};
   const saveTextbook=(textbook:LocalTextbook):boolean=>{const next={...readWorkspace(),textbooks:[textbook,...(readWorkspace().textbooks??[])]};const ok=writeWorkspace(next);if(ok){setData(next);setNotice(`Saved “${textbook.title}” to Textbook.`)}return ok};
@@ -124,13 +152,14 @@ export function WorkspaceSection({section, groupId}:{section:Section;groupId?:st
     {modal.startsWith("review:") ? (()=>{const deck=data.decks.find(item=>item.id===modal.slice(7));return deck?<Modal title={`Study · ${deck.title}`} open close={()=>setModal("")}><FlashcardStudy deck={deck} onDeckChange={updateDeck} onClose={()=>setModal("")}/></Modal>:null})() : <>
       <div className="workspace-toolbar">{button("Create flashcard deck",()=>setModal("deck"))}<button className="button button-secondary" onClick={()=>setModal("pdf")}>Make flashcards + quiz from PDF</button></div>
       {data.decks.length ? <div className="workspace-grid">{data.decks.map(deck=>{
-        const due=deck.cards.filter(card=>!card.review?.nextReviewAt||new Date(card.review.nextReviewAt).getTime()<=Date.now()).length;
+        const stats=deckStats.get(deck.id)??{due:0,reviews:0};
+        const due=stats.due;
         return <article className="item-card flashcard-deck-card" key={deck.id}>
           <div className="item-card-top"><Layers3 size={18}/>{rowActions("decks",deck.id)}</div>
           <h3>{deck.title}</h3>
           <p>{deck.course||"Personal deck"} · {deck.cards.length} {deck.cards.length===1?"card":"cards"}</p>
-          <div className="flashcard-deck-progress"><span>{due ? `${due} ready to review` : "You’re up to date"}</span><span>{deck.cards.reduce((total,card)=>total+(card.review?.history.length??0),0)} reviews</span></div>
-          <div className="flashcard-deck-actions"><button className="button button-secondary" onClick={()=>setModal(`review:${deck.id}`)}>{due ? "Review this deck" : "Open this deck"}<ArrowRight size={14}/></button><button className="button button-secondary" onClick={()=>{setAddCardDeckId(deck.id);setModal("add-card")}}>Add card</button></div>
+          <div className="flashcard-deck-progress"><span>{due ? `${due} ready to review` : "You’re up to date"}</span><span>{stats.reviews} reviews</span></div>
+          <div className="flashcard-deck-actions"><button className="button button-secondary" onMouseEnter={prefetchFlashcardStudy} onFocus={prefetchFlashcardStudy} onTouchStart={prefetchFlashcardStudy} onClick={()=>openDeck(deck.id)} disabled={openingDeckId===deck.id}>{openingDeckId===deck.id ? "Opening…" : due ? "Review this deck" : "Open this deck"}<ArrowRight size={14}/></button><button className="button button-secondary" onClick={()=>{setAddCardDeckId(deck.id);setModal("add-card")}}>Add card</button></div>
         </article>;
       })}</div> : <Empty title="Make a deck for something you’re learning." detail="Add a prompt and answer, then use the deck to quiz yourself whenever you have a few minutes." />}
     </>}

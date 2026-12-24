@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { highlightCode, languageLabel, parseCodeSegments } from "@/lib/code-text";
 import { parseInlineFormatting, parseMarkdownBlocks } from "@/lib/markdown-text";
@@ -68,10 +68,11 @@ export function CodePanel({ language, code }: { language: string; code: string }
   );
 }
 
-function InlineText({ text }: { text: string }) {
+const InlineText = memo(function InlineText({ text }: { text: string }) {
+  const parts = useMemo(() => parseInlineFormatting(text), [text]);
   return (
     <>
-      {parseInlineFormatting(text).map((part, index) => {
+      {parts.map((part, index) => {
         if (part.code) return <code className="inline-code" key={index}>{part.text}</code>;
         let node: React.ReactNode = part.text;
         if (part.italic) node = <em>{node}</em>;
@@ -88,7 +89,7 @@ function InlineText({ text }: { text: string }) {
       })}
     </>
   );
-}
+});
 
 /**
  * Safe markdown blocks (headings, tables, lists, rules, paragraphs).
@@ -163,7 +164,10 @@ function MarkdownBlocks({ text }: { text: string }) {
  * Renders study text with fenced code blocks as IDE panels, safe
  * markdown (headings/tables/lists/bold/italic) and inline `code` chips.
  */
-export function RichText({ text, className }: { text: string; className?: string }) {
+// Memoised: flipping a card or tapping a confidence option re-renders
+// the study session, and unchanged card text should not re-tokenize
+// markdown/code or rebuild its DOM subtree.
+export const RichText = memo(function RichText({ text, className }: { text: string; className?: string }) {
   const segments = useMemo(() => parseCodeSegments(text ?? ""), [text]);
   return (
     <span className={`rich-text${className ? ` ${className}` : ""}`}>
@@ -176,4 +180,4 @@ export function RichText({ text, className }: { text: string; className?: string
       )}
     </span>
   );
-}
+});
