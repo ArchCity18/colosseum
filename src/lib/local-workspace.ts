@@ -255,11 +255,47 @@ const programmeSchema = z.object({
   customLabel: z.string().trim().max(120).optional(),
 });
 
+const documentMetaSchema = z.object({
+  path: z.string().min(1).max(500), course: z.string().max(200),
+  displayName: z.string().max(200).optional(),
+});
+const confidenceLogSchema = z.object({
+  confidence: z.enum(["guessing", "fairly-sure", "certain"]),
+  correct: z.boolean(), at: dateField,
+});
+
+/**
+ * Validation results memoised by item identity. Workspace data is treated
+ * as immutable everywhere (updates spread/map into new objects), so an
+ * unchanged item object never needs re-validating. Without this, rating
+ * one flashcard re-ran zod over every deck, quiz, textbook chapter and
+ * chat in the workspace — the main cost of moving to the next card.
+ * WeakMap keys let replaced items be garbage-collected.
+ */
+const validatedItems = new WeakMap<object, Map<z.ZodType<unknown>, unknown>>();
+
 function validItems<T>(value: unknown, schema: z.ZodType<T>): T[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
+    if (item && typeof item === "object") {
+      const hit = validatedItems.get(item)?.get(schema as z.ZodType<unknown>);
+      if (hit !== undefined) return [hit as T];
+    }
     const parsed = schema.safeParse(item);
-    return parsed.success ? [parsed.data] : [];
+    if (!parsed.success) return [];
+    if (item && typeof item === "object") {
+      let bySchema = validatedItems.get(item);
+      if (!bySchema) { bySchema = new Map(); validatedItems.set(item, bySchema); }
+      bySchema.set(schema as z.ZodType<unknown>, parsed.data);
+      // The parsed output is what callers hold and hand back on the next
+      // write, so register it as already-validated too.
+      if (parsed.data && typeof parsed.data === "object") {
+        let outBySchema = validatedItems.get(parsed.data);
+        if (!outBySchema) { outBySchema = new Map(); validatedItems.set(parsed.data, outBySchema); }
+        outBySchema.set(schema as z.ZodType<unknown>, parsed.data);
+      }
+    }
+    return [parsed.data];
   });
 }
 
@@ -290,16 +326,10 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
     programme: programme.success
       ? { id: programme.data.id as ProgrammeSelection["id"], customLabel: programme.data.customLabel }
       : undefined,
-    documentMeta: validItems(raw.documentMeta, z.object({
-      path: z.string().min(1).max(500), course: z.string().max(200),
-      displayName: z.string().max(200).optional(),
-    })).slice(-500),
+    documentMeta: validItems(raw.documentMeta, documentMetaSchema).slice(-500),
     assistantHistoryCollapsed: parseHistoryCollapsed(raw.assistantHistoryCollapsed),
     assistantStudyMode: parseAssistantStudyMode(raw.assistantStudyMode),
-    confidenceLog: validItems(raw.confidenceLog, z.object({
-      confidence: z.enum(["guessing", "fairly-sure", "certain"]),
-      correct: z.boolean(), at: dateField,
-    })).slice(-500),
+    confidenceLog: validItems(raw.confidenceLog, confidenceLogSchema).slice(-500),
   };
 }
 
@@ -323,6 +353,7 @@ export function activeWorkspaceUserId(): string | null {
 export function setActiveWorkspaceUser(userId: string | null) {
   if (typeof window === "undefined") return;
   const current = activeWorkspaceUserId();
+  if (current !== userId) workspaceCache = null;
   if (userId && /^[A-Za-z0-9_-]{1,128}$/.test(userId)) {
     window.localStorage.setItem(OWNER_KEY, userId);
   } else {
@@ -331,12 +362,30 @@ export function setActiveWorkspaceUser(userId: string | null) {
   if (current !== userId) window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
 }
 
+/**
+ * Last parsed workspace, keyed by owner + the exact stored string.
+ * readWorkspace() is called on every workspace event and inside most
+ * update helpers; with a multi-megabyte workspace each call used to
+ * JSON.parse and zod-validate everything again (rating one flashcard
+ * paid that three times). The stored string is the cache key, so an
+ * external change (another tab, clear, account switch) still re-parses.
+ * Callers must treat the returned data as immutable — updates already
+ * spread/map into new objects throughout the app.
+ */
+let workspaceCache: { userId: string; raw: string; data: WorkspaceData } | null = null;
+
 export function readWorkspace(): WorkspaceData {
   if (typeof window === "undefined") return emptyWorkspace();
   const userId = activeWorkspaceUserId();
   if (!userId) return emptyWorkspace();
   try {
-    return parseWorkspaceData(JSON.parse(window.localStorage.getItem(storageKeyFor(userId)) || "{}"));
+    const raw = window.localStorage.getItem(storageKeyFor(userId)) || "{}";
+    if (workspaceCache && workspaceCache.userId === userId && workspaceCache.raw === raw) {
+      return workspaceCache.data;
+    }
+    const data = parseWorkspaceData(JSON.parse(raw));
+    workspaceCache = { userId, raw, data };
+    return data;
   } catch {
     return emptyWorkspace();
   }
@@ -347,11 +396,16 @@ export function writeWorkspace(data: WorkspaceData): boolean {
   if (typeof window === "undefined") return false;
   const userId = activeWorkspaceUserId();
   if (!userId) return false;
+  const parsed = parseWorkspaceData(data);
+  const raw = JSON.stringify(parsed);
   try {
-    window.localStorage.setItem(storageKeyFor(userId), JSON.stringify(parseWorkspaceData(data)));
+    window.localStorage.setItem(storageKeyFor(userId), raw);
   } catch {
     return false;
   }
+  // Prime the cache before dispatching, so listeners re-reading the
+  // workspace get this exact object instead of re-parsing storage.
+  workspaceCache = { userId, raw, data: parsed };
   window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
   return true;
 }
@@ -361,11 +415,17 @@ export function writeWorkspace(data: WorkspaceData): boolean {
 export function persistWorkspace(data: WorkspaceData): { ok: boolean; data: WorkspaceData; dropped: boolean } {
   const parsed = parseWorkspaceData(data);
   const count = (d: WorkspaceData) => [d.chats,d.groups,d.tasks,d.courses,d.resources,d.decks,d.quizzes,d.results,d.textbooks ?? [],d.documentMeta ?? []].reduce((n,a)=>n+a.length,0);
-  const dropped = count(parsed) < count(data) || JSON.stringify(parsed).length < JSON.stringify(data).length - 2 && count(parsed) !== count(data);
-  if (typeof window === "undefined" || !activeWorkspaceUserId()) return { ok: false, data: parsed, dropped };
+  const raw = JSON.stringify(parsed);
+  // Same dropped rule as before, but only stringify the (potentially
+  // multi-megabyte) input in the rare branch that needs its length.
+  const dropped = count(parsed) < count(data)
+    || (count(parsed) > count(data) && raw.length < JSON.stringify(data).length - 2);
+  const userId = typeof window === "undefined" ? null : activeWorkspaceUserId();
+  if (!userId) return { ok: false, data: parsed, dropped };
   try {
-    window.localStorage.setItem(storageKeyFor(activeWorkspaceUserId()!), JSON.stringify(parsed));
+    window.localStorage.setItem(storageKeyFor(userId), raw);
   } catch { return { ok: false, data: parsed, dropped }; }
+  workspaceCache = { userId, raw, data: parsed };
   window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
   return { ok: true, data: parsed, dropped };
 }
@@ -373,6 +433,7 @@ export function persistWorkspace(data: WorkspaceData): { ok: boolean; data: Work
 /** Clear the current account's browser workspace and any legacy unscoped data. */
 export function clearWorkspace() {
   if (typeof window === "undefined") return;
+  workspaceCache = null;
   const userId = activeWorkspaceUserId();
   if (userId) window.localStorage.removeItem(storageKeyFor(userId));
   window.localStorage.removeItem(LEGACY_KEY);
