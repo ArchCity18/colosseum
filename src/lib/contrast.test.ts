@@ -14,8 +14,8 @@ import test from "node:test";
 
 const CSS_ORDER = [
   "globals.css", "sections.css", "welcome.css", "group-chat.css", "admin.css",
-  "academic-intelligence.css", "privacy.css", "mobile-responsive.css",
-  "design.css", "modern.css",
+  "academic-intelligence.css", "privacy.css",
+  "design.css", "modern.css", "offline.css", "mobile-responsive.css",
 ];
 
 function readCss(name: string): string {
