@@ -1,0 +1,211 @@
+/**
+ * Pure helpers for self-serve account export and deletion.
+ *
+ * Kept free of Supabase/Next imports so the confirmation rule, the
+ * recent-auth window, the export shape and the storage-path ownership
+ * rules can be unit-tested directly (src/lib/account-data.test.ts).
+ * The API route (src/app/api/account/route.ts) is the only caller that
+ * touches the database; the SQL half lives in
+ * supabase/migrations/0020_account_deletion.sql.
+ */
+
+export const ACCOUNT_EXPORT_FORMAT = "colosseum-account-export";
+export const ACCOUNT_EXPORT_VERSION = 1;
+
+/** Private buckets that can hold a user's files (migrations 0001/0002). */
+export const TEXTBOOK_BUCKET = "colosseum-textbooks";
+export const GROUP_RESOURCE_BUCKET = "colosseum-resources";
+
+/**
+ * Deletion needs a sign-in no older than this. A long-lived, silently
+ * refreshed session (the normal state for a returning student) is not
+ * enough proof of identity for an irreversible action, so the API asks
+ * the user to sign out and back in first.
+ */
+export const RECENT_AUTH_WINDOW_MS = 30 * 60 * 1000;
+
+/** Fallback typed confirmation for accounts without an email address. */
+export const DELETE_CONFIRMATION_PHRASE = "DELETE MY ACCOUNT";
+
+/**
+ * What the user must type to delete: their own account email when they
+ * have one (harder to type by accident, and it proves they know which
+ * account they are deleting), otherwise a fixed phrase.
+ */
+export function expectedDeleteConfirmation(email: string | null | undefined): string {
+  const trimmed = email?.trim();
+  return trimmed ? trimmed : DELETE_CONFIRMATION_PHRASE;
+}
+
+export function isDeleteConfirmed(
+  typed: unknown,
+  email: string | null | undefined,
+): boolean {
+  if (typeof typed !== "string") return false;
+  return typed.trim().toLowerCase() === expectedDeleteConfirmation(email).toLowerCase();
+}
+
+export type AmrEntry = { method?: unknown; timestamp?: unknown };
+
+/**
+ * Newest authentication timestamp we can prove, in epoch milliseconds.
+ *
+ * Sources, newest wins:
+ * - JWT `amr` entries ({ method, timestamp } in seconds). GoTrue stamps
+ *   password/OAuth sign-in and MFA verification here; a silent token
+ *   refresh does not move them, which is exactly what we want.
+ * - `last_sign_in_at` from the auth user record.
+ *
+ * String-form amr (RFC 8176, no timestamps) contributes nothing.
+ * Returns null when nothing usable is present — callers must treat
+ * that as "not recent", never as "recent enough".
+ */
+export function latestAuthTimestampMs(input: {
+  amr?: unknown;
+  lastSignInAt?: string | null;
+}): number | null {
+  let latest: number | null = null;
+  if (Array.isArray(input.amr)) {
+    for (const entry of input.amr as AmrEntry[]) {
+      const seconds = typeof entry?.timestamp === "number" ? entry.timestamp : NaN;
+      if (Number.isFinite(seconds) && seconds > 0) {
+        latest = Math.max(latest ?? 0, seconds * 1000);
+      }
+    }
+  }
+  if (input.lastSignInAt) {
+    const parsed = Date.parse(input.lastSignInAt);
+    if (Number.isFinite(parsed)) latest = Math.max(latest ?? 0, parsed);
+  }
+  return latest;
+}
+
+export function hasRecentAuth(
+  input: { amr?: unknown; lastSignInAt?: string | null },
+  nowMs: number,
+  windowMs: number = RECENT_AUTH_WINDOW_MS,
+): boolean {
+  const latest = latestAuthTimestampMs(input);
+  if (latest === null) return false;
+  // Small clock-skew allowance: a timestamp slightly in the future is a
+  // fresh sign-in, not a stale one.
+  return nowMs - latest <= windowMs && latest - nowMs <= 5 * 60 * 1000;
+}
+
+/**
+ * Storage path ownership, mirroring the RLS policies:
+ * - textbooks live under `<user-id>/...` (migration 0002)
+ * - group resources/attachments live under `<group-id>/<user-id>/...`
+ *   (migration 0001, tightened for attachments in 0004)
+ *
+ * The API re-checks every path it is about to export or delete against
+ * this, so a bug in enumeration can never widen deletion to another
+ * student's files. The one deliberate exception — clearing a
+ * sole-member owned group's whole folder — is handled separately in
+ * the route and never goes through this predicate.
+ */
+export function isOwnStoragePath(bucket: string, path: string, userId: string): boolean {
+  if (!userId || !path || path.includes("..")) return false;
+  const segments = path.split("/");
+  if (bucket === TEXTBOOK_BUCKET) return segments[0] === userId && segments.length > 1;
+  if (bucket === GROUP_RESOURCE_BUCKET) return segments[1] === userId && segments.length > 2;
+  return false;
+}
+
+/** Supabase leaves these behind for otherwise-empty folders. */
+export function isPlaceholderPath(path: string): boolean {
+  return path.endsWith("/.emptyFolderPlaceholder") || path === ".emptyFolderPlaceholder";
+}
+
+export type StorageObjectRef = {
+  bucket: string;
+  path: string;
+  sizeBytes: number | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
+/** Dedupe by bucket+path, drop placeholders, sort for stable output. */
+export function normalizeStorageObjects(objects: StorageObjectRef[]): StorageObjectRef[] {
+  const seen = new Map<string, StorageObjectRef>();
+  for (const object of objects) {
+    if (!object.path || isPlaceholderPath(object.path)) continue;
+    const key = `${object.bucket}\n${object.path}`;
+    if (!seen.has(key)) seen.set(key, object);
+  }
+  return [...seen.values()].sort((a, b) =>
+    a.bucket === b.bucket ? a.path.localeCompare(b.path) : a.bucket.localeCompare(b.bucket),
+  );
+}
+
+export function chunk<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    chunks.push(items.slice(index, index + size));
+  }
+  return chunks;
+}
+
+export type AccountExportInput = {
+  exportedAt: string;
+  account: {
+    id: string;
+    email: string | null;
+    displayName: string | null;
+    createdAt: string | null;
+    lastSignInAt: string | null;
+    signInProviders: string[];
+  };
+  workspaceSections: Array<{
+    section: string;
+    data: unknown;
+    revision: number;
+    updatedAt: string | null;
+  }>;
+  academicRecords: {
+    terms: unknown[];
+    goals: unknown[];
+  };
+  documents: StorageObjectRef[];
+  groupMemberships: Array<{
+    groupId: string;
+    groupName: string | null;
+    role: string;
+    joinedAt: string | null;
+    isCreator: boolean;
+  }>;
+  warnings?: string[];
+};
+
+/**
+ * The export document. Deliberately explicit about what it does NOT
+ * contain (file contents, other members' data, credentials) so nobody
+ * mistakes the JSON for a complete backup of their PDFs.
+ */
+export function buildAccountExport(input: AccountExportInput) {
+  return {
+    format: ACCOUNT_EXPORT_FORMAT,
+    version: ACCOUNT_EXPORT_VERSION,
+    exportedAt: input.exportedAt,
+    account: input.account,
+    workspaceSections: input.workspaceSections,
+    academicRecords: input.academicRecords,
+    documents: normalizeStorageObjects(input.documents).map((document) => ({
+      bucket: document.bucket,
+      path: document.path,
+      name: document.path.split("/").pop() ?? document.path,
+      sizeBytes: document.sizeBytes,
+      createdAt: document.createdAt,
+      updatedAt: document.updatedAt,
+    })),
+    groupMemberships: input.groupMemberships,
+    notes: [
+      "documents lists your stored files (name, path, size); it does not embed the file contents. Download PDFs you want to keep from your library before deleting your account.",
+      "Group message history and other members' content are not included; this export covers your account, your synced study workspace, your saved academic records, your stored-file list and your group memberships.",
+      "Passwords and sign-in secrets are never exported.",
+    ],
+    ...(input.warnings?.length ? { warnings: input.warnings } : {}),
+  };
+}
+
+export type AccountExport = ReturnType<typeof buildAccountExport>;

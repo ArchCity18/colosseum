@@ -9,7 +9,7 @@ import {
   runCouncil,
   type CouncilDeps,
 } from "@/lib/council";
-import type { AiLimitResult } from "@/lib/ai-rate-limit";
+import type { AiUnitsResult } from "@/lib/ai-rate-limit";
 
 const messages = [{ role: "user" as const, content: "Explain recursion" }];
 
@@ -31,7 +31,8 @@ type DepsOverrides = Partial<CouncilDeps> & {
 
 function makeDeps(overrides: DepsOverrides = {}): CouncilDeps & { consumed: () => number } {
   let credits = 0;
-  const { judge, ...rest } = overrides;
+  const { refundCredits: refundOverride, ...restOverrides } = overrides;
+  const { judge, ...rest } = restOverrides;
   const deps: CouncilDeps = {
     askGemini: async () => "Gemini answer",
     askGptOss: async () => "GPT-OSS answer",
@@ -41,10 +42,14 @@ function makeDeps(overrides: DepsOverrides = {}): CouncilDeps & { consumed: () =
       { id: "gemini", label: "Gemini", call: async () => judgeJson({ verdict: "Gemini-judged verdict" }) },
       { id: "gpt-oss", label: "GPT-OSS (Groq)", call: async () => judgeJson({ verdict: "Groq-judged verdict" }) },
     ],
-    consumeCredit: async (): Promise<AiLimitResult> => {
-      credits += 1;
-      return "allowed";
+    consumeCredits: async (units: number): Promise<AiUnitsResult> => {
+      credits += units;
+      return { result: "allowed", reservationId: "reservation-1", charged: units, staged: false };
     },
+    refundCredits: refundOverride ?? (async (units: number) => {
+      credits -= units;
+      return units;
+    }),
     messages,
     systemInstruction: "Be a tutor.",
     ...rest,
@@ -152,7 +157,7 @@ test("member and substitute both down: single answer, 1 credit, reasons shown", 
   assert.equal(deps.consumed(), 1);
 });
 
-test("all members failing is an error outcome, charged only the gate", async () => {
+test("all members failing is an error outcome, refunded down to the gate", async () => {
   const deps = makeDeps({
     askGemini: async () => { throw new Error("down"); },
     askGptOss: async () => { throw new Error("down"); },
@@ -166,21 +171,25 @@ test("all members failing is an error outcome, charged only the gate", async () 
 test("gate limited/unavailable refuses before any generation", async () => {
   let generated = 0;
   const limited = makeDeps({
-    consumeCredit: async () => "limited",
+    consumeCredits: async () => ({ result: "limited", reservationId: null, charged: 0, staged: false }),
     askGemini: async () => { generated += 1; return "x"; },
   });
   assert.equal((await runCouncil(limited)).kind, "limited");
-  const unavailable = makeDeps({ consumeCredit: async () => "unavailable" });
+  const unavailable = makeDeps({
+    consumeCredits: async () => ({ result: "unavailable", reservationId: null, charged: 0, staged: false }),
+  });
   assert.equal((await runCouncil(unavailable)).kind, "unavailable");
   assert.equal(generated, 0);
 });
 
-test("insufficient credits for verdict: both answers, no fabricated verdict", async () => {
+test("staged fallback top-up refused: both answers, no fabricated verdict", async () => {
   let calls = 0;
   const deps = makeDeps({
-    consumeCredit: async (): Promise<AiLimitResult> => {
+    consumeCredits: async (): Promise<AiUnitsResult> => {
       calls += 1;
-      return calls === 1 ? "allowed" : "limited";
+      return calls === 1
+        ? { result: "allowed", reservationId: null, charged: 1, staged: true }
+        : { result: "limited", reservationId: null, charged: 0, staged: true };
     },
   });
   const outcome = await runCouncil(deps);
@@ -268,4 +277,18 @@ test("council chip shows the 3-credit council price in both states", () => {
   assert.equal(councilChipLabel(true), "AI Council on · 3 credits");
   assert.match(councilChipAriaLabel(false), /single answer costs 1 credit/);
   assert.match(councilChipAriaLabel(true), /3 credits per question/);
+});
+
+
+test("refund failure is reported honestly in creditsCharged", async () => {
+  const deps = makeDeps({
+    askGemini: async () => { throw httpError(429); },
+    askQwen: async () => { throw httpError(503); },
+    refundCredits: async () => 0,
+  });
+  const outcome = await runCouncil(deps);
+  assert.equal(outcome.kind, "ok");
+  if (outcome.kind !== "ok") return;
+  assert.equal(outcome.result.council.creditsCharged, 3, "no refund landed, no pretend price");
+  assert.match(outcome.result.council.incomplete ?? "", /charged 3 credits/);
 });

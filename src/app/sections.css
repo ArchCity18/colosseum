@@ -276,6 +276,53 @@
   background: var(--danger-soft);
 }
 
+/* Account export / deletion (Settings) */
+.account-data-card .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.account-data-card .mfa-message {
+  margin-left: 0;
+}
+.account-delete-zone {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--danger-border);
+}
+.account-delete-zone p svg {
+  vertical-align: -2px;
+  color: var(--danger);
+}
+.account-delete-zone form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+}
+.account-delete-zone label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.account-delete-zone input {
+  width: min(100%, 360px);
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 14px;
+}
+.account-delete-zone input:focus {
+  outline: 2px solid var(--danger-border);
+  outline-offset: 1px;
+}
+.account-delete-zone > .button {
+  margin-top: 12px;
+}
+
 .item-list {
   background: var(--panel);
   border: 1px solid var(--line);

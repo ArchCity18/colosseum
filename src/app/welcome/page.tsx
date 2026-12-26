@@ -102,7 +102,7 @@ const faqs = [
   },
   {
     q: "How do I delete my account?",
-    a: "There is no self-serve delete button yet. Email us from your account address and we will delete your account manually. The help page has the details.",
+    a: "In Settings, under Export or delete your account. You can download a JSON copy of your data first, then delete permanently — a group you created passes to its oldest other admin or member. The help page has the details.",
   },
   {
     q: "Is it free?",

@@ -3,7 +3,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
 import { consumeAiRequest } from "@/lib/ai-rate-limit";
-import { isAllowedRequestOrigin } from "@/lib/app-origin";
+import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
+import { logServerEvent, reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
 import { buildStudySetPrompt, outputTokenBudget, resolveStudySetSize, type StudySetSize } from "@/lib/study-set-size";
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
@@ -91,14 +92,17 @@ function statusOf(error: unknown) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!isAllowedRequestOrigin(request)) {
+  if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
 
-  const supabase = await createClient();
+  const supabase = await createClient(request);
   if (!supabase) return NextResponse.json({ error: "Sign-in service is not configured." }, { status: 503 });
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData.user) return NextResponse.json({ error: "Please sign in again to create a study set." }, { status: 401 });
+  if (requestBearerNeedsMfa(request, authData.user)) {
+    return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
+  }
 
   const contentLength = Number(request.headers.get("content-length") || 0);
   if (contentLength > 8 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
@@ -128,7 +132,7 @@ export async function POST(request: NextRequest) {
 
   const { data: pdf, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
   if (downloadError || !pdf) {
-    console.error("Private textbook download failed", { name: downloadError?.name || "StorageError" });
+    void reportServerError("study_set.download_failed", downloadError, { route: "/api/study-set" });
     return NextResponse.json({ error: "Couldn’t read that saved PDF. Check that it still exists, then try again." }, { status: 404 });
   }
   if (pdf.size === 0 || pdf.size > maxPdfBytes) {
@@ -214,7 +218,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     const status = statusOf(error);
-    console.error("PDF study-set generation failed", { name: error instanceof Error ? error.name : "UnknownError", status });
+    void reportServerError("study_set.failed", error, { route: "/api/study-set", status });
     if (status === 429) return NextResponse.json({ error: "The assistant has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
     if (status === 503) return NextResponse.json({ error: "Gemini is busy right now. Please try again in a minute." }, { status: 503 });
     if (status === 504 || error instanceof Error && error.name === "TimeoutError") return NextResponse.json({ error: "This PDF took longer than expected. Try a shorter chapter or retry in a moment." }, { status: 504 });
@@ -224,7 +228,7 @@ export async function POST(request: NextRequest) {
       try {
         await ai.files.delete({ name: remoteFileName });
       } catch (error) {
-        console.warn("Temporary Gemini PDF cleanup failed", { status: statusOf(error) });
+        logServerEvent("warn", "study_set.cleanup_failed", { route: "/api/study-set", status: statusOf(error) }, error);
       }
     }
   }

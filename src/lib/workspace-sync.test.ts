@@ -3,17 +3,22 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { emptyWorkspace, type WorkspaceData } from "./local-workspace";
 import {
+  CURRENT_SYNC_SCHEMA_VERSION,
   WORKSPACE_SECTIONS,
   exceedsSectionLimit,
   isEmptySectionPayload,
   itemIdFor,
   joinWorkspace,
   mergeSection,
+  isNewerSyncVersion,
   mergeSectionMaps,
+  normalizePayload,
+  partitionSectionsByVersion,
   payloadsEqual,
   sectionChanged,
   splitWorkspace,
   stampChanges,
+  syncVersionOf,
   toSnapshotMap,
   type SectionMap,
   type SectionPayload,
@@ -394,7 +399,47 @@ test("public copy describes synced workspace, pinned PDFs stay per-device", () =
   }
   assert.match(surfaces.privacy, /syncs between devices/);
   assert.match(surfaces.privacy, /pin[\s\S]*offline reading[\s\S]*stay on the device/);
-  assert.match(surfaces.privacy, /Deleting your account also deletes your synced study workspace/);
+  assert.match(surfaces.privacy, /Deleting your account is permanent[\s\S]*deletes your profile, synced workspace/);
   assert.match(surfaces.help, /Deleting an item deletes it on your other/);
   assert.match(surfaces.settings, /Delete synced study workspace/);
+});
+
+
+test("sync schema version: legacy payloads are v1, malformed versions fall back", () => {
+  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 1);
+  assert.equal(syncVersionOf({ items: [] }), 1, "pre-versioning payload");
+  assert.equal(syncVersionOf({ schemaVersion: 3 }), 3);
+  assert.equal(syncVersionOf({ schemaVersion: 0 }), 1);
+  assert.equal(syncVersionOf({ schemaVersion: 1.5 }), 1);
+  assert.equal(syncVersionOf({ schemaVersion: "2" }), 1);
+  assert.equal(syncVersionOf(null), 1);
+  assert.equal(syncVersionOf(2), 2, "bare column value");
+  assert.equal(isNewerSyncVersion(2), true);
+  assert.equal(isNewerSyncVersion(1), false);
+});
+
+test("sync schema version: normalize preserves, merge upgrades older, keeps newer", () => {
+  const legacy = normalizePayload("decks", { items: [deck("d1", "Old")] });
+  assert.equal(legacy.schemaVersion, 1);
+  const newer = normalizePayload("decks", { schemaVersion: 2, items: [deck("d2", "New")] });
+  assert.equal(newer.schemaVersion, 2, "version survives normalisation for the provider check");
+  const merged = mergeSection("decks", { items: [deck("d1", "Old")] }, { items: [] });
+  assert.equal(merged.schemaVersion, CURRENT_SYNC_SCHEMA_VERSION);
+  // Pure merge preserves the newer claim; the provider is what
+  // refuses to merge/push such a section at all.
+  assert.equal(mergeSection("decks", merged, newer).schemaVersion, 2);
+  const value = mergeSection("programme", { value: "a" }, { schemaVersion: 5, value: "b" });
+  assert.equal(value.schemaVersion, 5);
+});
+
+test("sync schema version: newer sections partition read-only, rest writable", () => {
+  const { readOnly, writable } = partitionSectionsByVersion({
+    decks: CURRENT_SYNC_SCHEMA_VERSION + 1,
+    chats: 1,
+  });
+  assert.deepEqual(readOnly, ["decks"]);
+  assert.ok(writable.includes("chats"));
+  assert.ok(writable.includes("tasks"), "unknown version stays writable");
+  assert.equal(readOnly.length + writable.length, WORKSPACE_SECTIONS.length);
+  assert.deepEqual(partitionSectionsByVersion({}).readOnly, []);
 });

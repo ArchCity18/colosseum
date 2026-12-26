@@ -1,10 +1,45 @@
 import { createServerClient } from "@supabase/ssr";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import { parseAuthorizationHeader } from "../api-auth";
 
-export async function createClient() {
+/**
+ * Server Supabase client for pages and API routes.
+ *
+ * - No `request`, or a request without an `Authorization` header: the
+ *   existing cookie-session client (unchanged). Pages keep calling
+ *   `createClient()` with no argument.
+ * - A request with an `Authorization` header: a bearer client built with
+ *   @supabase/supabase-js carrying `Authorization: Bearer <token>` on every
+ *   Auth/PostgREST/Storage call, with no cookie persistence, no session
+ *   storage, and no token refresh. Cookies are not read at all.
+ * - A malformed/invalid bearer header still gets a bearer client, but with
+ *   a fixed invalid token, so `auth.getUser()` and RLS queries fail closed
+ *   (401) instead of silently falling back to any cookie session. The raw
+ *   header value is never forwarded.
+ *
+ * Routes must still call `auth.getUser()` to validate the credential; this
+ * factory only selects which credential the client presents.
+ */
+export async function createClient(request?: { headers: Headers }) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
+
+  const authorization = request?.headers.get("authorization") ?? null;
+  if (authorization !== null) {
+    const parsed = parseAuthorizationHeader(authorization);
+    const token = parsed.kind === "bearer" ? parsed.token : "invalid";
+    return createSupabaseClient(url, key, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    });
+  }
+
   const cookieStore = await cookies();
   return createServerClient(url, key, {
     cookies: {

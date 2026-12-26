@@ -19,6 +19,7 @@ import {
   writeWorkspace,
 } from "@/lib/local-workspace";
 import {
+  CURRENT_SYNC_SCHEMA_VERSION,
   WORKSPACE_SECTIONS,
   canonicalJson,
   exceedsSectionLimit,
@@ -27,10 +28,12 @@ import {
   joinWorkspace,
   mergeSection,
   normalizePayload,
+  partitionSectionsByVersion,
   payloadsEqual,
   sectionChanged,
   splitWorkspace,
   stampChanges,
+  syncVersionOf,
   toSnapshotMap,
   toSnapshotPayload,
   type SectionMap,
@@ -44,17 +47,24 @@ export type WorkspaceSyncStatus =
   | "synced"
   | "offline"
   | "error"
-  | "unavailable";
+  | "unavailable"
+  // A section was written by a newer version of Colosseum than this
+  // client understands: it is read-only here (not merged, not pushed
+  // over) until the app is updated. Other sections still sync.
+  | "update-required";
 
 type SyncContextValue = {
   status: WorkspaceSyncStatus;
   lastSyncedAt: string | null;
+  /** Sections held read-only because they use a newer sync schema. */
+  readOnlySections: WorkspaceSection[];
   retry: () => void;
 };
 
 const SyncContext = createContext<SyncContextValue>({
   status: "idle",
   lastSyncedAt: null,
+  readOnlySections: [],
   retry: () => undefined,
 });
 
@@ -84,6 +94,8 @@ type PersistedSyncState = {
   revisions: Partial<Record<WorkspaceSection, number>>;
   snapshot: SectionMap;
   lastSyncedAt: string | null;
+  /** Sections last seen at a newer sync schema version (read-only). */
+  readOnly: WorkspaceSection[];
 };
 
 function stateKeyFor(userId: string) {
@@ -158,6 +170,9 @@ function loadPersisted(userId: string): PersistedSyncState | null {
       revisions,
       snapshot: sanitizeSnapshot(parsed.snapshot),
       lastSyncedAt: typeof parsed.lastSyncedAt === "string" ? parsed.lastSyncedAt : null,
+      readOnly: Array.isArray(parsed.readOnly)
+        ? parsed.readOnly.filter(isWorkspaceSection)
+        : [],
     };
   } catch {
     return null;
@@ -205,10 +220,17 @@ function classifyError(error: { code?: string; message?: string } | null): SyncF
  *   and retries, up to 3 times, instead of overwriting.
  * - If migration 0018 has not been applied, status is "unavailable"
  *   and everything keeps working locally.
+ * - Schema versioning (0022): a section written by a newer client
+ *   than this one understands is read-only here -- never merged
+ *   into local, never pushed over, local edits stay queued -- while
+ *   other sections sync normally and the pill says an update is
+ *   needed. Works before 0022 too, via the version inside the
+ *   payload; the column/RPC form is used when available.
  */
 export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<WorkspaceSyncStatus>("idle");
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [readOnlySections, setReadOnlySections] = useState<WorkspaceSection[]>([]);
   const retryRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -230,6 +252,10 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
     let realtimeTimer: number | undefined;
     let channel: RealtimeChannel | null = null;
     let lastSyncStartedAt = 0;
+    let readOnly = new Set<WorkspaceSection>();
+    // null = unknown yet; false once the 5-argument push RPC (0022)
+    // is found missing, so we stop asking for it every push.
+    let versionedPushRpc: boolean | null = null;
 
     const updateStatus = (next: WorkspaceSyncStatus) => {
       if (!disposed) setStatus(next);
@@ -243,6 +269,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         revisions,
         snapshot,
         lastSyncedAt: lastSynced,
+        readOnly: [...readOnly],
       };
       try {
         window.localStorage.setItem(stateKeyFor(userId), JSON.stringify(state));
@@ -294,20 +321,51 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       updateStatus("syncing");
       lastSyncStartedAt = Date.now();
 
-      // Light index pull first: revisions only, so a 60s interval does
-      // not re-download every deck and chapter.
-      const index = await supabase
+      // Light index pull first: revisions (and schema versions, when
+      // migration 0022 is applied) only, so a 60s interval does not
+      // re-download every deck and chapter.
+      type IndexRow = { section: string; revision: number; schema_version?: number };
+      let index = await supabase
         .from("workspace_sections")
-        .select("section, revision")
-        .eq("user_id", currentUser);
+        .select("section, revision, schema_version")
+        .eq("user_id", currentUser) as {
+          data: IndexRow[] | null;
+          error: { code?: string; message?: string } | null;
+        };
+      let hasVersionColumn = true;
+      if (
+        index.error &&
+        (index.error.code === "42703" ||
+          index.error.code === "PGRST204" ||
+          /schema_version/i.test(index.error.message ?? ""))
+      ) {
+        // Pre-0022: fall back to revisions only; payload-carried
+        // versions still protect changed sections below.
+        hasVersionColumn = false;
+        index = await supabase
+          .from("workspace_sections")
+          .select("section, revision")
+          .eq("user_id", currentUser) as typeof index;
+      }
       if (index.error) throw classifyError(index.error);
       // Account switched (or signed out) mid-sync: abandon this run
       // rather than writing one account's merge into another's
       // workspace. The new account's sync is already queued.
       if (userId !== currentUser) return "ok";
       const remoteRevisions = new Map<WorkspaceSection, number>();
+      const remoteVersions: Partial<Record<WorkspaceSection, number>> = {};
       for (const row of index.data ?? []) {
-        if (isWorkspaceSection(row.section)) remoteRevisions.set(row.section, Number(row.revision) || 0);
+        if (!isWorkspaceSection(row.section)) continue;
+        remoteRevisions.set(row.section, Number(row.revision) || 0);
+        if (hasVersionColumn) {
+          remoteVersions[row.section] = syncVersionOf(
+            (row as { schema_version?: unknown }).schema_version,
+          );
+        } else if (readOnly.has(row.section)) {
+          // Remembered from a payload we saw earlier; keep holding it
+          // read-only until a fetch proves otherwise.
+          remoteVersions[row.section] = CURRENT_SYNC_SCHEMA_VERSION + 1;
+        }
       }
 
       const remoteChanged = WORKSPACE_SECTIONS.filter(
@@ -318,23 +376,41 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       if (toFetch.length > 0) {
         const fetched = await supabase
           .from("workspace_sections")
-          .select("section, data, revision")
+          .select(hasVersionColumn ? "section, data, revision, schema_version" : "section, data, revision")
           .eq("user_id", currentUser)
-          .in("section", toFetch);
+          .in("section", toFetch) as {
+            data: { section: string; data: unknown; revision: number; schema_version?: number }[] | null;
+            error: { code?: string; message?: string } | null;
+          };
         if (fetched.error) throw classifyError(fetched.error);
         if (userId !== currentUser) return "ok";
         for (const row of fetched.data ?? []) {
           if (isWorkspaceSection(row.section)) {
             remotePayloads.set(row.section, normalizePayload(row.section, row.data));
             remoteRevisions.set(row.section, Number(row.revision) || 0);
+            // Column and payload should agree; trust the newer claim.
+            remoteVersions[row.section] = Math.max(
+              remoteVersions[row.section] ?? 0,
+              syncVersionOf(row.data),
+              hasVersionColumn
+                ? syncVersionOf((row as { schema_version?: unknown }).schema_version)
+                : 0,
+            );
           }
         }
       }
 
+      // Newer-schema sections are read-only: not merged into local,
+      // not pushed over, edits stay queued. Everything else syncs.
+      const { readOnly: readOnlyNow } = partitionSectionsByVersion(remoteVersions);
+      readOnly = new Set(readOnlyNow);
+      if (!disposed) setReadOnlySections(readOnlyNow);
+      const writableChanged = remoteChanged.filter((section) => !readOnly.has(section));
+
       const localData = readWorkspace();
       const stamped = stampChanges(snapshot, localData, new Date().toISOString());
       const merged: SectionMap = { ...stamped };
-      for (const section of remoteChanged) {
+      for (const section of writableChanged) {
         merged[section] = mergeSection(section, stamped[section], remotePayloads.get(section));
       }
 
@@ -342,7 +418,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       // If storage is full, stop before pushing: pushing a merge the
       // device could not keep would make the stale local copy look
       // like fresh edits on the next sync.
-      if (remoteChanged.length > 0) {
+      if (writableChanged.length > 0) {
         const joined = joinWorkspace(merged);
         if (canonicalJson(joined) !== canonicalJson(localData)) {
           suppressEcho = true;
@@ -356,6 +432,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
 
       let failure: SyncFailure | null = null;
       for (const section of WORKSPACE_SECTIONS) {
+        if (readOnly.has(section)) continue;
         const payload = merged[section] as SectionPayload;
         const remoteRevision = remoteRevisions.get(section) ?? 0;
         const isRemoteChanged = remoteChanged.includes(section);
@@ -379,15 +456,52 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
           failure = { kind: "error", message: `Section ${section} is too large to sync` };
           continue;
         }
-        const pushed = await supabase.rpc("push_workspace_section", {
-          p_section: section,
-          p_data: payload,
-          p_expected_revision: remoteRevision,
-          p_device_id: ownDeviceId,
-        });
+        let pushed = versionedPushRpc === false
+          ? await supabase.rpc("push_workspace_section", {
+              p_section: section,
+              p_data: payload,
+              p_expected_revision: remoteRevision,
+              p_device_id: ownDeviceId,
+            })
+          : await supabase.rpc("push_workspace_section", {
+              p_section: section,
+              p_data: payload,
+              p_expected_revision: remoteRevision,
+              p_device_id: ownDeviceId,
+              p_schema_version: syncVersionOf(payload),
+            });
+        if (
+          pushed.error &&
+          versionedPushRpc !== false &&
+          (pushed.error.code === "PGRST202" || pushed.error.code === "42883")
+        ) {
+          // Pre-0022 database: the 4-argument form still works, and
+          // the payload itself carries the version.
+          versionedPushRpc = false;
+          pushed = await supabase.rpc("push_workspace_section", {
+            p_section: section,
+            p_data: payload,
+            p_expected_revision: remoteRevision,
+            p_device_id: ownDeviceId,
+          });
+        } else if (!pushed.error) {
+          versionedPushRpc = true;
+        }
         if (pushed.error) throw classifyError(pushed.error);
         if (userId !== currentUser) return "ok";
-        const result = pushed.data as { ok?: boolean; conflict?: boolean; revision?: number } | null;
+        const result = pushed.data as {
+          ok?: boolean;
+          conflict?: boolean;
+          version_conflict?: boolean;
+          revision?: number;
+        } | null;
+        if (result?.version_conflict) {
+          // Upgraded past this client between pull and push: hold it
+          // read-only instead of retrying a conflict we cannot win.
+          readOnly.add(section);
+          if (!disposed) setReadOnlySections([...readOnly]);
+          continue;
+        }
         if (result?.ok) {
           revisions[section] = Number(result.revision) || remoteRevision + 1;
           dirty.delete(section);
@@ -404,7 +518,9 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       if (!disposed) setLastSyncedAt(lastSynced);
       persist();
       if (failure) throw failure;
-      updateStatus(navigator.onLine ? "synced" : "offline");
+      updateStatus(
+        !navigator.onLine ? "offline" : readOnly.size > 0 ? "update-required" : "synced",
+      );
       return "ok";
     }
 
@@ -482,6 +598,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         revisions = persisted.revisions;
         dirty = new Set(persisted.dirty);
         lastSynced = persisted.lastSyncedAt;
+        readOnly = new Set(persisted.readOnly);
       } else {
         // First sync on this device: baseline is the current local
         // workspace, so pre-existing items keep their own timestamps
@@ -491,9 +608,13 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         revisions = {};
         dirty = new Set();
         lastSynced = null;
+        readOnly = new Set();
         persist();
       }
-      if (!disposed) setLastSyncedAt(lastSynced);
+      if (!disposed) {
+        setLastSyncedAt(lastSynced);
+        setReadOnlySections([...readOnly]);
+      }
       // Catch edits made before the session resolved (or in another
       // tab while this one was signed out) against the snapshot.
       recordLocalChange();
@@ -507,6 +628,8 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       snapshot = {};
       revisions = {};
       dirty = new Set();
+      readOnly = new Set();
+      if (!disposed) setReadOnlySections([]);
       if (channel) {
         void supabase.removeChannel(channel);
         channel = null;
@@ -585,7 +708,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
 
   return (
     <SyncContext.Provider
-      value={{ status, lastSyncedAt, retry: () => retryRef.current() }}
+      value={{ status, lastSyncedAt, readOnlySections, retry: () => retryRef.current() }}
     >
       {children}
     </SyncContext.Provider>
@@ -601,6 +724,7 @@ const PILL_LABELS: Record<
   offline: { full: "Offline — changes will sync", short: "Offline" },
   error: { full: "Sync issue — retry", short: "Retry sync" },
   unavailable: { full: "Sync unavailable — apply update", short: "Sync off" },
+  "update-required": { full: "Update needed to sync everything", short: "Update needed" },
 };
 
 /** Sync status pill for the app shell topbar. Hidden when signed out. */
@@ -618,7 +742,9 @@ export function SyncStatusPill() {
       ? `Your workspace is synced to your account. Last synced ${new Date(lastSyncedAt).toLocaleTimeString()}.`
       : status === "offline"
         ? "You are offline. Changes are saved on this device and will sync to your account when you reconnect."
-        : status === "unavailable"
+        : status === "update-required"
+          ? "Some of your workspace was saved by a newer version of Colosseum, so this device is keeping it read-only until the app updates. Everything else still syncs, and your work here is saved on this device."
+          : status === "unavailable"
           ? "Cross-device sync is not switched on yet. Your work is still saved on this device."
           : status === "error"
             ? "Sync hit a problem. Your work is saved on this device; tap to retry."
@@ -630,7 +756,7 @@ export function SyncStatusPill() {
       <span className="sync-pill-short">{label.short}</span>
     </>
   );
-  if (status === "error" || status === "unavailable") {
+  if (status === "error" || status === "unavailable" || status === "update-required") {
     return (
       <button
         type="button"

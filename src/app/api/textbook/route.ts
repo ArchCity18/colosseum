@@ -2,8 +2,9 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
-import { consumeAiRequest } from "@/lib/ai-rate-limit";
-import { isAllowedRequestOrigin } from "@/lib/app-origin";
+import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
+import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
+import { reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 import {
@@ -43,20 +44,26 @@ function statusOf(error: unknown) {
  * one route would tangle two schemas and two charging rules.
  *
  * Gemini only: the PDF never goes to Groq/Qwen (privacy boundary).
- * Credits: TEXTBOOK_CREDIT_COST (2) against textbook_pdf quota, staged —
- * 1-credit gate before generation, the second only after a valid chapter
- * exists, so a failed generation costs 1, not 2. The RPC has no peek or
- * refund, so near the cap a chapter may occasionally cost 1 (documented
- * race, same as AI Council).
+ * Credits: TEXTBOOK_CREDIT_COST (2) against textbook_pdf quota, charged
+ * atomically up front (migration 0021, all-or-nothing) and refunded
+ * down to 1 if generation fails, so a failed chapter still costs 1,
+ * not 2, and a student with 1 credit left is refused before any
+ * generation instead of getting a chapter at half price. On the
+ * pre-0021 staged fallback the second credit is charged after a
+ * valid chapter exists, exactly as before.
  */
 export async function POST(request: NextRequest) {
-  if (!isAllowedRequestOrigin(request)) {
+  if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
-  const supabase = await createClient();
+  const supabase = await createClient(request);
   if (!supabase) return NextResponse.json({ error: "Sign-in service is not configured." }, { status: 503 });
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData.user) return NextResponse.json({ error: "Please sign in again to create a textbook chapter." }, { status: 401 });
+
+  if (requestBearerNeedsMfa(request, authData.user)) {
+    return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
+  }
 
   const contentLength = Number(request.headers.get("content-length") || 0);
   if (contentLength > 8 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
@@ -85,7 +92,7 @@ export async function POST(request: NextRequest) {
 
   const { data: pdf, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
   if (downloadError || !pdf) {
-    console.error("Private textbook download failed", { name: downloadError?.name || "StorageError" });
+    void reportServerError("textbook.download_failed", downloadError, { route: "/api/textbook" });
     return NextResponse.json({ error: "Couldn’t read that saved PDF. Check that it still exists, then try again." }, { status: 404 });
   }
   if (pdf.size === 0 || pdf.size > maxPdfBytes) {
@@ -99,10 +106,20 @@ export async function POST(request: NextRequest) {
 
   const plan = resolveTextbookPlan(pdfBytes);
 
-  // Staged charging, gate first — only after the PDF is known valid.
-  const gate = await consumeAiRequest(supabase, "textbook_pdf");
-  if (gate === "unavailable") return NextResponse.json({ error: "PDF study tools are temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (gate === "limited") return NextResponse.json({ error: "You’ve reached the PDF study tool’s hourly limit. Please try again later." }, { status: 429 });
+  // Atomic charge, only after the PDF is known valid.
+  const charge = await consumeAiRequestUnits(supabase, "textbook_pdf", TEXTBOOK_CREDIT_COST);
+  if (charge.result === "unavailable") return NextResponse.json({ error: "PDF study tools are temporarily unavailable. Please try again shortly." }, { status: 503 });
+  if (charge.result === "limited") return NextResponse.json({ error: "You’ve reached the PDF study tool’s hourly limit. Please try again later." }, { status: 429 });
+  let creditsCharged = charge.charged;
+  // Every failure path below refunds down to the 1-credit gate price
+  // and reports only what actually landed.
+  const refundDownToGate = async () => {
+    if (creditsCharged > 1) {
+      creditsCharged -= await refundAiRequestUnits(
+        supabase, "textbook_pdf", creditsCharged - 1, charge.reservationId
+      );
+    }
+  };
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
   let remoteFileName: string | undefined;
@@ -119,6 +136,7 @@ export async function POST(request: NextRequest) {
       remoteFile = await ai.files.get({ name: remoteFileName });
     }
     if (remoteFile.state !== "ACTIVE") {
+      await refundDownToGate();
       return NextResponse.json({ error: "Gemini couldn’t prepare that PDF. Try again or choose a shorter chapter." }, { status: 422 });
     }
 
@@ -138,24 +156,29 @@ export async function POST(request: NextRequest) {
     try {
       output = JSON.parse(interaction.output_text || "");
     } catch {
+      await refundDownToGate();
       return NextResponse.json({ error: "The chapter couldn’t be formatted this time. Try the PDF again." }, { status: 502 });
     }
     const parsedChapter = textbookSchemaFor(plan).safeParse(output);
     if (!parsedChapter.success) {
+      await refundDownToGate();
       return NextResponse.json({ error: "The chapter came back incomplete. Retry with a different PDF or a shorter chapter." }, { status: 502 });
     }
     const chapter = parsedChapter.data;
     if (!fitsTextbookStorage(chapter)) {
+      await refundDownToGate();
       return NextResponse.json({ error: "That chapter came back too large to save in this browser. Try a shorter PDF." }, { status: 502 });
     }
 
-    // Second credit only now that a valid chapter exists. If the student
-    // is at the cap, deliver the chapter and say what was charged — never
-    // withhold finished work over the staged-charge race.
-    let creditsCharged = 1;
-    for (let index = 1; index < TEXTBOOK_CREDIT_COST; index += 1) {
-      const extra = await consumeAiRequest(supabase, "textbook_pdf");
-      if (extra === "allowed") creditsCharged += 1;
+    // Atomic charge already paid in full. Only the pre-0021 staged
+    // fallback may still owe the second credit; charge it now that a
+    // valid chapter exists, and if the student is at the cap deliver
+    // the chapter and say what was charged — never withhold finished
+    // work over the staged-charge race.
+    while (creditsCharged < TEXTBOOK_CREDIT_COST) {
+      const extra = await consumeAiRequestUnits(supabase, "textbook_pdf", 1);
+      if (extra.result !== "allowed") break;
+      creditsCharged += extra.charged;
     }
 
     return NextResponse.json(
@@ -173,8 +196,9 @@ export async function POST(request: NextRequest) {
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
+    await refundDownToGate();
     const status = statusOf(error);
-    console.error("Textbook chapter generation failed", { name: error instanceof Error ? error.name : "UnknownError", status });
+    void reportServerError("textbook.failed", error, { route: "/api/textbook", status });
     if (status === 429) return NextResponse.json({ error: "The assistant has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
     if (status === 503) return NextResponse.json({ error: "Gemini is busy right now. Please try again in a minute." }, { status: 503 });
     if (status === 504 || error instanceof Error && error.name === "TimeoutError") return NextResponse.json({ error: "This PDF took longer than expected. Try a shorter chapter or retry in a moment." }, { status: 504 });
@@ -184,7 +208,7 @@ export async function POST(request: NextRequest) {
       try {
         await ai.files.delete({ name: remoteFileName });
       } catch (error) {
-        console.warn("Temporary Gemini PDF cleanup failed", { status: statusOf(error) });
+        void reportServerError("textbook.cleanup_failed", error, { route: "/api/textbook", status: statusOf(error) });
       }
     }
   }
