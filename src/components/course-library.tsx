@@ -225,7 +225,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       <div><h2>{shelf.name}</h2><p>{countLabel(shelf.total, "item")} · {countLabel(shelf.documents.length, "document")} · {countLabel(shelf.textbooks.length, "chapter")} · {countLabel(shelf.decks.length, "deck")} · {countLabel(shelf.quizzes.length, "quiz", "quizzes")}</p></div>
       <div className="course-shelf-actions">
         {online ? <>
-          <Link className="button button-secondary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → chapter</Link>
+          <Link className="button button-primary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → chapter</Link>
           <Link className="button button-secondary" href={`/flashcards${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → flashcards</Link>
         </> : <span className="offline-note"><CloudOff size={15}/><span>Uploads and generation need a connection — reading what&rsquo;s on this device still works.</span></span>}
       </div>
@@ -263,14 +263,14 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
 
     {visible.textbooks.length > 0 && <section className="course-shelf-group" aria-label="Textbook chapters">
       <h3><BookOpenText size={16}/> Textbook chapters</h3>
-      <div className="workspace-grid">{visible.textbooks.map((t) => <article className="item-card" key={t.id}><span className="pill">TEXTBOOK CHAPTER</span><h3>{t.title}</h3><p>{countLabel(t.chapter.sections.length, "section")}{t.sourcePages ? ` · from ${countLabel(t.sourcePages, "page")}` : ""}</p><button type="button" className="button button-secondary" onClick={() => setActiveTextbook(t.id)}>Read chapter <ArrowRight size={14}/></button></article>)}</div>
+      <div className="workspace-grid">{visible.textbooks.map((t) => <article className="item-card textbook-card" key={t.id}><span className="pill">TEXTBOOK CHAPTER</span><h3>{t.title}</h3><p>{countLabel(t.chapter.sections.length, "section")}{t.sourcePages ? ` · from ${countLabel(t.sourcePages, "page")}` : ""}</p><button type="button" className="button button-secondary" onClick={() => setActiveTextbook(t.id)}>Read chapter <ArrowRight size={14}/></button></article>)}</div>
     </section>}
 
     {(visible.decks.length > 0 || visible.quizzes.length > 0) && <section className="course-shelf-group" aria-label="Decks and quizzes">
       <h3><Layers3 size={16}/> Decks &amp; quizzes</h3>
       <div className="workspace-grid">
-        {visible.decks.map((deck) => <article className="item-card" key={deck.id}><span className="pill">FLASHCARD DECK</span><h3>{deck.title}</h3><p>{countLabel(deck.cards.length, "card")}</p><Link className="button button-secondary" href="/flashcards">Review deck <ArrowRight size={14}/></Link></article>)}
-        {visible.quizzes.map((quiz) => <article className="item-card" key={quiz.id}><span className="pill">{quiz.format === "essay" ? "ESSAY EXAMINATION" : "MULTIPLE CHOICE"}</span><h3>{quiz.title}</h3><p>{countLabel(quiz.questions.length, "question")}</p><Link className="button button-secondary" href="/quizzes">Sit the paper <ArrowRight size={14}/></Link></article>)}
+        {visible.decks.map((deck) => <article className="item-card flashcard-deck-card" key={deck.id}><span className="pill">FLASHCARD DECK</span><h3>{deck.title}</h3><p>{countLabel(deck.cards.length, "card")}</p><Link className="button button-secondary" href="/flashcards">Review deck <ArrowRight size={14}/></Link></article>)}
+        {visible.quizzes.map((quiz) => <article className="item-card quiz-card" key={quiz.id}><span className="pill">{quiz.format === "essay" ? "ESSAY EXAMINATION" : "MULTIPLE CHOICE"}</span><h3>{quiz.title}</h3><p>{countLabel(quiz.questions.length, "question")}</p><Link className="button button-secondary" href="/quizzes">Sit the paper <ArrowRight size={14}/></Link></article>)}
       </div>
     </section>}
 

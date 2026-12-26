@@ -18,6 +18,10 @@ import "./design.css";
 import "./modern.css";
 import "./offline.css";
 import "./workspace-sync.css";
+// Study surfaces polish (textbook/flashcards/quizzes/PDF/courses).
+// Loaded late, but before the responsive layer below so phone
+// tap-target and overflow guards still win.
+import "./study-ui.css";
 // Responsive finishing layer loads last so its media queries win over
 // the design/modern layers it refines on small screens.
 import "./mobile-responsive.css";

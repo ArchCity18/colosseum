@@ -285,7 +285,7 @@ export function StudyAssistant({
 
   return (
     <section className="study-assistant" aria-label="Study assistant">
-      <div className={historyCollapsed ? "assistant-layout history-collapsed" : "assistant-layout"}>
+      <div className={historyCollapsed && !isMobileHistory ? "assistant-layout history-collapsed" : "assistant-layout"}>
         {historyOpen && (
           <button
             type="button"
@@ -295,6 +295,7 @@ export function StudyAssistant({
           />
         )}
         <aside
+          id="assistant-history"
           className={historyOpen ? "assistant-history open" : "assistant-history"}
           aria-label="Chat history"
           aria-hidden={!isMobileHistory && historyCollapsed}
@@ -393,6 +394,7 @@ export function StudyAssistant({
           ref={historyToggleRef}
           type="button"
           className="assistant-history-toggle"
+          aria-controls="assistant-history"
           aria-expanded={isMobileHistory ? historyOpen : !historyCollapsed}
           aria-label={isMobileHistory
             ? historyOpen ? "Hide chat history" : "Show chat history"
@@ -402,6 +404,7 @@ export function StudyAssistant({
         >
           <PanelLeft size={16} aria-hidden="true" />
           <span>History</span>
+          {chats.length > 0 && <span className="assistant-history-count" aria-label={`${chats.length} saved chats`}>{chats.length}</span>}
         </button>
         <span className="assistant-chat-title">
           <Sparkles size={14} aria-hidden="true" /> Study assistant
