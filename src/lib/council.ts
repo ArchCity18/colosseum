@@ -18,27 +18,27 @@
  * transcripts never reach Groq/Qwen.
  *
  * Credits: a council question costs 3 assistant credits total (all
- * three models included). The consume_ai_request RPC can only consume — there is no
- * peek or refund — so charging is staged: 1 credit up front as a gate
- * (prevents free generation at the limit), then the remaining 2 only once
- * at least two members have answered. Consequences, deliberately:
+ * three models included), charged atomically up front via
+ * consume_ai_request_units (migration 0021) -- all-or-nothing, so a
+ * student with fewer than 3 credits left is refused before any
+ * generation instead of getting a verdict for fewer credits than
+ * the price (the old staged 1-then-2 charging race). Refunds keep
+ * the old net prices for incomplete councils:
  *  - one member fails  -> Qwen answers as a member instead and the
  *    surviving member's family judges (labelled honestly); verdict
  *    still costs 3. Only if Qwen also fails does the student get a
- *    single-model answer, charged 1.
+ *    single-model answer, refunded down to 1.
  *  - Qwen judge fails  -> Gemini, then GPT-OSS, judge instead.
- *  - fewer than 3 credits available -> no judge verdict is produced; the
- *    student is told plainly and shown both member answers (never a
- *    silent downgrade, never credits burned for nothing).
- *  - race: concurrent requests can each pass the 1-credit gate before the
- *    others consume their remaining credits, so a student near the hourly
- *    cap may occasionally get a council verdict for fewer than 3 credits.
- *    Bounded by the gate (every council still costs at least 1 and the
- *    hourly cap still applies); a p_units RPC parameter would close it.
+ *  - all members fail  -> refunded down to the 1-credit gate.
+ *  - judges all fail   -> member answers shown, still 3 (three
+ *    models did run).
+ *  - pre-0021 fallback -> staged single credits, topped up after
+ *    members answer; if the top-up is refused, both answers are
+ *    shown without a verdict, never a silent downgrade.
  */
 import { z } from "zod";
 import type { AssistantMessage } from "@/lib/groq";
-import type { AiLimitResult } from "@/lib/ai-rate-limit";
+import type { AiUnitsResult } from "@/lib/ai-rate-limit";
 
 export const COUNCIL_CREDIT_COST = 3;
 export const SINGLE_ANSWER_CREDIT_COST = 1;
@@ -203,7 +203,10 @@ export type CouncilDeps = {
   askQwen: () => Promise<string>;
   /** Judge candidates in preference order: Qwen first, then Gemini, GPT-OSS. */
   judges: CouncilJudge[];
-  consumeCredit: () => Promise<AiLimitResult>;
+  /** Atomically charge `units` assistant credits (migration 0021). */
+  consumeCredits: (units: number) => Promise<AiUnitsResult>;
+  /** Refund against a charge's reservation; returns units refunded. */
+  refundCredits: (units: number, reservationId: string | null) => Promise<number>;
   messages: AssistantMessage[];
   systemInstruction: string;
 };
@@ -316,11 +319,21 @@ function member(id: CouncilMemberId, answer: string): CouncilMember {
 }
 
 export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
-  // 1-credit gate first: no free generation when already at the limit.
-  const gate = await deps.consumeCredit();
-  if (gate === "limited") return { kind: "limited" };
-  if (gate === "unavailable") return { kind: "unavailable" };
-  let creditsCharged = 1;
+  // Full price up front, all-or-nothing: no free generation at the
+  // limit, and no verdict for fewer credits than the price.
+  const charge = await deps.consumeCredits(COUNCIL_CREDIT_COST);
+  if (charge.result === "limited") return { kind: "limited" };
+  if (charge.result === "unavailable") return { kind: "unavailable" };
+  let creditsCharged = charge.charged;
+  // Refund down to a net price, reporting only what actually landed.
+  const refundDownTo = async (netCredits: number) => {
+    if (creditsCharged > netCredits) {
+      creditsCharged -= await deps.refundCredits(
+        creditsCharged - netCredits,
+        charge.reservationId
+      );
+    }
+  };
 
   const memberCalls: { id: CouncilMemberId; call: () => Promise<string> }[] = [
     { id: "gemini", call: deps.askGemini },
@@ -365,11 +378,15 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
     }
   }
 
-  if (members.length === 0) return { kind: "all-members-failed", errors };
+  if (members.length === 0) {
+    await refundDownTo(SINGLE_ANSWER_CREDIT_COST);
+    return { kind: "all-members-failed", errors };
+  }
 
   const failedMemberIds = new Set(failures.map((failure) => failure.id));
 
   if (members.length === 1) {
+    await refundDownTo(SINGLE_ANSWER_CREDIT_COST);
     const why = failures.length > 0 ? `${failures.map(failureNote).join(" and ")} — ` : "";
     return {
       kind: "ok",
@@ -383,19 +400,20 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
           tiebreakerUsed: false,
           substituted,
           notices,
-          incomplete: `Council incomplete — ${why}this is a single-model answer. You were charged 1 credit.`,
+          incomplete: `Council incomplete — ${why}this is a single-model answer. You were charged ${creditsCharged} credit${creditsCharged === 1 ? "" : "s"}.`,
           creditsCharged,
         },
       },
     };
   }
 
-  // At least two members answered: charge the remaining council credits
-  // before judging. If they are not available, no verdict is produced —
+  // At least two members answered. The atomic charge already paid
+  // in full; only the pre-0021 staged fallback may still owe the
+  // remainder. If it cannot be charged, no verdict is produced --
   // the student is told plainly and shown both answers.
-  for (let i = creditsCharged; i < COUNCIL_CREDIT_COST; i += 1) {
-    const extra = await deps.consumeCredit();
-    if (extra !== "allowed") {
+  while (creditsCharged < COUNCIL_CREDIT_COST) {
+    const extra = await deps.consumeCredits(1);
+    if (extra.result !== "allowed") {
       return {
         kind: "ok",
         result: {
@@ -409,7 +427,7 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
             substituted,
             notices,
             incomplete:
-              extra === "unavailable"
+              extra.result === "unavailable"
                 ? `The credit check was unavailable, so no verdict was produced. You were charged ${creditsCharged} credit${creditsCharged === 1 ? "" : "s"} for the models' answers below — please try again in a minute.`
                 : `Not enough assistant credits left for a full council verdict (it uses 3). You were charged ${creditsCharged} credit${creditsCharged === 1 ? "" : "s"} for the models' answers below, without a verdict — turn AI Council off to ask with 1 credit.`,
             creditsCharged,
@@ -417,7 +435,7 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
         },
       };
     }
-    creditsCharged += 1;
+    creditsCharged += extra.charged;
   }
 
   const tiebreakerUsed = false;

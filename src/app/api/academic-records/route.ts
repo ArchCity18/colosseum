@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { isAllowedRequestOrigin } from "@/lib/app-origin";
+import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
+import { reportServerError } from "@/lib/observability";
 import type { LocalResult } from "@/lib/local-workspace";
 
 const recordSchema = z.object({
@@ -21,11 +22,14 @@ const payloadSchema = z.object({ records: z.array(recordSchema).max(500) });
 const deleteSchema = z.object({ ids: z.array(z.string().min(1).max(120)).min(1).max(500) });
 const MAX_BODY_BYTES = 512 * 1024;
 
-async function getUser() {
-  const supabase = await createClient();
+async function getUser(request: NextRequest) {
+  const supabase = await createClient(request);
   if (!supabase) return { error: NextResponse.json({ error: "Academic account storage is not configured." }, { status: 503 }) };
   const { data: { user }, error } = await supabase.auth.getUser();
   if (error || !user) return { error: NextResponse.json({ error: "Sign in to access academic account storage." }, { status: 401 }) };
+  if (requestBearerNeedsMfa(request, user)) {
+    return { error: NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 }) };
+  }
   return { supabase, user };
 }
 
@@ -34,10 +38,10 @@ function bodyTooLarge(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  if (request.headers.get("origin") && !isAllowedRequestOrigin(request)) {
+  if (request.headers.get("origin") && !isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
   }
-  const auth = await getUser();
+  const auth = await getUser(request);
   if ("error" in auth) return auth.error;
 
   const { data, error } = await auth.supabase
@@ -46,7 +50,7 @@ export async function GET(request: NextRequest) {
     .eq("user_id", auth.user.id)
     .order("created_at", { ascending: true });
   if (error) {
-    console.error("Academic records load failed", { code: error.code });
+    void reportServerError("academic_records.load_failed", error, { route: "/api/academic-records", operation: "load" });
     return NextResponse.json({ error: "Could not load your academic account records. Please try again." }, { status: 500 });
   }
 
@@ -74,13 +78,13 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!isAllowedRequestOrigin(request)) {
+  if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
   }
   if (bodyTooLarge(request)) {
     return NextResponse.json({ error: "That set of records is too large to save at once." }, { status: 413 });
   }
-  const auth = await getUser();
+  const auth = await getUser(request);
   if ("error" in auth) return auth.error;
 
   let body: unknown;
@@ -100,7 +104,7 @@ export async function POST(request: NextRequest) {
     p_records: parsed.data.records,
   });
   if (error) {
-    console.error("Academic records save failed", { code: error.code });
+    void reportServerError("academic_records.save_failed", error, { route: "/api/academic-records", operation: "save" });
     return NextResponse.json({ error: "Could not save those records to your account. Please try again." }, { status: 500 });
   }
 
@@ -108,13 +112,13 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  if (!isAllowedRequestOrigin(request)) {
+  if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
   }
   if (bodyTooLarge(request)) {
     return NextResponse.json({ error: "That deletion request is too large." }, { status: 413 });
   }
-  const auth = await getUser();
+  const auth = await getUser(request);
   if ("error" in auth) return auth.error;
   let body: unknown;
   try { body = await request.json(); }
@@ -125,7 +129,7 @@ export async function DELETE(request: NextRequest) {
     .delete().eq("user_id", auth.user.id).in("client_id", parsed.data.ids)
     .select("client_id");
   if (error) {
-    console.error("Academic records delete failed", { code: error.code });
+    void reportServerError("academic_records.delete_failed", error, { route: "/api/academic-records", operation: "delete" });
     return NextResponse.json({ error: "Could not remove those account records." }, { status: 500 });
   }
   return NextResponse.json({ deleted: deleted?.length ?? 0 });

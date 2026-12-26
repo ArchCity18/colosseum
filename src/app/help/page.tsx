@@ -101,10 +101,17 @@ export default function HelpPage() {
         <section>
           <h2>Delete my account or export my data</h2>
           <p>
-            There is no self-serve delete button yet. Email{" "}
-            <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> from your account email to
-            request account deletion or a copy of your data, and we will handle it manually. Some
-            records may remain in provider backups for a limited period after deletion.
+            Go to <Link href="/settings">Settings</Link> and use{" "}
+            <strong>Export or delete your account</strong>. The export downloads a JSON file with
+            your account details, synced study workspace, saved academic records, stored-file list
+            and group memberships (download PDFs you want to keep from your library too — the export
+            lists files, it does not embed them). Deleting your account is permanent, needs a
+            sign-in from the last 30 minutes, and removes your profile, workspace, academic
+            records, stored files, group messages and uploads, and decks and quizzes you own. A
+            group you created passes to its oldest other admin or member; a group only you are in
+            is deleted. Stuck? Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> from
+            your account email. Some records may remain in provider backups for a limited period
+            after deletion.
           </p>
         </section>
 

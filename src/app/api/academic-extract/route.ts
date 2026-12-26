@@ -3,7 +3,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { consumeAiRequest } from "@/lib/ai-rate-limit";
-import { isAllowedRequestOrigin } from "@/lib/app-origin";
+import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
+import { reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
 import { parseTranscriptText } from "@/lib/transcript-parse";
 
@@ -78,14 +79,14 @@ async function hasValidSignature(file: File, mimeType: string): Promise<boolean>
 }
 
 export async function POST(request: NextRequest) {
-  if (!isAllowedRequestOrigin(request)) {
+  if (!isAllowedApiOrigin(request)) {
     return NextResponse.json(
       { error: "This request could not be verified. Refresh and try again." },
       { status: 403 }
     );
   }
 
-  const supabase = await createClient();
+  const supabase = await createClient(request);
   if (!supabase) {
     return NextResponse.json({ error: "Transcript extraction is not configured on this deployment." }, { status: 503 });
   }
@@ -95,6 +96,9 @@ export async function POST(request: NextRequest) {
   } = await supabase.auth.getUser();
   if (authError || !user) {
     return NextResponse.json({ error: "Please sign in before uploading a transcript." }, { status: 401 });
+  }
+  if (requestBearerNeedsMfa(request, user)) {
+    return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
 
   const contentLength = Number(request.headers.get("content-length") || 0);
@@ -237,7 +241,7 @@ Never invent courses, grades, credits, or grade points that are not present or d
     });
   } catch (error) {
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
-    console.error("Transcript extraction failed", { name: error instanceof Error ? error.name : "UnknownError", status });
+    void reportServerError("academic_extract.failed", error, { route: "/api/academic-extract", status });
     if (status === 429) {
       return NextResponse.json({ error: "Transcript extraction has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
     }

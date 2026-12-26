@@ -105,9 +105,12 @@ export default function TermsPage() {
             with a copy kept on each device for offline use; deleting an item deletes it
             everywhere you are signed in. PDFs pinned for offline reading stay on that device.
             Sync is best-effort — keep your own copies of anything you cannot afford to lose. The <Link href="/privacy">privacy policy</Link> describes storage, AI data
-            flow, and deletion in detail. There is no self-serve account deletion yet — email{" "}
-            <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> to request deletion or a copy
-            of your data.
+            flow, and deletion in detail. You can export your data (a JSON file listing your
+            stored files, not embedding them) or delete your account yourself in{" "}
+            <Link href="/settings">Settings</Link>; deletion is permanent, needs a recent sign-in,
+            removes your content and stored files, and passes a group you created to its oldest
+            other admin or member. Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>{" "}
+            if you need help with either.
           </p>
         </section>
 
@@ -116,8 +119,8 @@ export default function TermsPage() {
           <p>
             Accounts that break these terms — for example, abusing other students, attacking the
             service, or repeatedly sharing material they have no right to share — may be
-            suspended or closed. You may stop using Colosseum at any time and request deletion
-            of your account by email.
+            suspended or closed. You may stop using Colosseum at any time and delete your account
+            yourself in Settings, or email us for help.
           </p>
         </section>
 

@@ -48,6 +48,19 @@ import {
  * Clock note: timestamps come from device clocks. A device whose
  * clock is far ahead can win conflicts it should lose; that is the
  * accepted cost of offline-first LWW without a server clock per item.
+ *
+ * Schema versioning (migration 0022): every payload carries
+ * schemaVersion (and the row carries schema_version). Version 1 is
+ * the original 0018 shape; payloads written before versioning have
+ * no field and are version 1. A client that meets a NEWER version
+ * than it understands must not merge or push that section -- it
+ * would drop fields the new shape added -- so the provider treats
+ * it as read-only, keeps local edits queued, syncs other sections,
+ * and shows an update-needed status. Older payloads merge normally
+ * and are upgraded on the next push. Bump
+ * CURRENT_SYNC_SCHEMA_VERSION only with a payload-shape change,
+ * and teach normalizePayload/mergeSection the new shape in the
+ * same change.
  */
 
 export const WORKSPACE_SECTIONS = [
@@ -104,10 +117,56 @@ export function isArraySection(section: WorkspaceSection): boolean {
   return ARRAY_SECTIONS.includes(section);
 }
 
+/** Payload shape version this client writes and understands. */
+export const CURRENT_SYNC_SCHEMA_VERSION = 1;
+
+/** Version of payloads written before versioning existed. */
+export const LEGACY_SYNC_SCHEMA_VERSION = 1;
+
+/**
+ * Version of a raw payload (or a bare version value): a valid
+ * integer >= 1 as-is, anything else (missing, malformed) is the
+ * legacy version. Never throws on hostile/stale server data.
+ */
+export function syncVersionOf(raw: unknown): number {
+  const value =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>).schemaVersion
+      : raw;
+  return typeof value === "number" && Number.isInteger(value) && value >= 1
+    ? value
+    : LEGACY_SYNC_SCHEMA_VERSION;
+}
+
+/** True when a section was written by a newer client than this one. */
+export function isNewerSyncVersion(version: number): boolean {
+  return version > CURRENT_SYNC_SCHEMA_VERSION;
+}
+
+/**
+ * Split sections into read-only (newer than this client understands:
+ * do not merge, do not push) and writable. Sections with no known
+ * remote version are writable.
+ */
+export function partitionSectionsByVersion(
+  remoteVersions: Partial<Record<WorkspaceSection, number>>,
+): { readOnly: WorkspaceSection[]; writable: WorkspaceSection[] } {
+  const readOnly: WorkspaceSection[] = [];
+  const writable: WorkspaceSection[] = [];
+  for (const section of WORKSPACE_SECTIONS) {
+    const version = remoteVersions[section];
+    if (version !== undefined && isNewerSyncVersion(version)) readOnly.push(section);
+    else writable.push(section);
+  }
+  return { readOnly, writable };
+}
+
 /** Per-section payload size bound, mirrored by the SQL check in 0018. */
 export const MAX_SECTION_BYTES = 8 * 1024 * 1024;
 
 export type SectionPayload = {
+  /** Payload shape version; absent in pre-versioning payloads (= 1). */
+  schemaVersion?: number;
   /** List sections: the items themselves. */
   items?: unknown[];
   /** List sections: item id -> ISO time this device last changed it. */
@@ -220,18 +279,25 @@ function sanitizeStampMap(value: unknown): Record<string, string> {
  * normalisation, so they can never be pushed back to the server.
  */
 export function normalizePayload(section: WorkspaceSection, raw: unknown): SectionPayload {
-  if (!isRecord(raw)) return isArraySection(section) ? { items: [], meta: {}, tombstones: {} } : {};
+  if (!isRecord(raw)) {
+    return isArraySection(section)
+      ? { schemaVersion: CURRENT_SYNC_SCHEMA_VERSION, items: [], meta: {}, tombstones: {} }
+      : { schemaVersion: CURRENT_SYNC_SCHEMA_VERSION };
+  }
+  const schemaVersion = syncVersionOf(raw);
   if (isArraySection(section)) {
     const items = Array.isArray(raw.items)
       ? raw.items.filter((item) => itemIdFor(section, item) !== null).slice(0, 20_000)
       : [];
     return {
+      schemaVersion,
       items,
       meta: sanitizeStampMap(raw.meta),
       tombstones: sanitizeStampMap(raw.tombstones),
     };
   }
   return {
+    schemaVersion,
     value: raw.value,
     valueUpdatedAt:
       typeof raw.valueUpdatedAt === "string" && Number.isFinite(Date.parse(raw.valueUpdatedAt))
@@ -256,9 +322,10 @@ export function splitWorkspace(data: WorkspaceData, existing?: SectionMap): Sect
       for (const [id, stamp] of Object.entries(prior?.meta ?? {})) {
         if (ids.has(id)) meta[id] = stamp;
       }
-      out[section] = { items: [...items], meta, tombstones: { ...(prior?.tombstones ?? {}) } };
+      out[section] = { schemaVersion: CURRENT_SYNC_SCHEMA_VERSION, items: [...items], meta, tombstones: { ...(prior?.tombstones ?? {}) } };
     } else {
       out[section] = {
+        schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
         value: data[section as keyof WorkspaceData],
         valueUpdatedAt: prior?.valueUpdatedAt,
       };
@@ -314,6 +381,11 @@ export function mergeSection(
 ): SectionPayload {
   const a = normalizePayload(section, local ?? emptyPayload(section));
   const b = normalizePayload(section, remote ?? emptyPayload(section));
+  const schemaVersion = Math.max(
+    CURRENT_SYNC_SCHEMA_VERSION,
+    syncVersionOf(a),
+    syncVersionOf(b),
+  );
 
   if (!isArraySection(section)) {
     const aTime = a.valueUpdatedAt ? Date.parse(a.valueUpdatedAt) : 0;
@@ -323,7 +395,7 @@ export function mergeSection(
     else if (a.value === undefined && b.value !== undefined) winner = b;
     else if (b.value === undefined && a.value !== undefined) winner = a;
     else winner = canonicalJson(a.value) >= canonicalJson(b.value) ? a : b;
-    return { value: winner.value, valueUpdatedAt: winner.valueUpdatedAt };
+    return { schemaVersion, value: winner.value, valueUpdatedAt: winner.valueUpdatedAt };
   }
 
   const tombstones: Record<string, string> = {};
@@ -370,7 +442,7 @@ export function mergeSection(
     if (explicit) meta[id] = explicit;
   }
 
-  return { items: sortItems(section, items), meta, tombstones };
+  return { schemaVersion, items: sortItems(section, items), meta, tombstones };
 }
 
 export function mergeSectionMaps(local: SectionMap, remote: SectionMap): SectionMap {
@@ -406,6 +478,7 @@ export function stampChanges(
       const value = nextData[section as keyof WorkspaceData];
       const changed = !prev || canonicalJson(prev.value) !== canonicalJson(value);
       out[section] = {
+        schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
         value,
         valueUpdatedAt: changed ? now : prev?.valueUpdatedAt,
       };
@@ -435,7 +508,7 @@ export function stampChanges(
     for (const id of Object.keys(prevHashes)) {
       if (!seen.has(id)) tombstones[id] = laterIso(tombstones[id], now) as string;
     }
-    out[section] = { items: [...items], meta, tombstones };
+    out[section] = { schemaVersion: CURRENT_SYNC_SCHEMA_VERSION, items: [...items], meta, tombstones };
   }
   return out;
 }

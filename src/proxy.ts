@@ -21,6 +21,15 @@ export async function proxy(request: NextRequest) {
   ) {
     return NextResponse.next();
   }
+  // Bearer API clients carry no cookies, so the cookie session/MFA gate
+  // below cannot judge them. Defer any /api/ request that presents an
+  // Authorization header to its route handler, which validates the token
+  // with auth.getUser(), re-checks MFA for bearer tokens, and never falls
+  // back to a cookie session when the bearer credential is invalid.
+  // Cookie requests (no Authorization header) are gated exactly as before.
+  if (pathname.startsWith("/api/") && request.headers.has("authorization")) {
+    return NextResponse.next();
+  }
   const isPublic = isPublicPath(pathname);
   // Unknown URLs fall through to the real 404 page. Only known private
   // routes send a signed-out visitor to sign in.

@@ -2,8 +2,9 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { consumeAiRequest } from "@/lib/ai-rate-limit";
-import { isAllowedRequestOrigin } from "@/lib/app-origin";
+import { consumeAiRequest, consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
+import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
+import { reportServerError } from "@/lib/observability";
 import { isModelFallbackError, withModelFallback } from "@/lib/gemini";
 import { askGroq } from "@/lib/groq";
 import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
@@ -55,16 +56,20 @@ async function askGemini(apiKey: string, messages: { role: "user" | "model"; con
 }
 
 export async function POST(request: NextRequest) {
-  if (!isAllowedRequestOrigin(request)) {
+  if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
 
-  const supabase = await createClient();
+  const supabase = await createClient(request);
   if (!supabase) return NextResponse.json({ error: "Sign-in service is not configured." }, { status: 503 });
 
   const { data, error: authError } = await supabase.auth.getUser();
   if (authError || !data.user) {
     return NextResponse.json({ error: "Please sign in again to use the study assistant." }, { status: 401 });
+  }
+
+  if (requestBearerNeedsMfa(request, data.user)) {
+    return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
 
   const contentLength = Number(request.headers.get("content-length") || 0);
@@ -148,7 +153,9 @@ export async function POST(request: NextRequest) {
             }),
         },
       ],
-      consumeCredit: () => consumeAiRequest(supabase, "assistant"),
+      consumeCredits: (units: number) => consumeAiRequestUnits(supabase, "assistant", units),
+      refundCredits: (units: number, reservationId: string | null) =>
+        refundAiRequestUnits(supabase, "assistant", units, reservationId),
       messages,
       systemInstruction,
     });
@@ -159,7 +166,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
     }
     if (outcome.kind === "all-members-failed") {
-      console.error("AI Council: all members failed", { errors: outcome.errors.length });
+      void reportServerError("assistant.council_failed", null, { route: "/api/assistant", errors: outcome.errors.length });
       return NextResponse.json({ error: "The AI Council couldn’t reply right now. Please try again in a moment, or turn AI Council off." }, { status: 502 });
     }
     return NextResponse.json(outcome.result, { headers: { "Cache-Control": "private, no-store" } });
@@ -181,14 +188,11 @@ export async function POST(request: NextRequest) {
         const answer = await askGroq({ apiKey: groqApiKey, messages, systemInstruction });
         return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
       } catch (groqError) {
-        console.error("Groq fallback failed", {
-          name: groqError instanceof Error ? groqError.name : "UnknownError",
-          status: groqError && typeof groqError === "object" && "status" in groqError ? groqError.status : null,
-        });
+        void reportServerError("assistant.groq_fallback_failed", groqError, { route: "/api/assistant" });
       }
     }
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
-    console.error("Study assistant request failed", { name: error instanceof Error ? error.name : "UnknownError", status });
+    void reportServerError("assistant.failed", error, { route: "/api/assistant", status });
     if (status === 429) {
       return NextResponse.json({ error: "The assistant has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
     }
