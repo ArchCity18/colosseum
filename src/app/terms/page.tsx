@@ -100,10 +100,11 @@ export default function TermsPage() {
         <section>
           <h2>Where your data lives</h2>
           <p>
-            Some data (courses, planner tasks, flashcards, quizzes, resource-list details) is
-            currently stored in your browser only and does not sync between devices; clearing
-            browser storage removes it. Keep your own copies of anything you cannot afford to
-            lose. The <Link href="/privacy">privacy policy</Link> describes storage, AI data
+            Your study workspace (courses, planner tasks, flashcards, quizzes, textbook chapters,
+            resource-list details, assistant chat history) syncs to your account between devices,
+            with a copy kept on each device for offline use; deleting an item deletes it
+            everywhere you are signed in. PDFs pinned for offline reading stay on that device.
+            Sync is best-effort — keep your own copies of anything you cannot afford to lose. The <Link href="/privacy">privacy policy</Link> describes storage, AI data
             flow, and deletion in detail. There is no self-serve account deletion yet — email{" "}
             <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> to request deletion or a copy
             of your data.

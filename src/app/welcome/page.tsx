@@ -98,7 +98,7 @@ const faqs = [
   },
   {
     q: "Does everything sync between my phone and laptop?",
-    a: "Your account, study groups, and saved academic records do. Courses, planner tasks, flashcards, and quizzes are currently stored in your browser only, so they stay on that device and clearing browser storage removes them. We say this plainly because it matters — see the privacy policy for the full picture.",
+    a: "Yes. Your account, study groups, saved academic records, and your study workspace — courses, planner tasks, flashcards, quizzes, textbook chapters, and assistant chats — sync between devices you sign in on, and keep working offline on each device. Only PDFs you pin for offline reading stay on the device you pinned them on. See the privacy policy for the full picture.",
   },
   {
     q: "How do I delete my account?",

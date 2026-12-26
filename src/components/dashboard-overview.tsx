@@ -174,7 +174,7 @@ export function DashboardOverview(props: DashboardProps) {
             <span className="stat-context">{totalCourses === 1 ? "course" : "courses"}</span>
           </div>
           <div className="stat-foot">
-            <span>Saved on this device</span>
+            <span>Synced to your account</span>
             <span className="inline-arrow">
               <ArrowRight size={14} />
             </span>
@@ -225,7 +225,7 @@ export function DashboardOverview(props: DashboardProps) {
             <span className="stat-context">{cgpaLabel}</span>
           </div>
           <div className="stat-foot">
-            <span>{props.accountCgpa !== null ? "Saved to your account" : academicReport.cgpa !== null ? "Saved on this device" : "Add grades to begin"}</span>
+            <span>{props.accountCgpa !== null ? "Saved to your account" : academicReport.cgpa !== null ? "Synced to your account" : "Add grades to begin"}</span>
             <span className="inline-arrow">
               <ArrowRight size={14} />
             </span>
@@ -270,7 +270,7 @@ export function DashboardOverview(props: DashboardProps) {
 
             {local.groups.length > 0 && (
               <div className="legacy-dashboard-groups">
-                <div><strong>Older groups saved on this device</strong><span>These browser-only groups aren’t connected to shared rooms.</span></div>
+                <div><strong>Older local groups</strong><span>These groups sync with your workspace but aren’t connected to shared rooms.</span></div>
                 {local.groups.slice(0, 3).map((group) => (
                   <div className="legacy-dashboard-group-row" key={group.id}>
                     <span className="group-monogram">{group.name.slice(0, 2).toUpperCase()}</span>
@@ -305,7 +305,7 @@ export function DashboardOverview(props: DashboardProps) {
                   <div>
                     <span>Current CGPA</span>
                     <strong>{displayCgpa === null ? "—" : `${displayCgpa.toFixed(2)}${props.accountCgpa !== null ? "" : ` / ${settings.scaleMax.toFixed(settings.scaleMax % 1 ? 1 : 0)}`}`}</strong>
-                    <small>{props.accountCgpa !== null ? "Saved to your private account" : "Estimate from this browser"}</small>
+                    <small>{props.accountCgpa !== null ? "Saved to your private account" : "Estimate from your synced workspace"}</small>
                   </div>
                   <div>
                     <span>Included credits</span>
