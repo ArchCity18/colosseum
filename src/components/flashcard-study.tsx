@@ -202,7 +202,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
       <button className="button button-secondary" onClick={() => moveTo(cardIndex + 1)} disabled={cardIndex === queueIds.length - 1 || isAnimating}>Next<ChevronRight size={16}/></button>
     </div>
 
-    <div className={`flashcard-rating-panel${flipped ? " is-visible" : ""}`} aria-live="polite">
+    <div className={`flashcard-rating-panel${flipped ? " is-visible" : ""}`} aria-live="polite" aria-hidden={!flipped}>
       <div className="flashcard-rating-heading"><strong>{ratings[card?.id ?? ""] ? "Reviewed for this session" : "How well did you remember?"}</strong><span>{ratings[card?.id ?? ""] ? "Your rating is saved." : "Your next review will be scheduled from your answer."}</span></div>
       <div className="flashcard-rating-options">{ratingOptions.map((option) => <button key={option.value} className={`flashcard-rating flashcard-rating-${option.value}`} onClick={() => rateCard(option.value)} disabled={!flipped || isAnimating || Boolean(ratings[card?.id ?? ""])}><strong>{option.label}</strong><span>{option.detail}</span>{card && <small className="flashcard-interval">{intervalLabel(migrateSrsState(card.review), option.value)}</small>}</button>)}</div>
       {ratings[card?.id ?? ""] && <div className="flashcard-rated-note"><Check size={14}/> Saved. Choose another card or close this session.</div>}

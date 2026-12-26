@@ -83,13 +83,13 @@ export function ExamQuiz({ quiz, onExit, onConfidence }: { quiz: LocalQuiz; onEx
           ? "Answer each question in your own words, as you would in the examination hall. Submit to compare with the marking guide, then mark yourself honestly."
           : "Choose the one best answer for each question. Marks are shown beside each question."}
       </p>
-      <div className="exam-progress" aria-hidden="true">
+      <div className="exam-progress" role="progressbar" aria-label="Paper progress" aria-valuemin={0} aria-valuemax={quiz.questions.length} aria-valuenow={Math.min(index, quiz.questions.length)}>
         <span style={{ width: `${Math.min(100, (index / Math.max(1, quiz.questions.length)) * 100)}%` }} />
       </div>
 
       {finished ? (
         <>
-          <p className="quiz-prompt">
+          <p className="quiz-prompt quiz-score" role="status">
             You scored {Number.isInteger(earned) ? earned : earned.toFixed(1)} of {totalMarks} marks
             ({totalMarks ? Math.round((earned / totalMarks) * 100) : 0}%).
           </p>
