@@ -13,12 +13,19 @@ import "./group-chat.css";
 import "./admin.css";
 import "./academic-intelligence.css";
 import "./privacy.css";
-import "./mobile-responsive.css";
 import "./design.css";
 import "./modern.css";
 import "./offline.css";
+// Responsive finishing layer loads last so its media queries win over
+// the design/modern layers it refines on small screens.
+import "./mobile-responsive.css";
 
 export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  // Let the layout use the full screen on notched phones; the CSS
+  // pays it back with env(safe-area-inset-*) padding where it matters.
+  viewportFit: "cover" as const,
   themeColor: "#0a0f0c",
 };
 

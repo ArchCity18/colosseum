@@ -10,7 +10,7 @@
  */
 "use strict";
 
-const VERSION = "v1";
+const VERSION = "v2"; // bumped for the responsive CSS pass so offline shells refresh
 const SHELL_CACHE = "colosseum-shell-" + VERSION;
 const STATIC_CACHE = "colosseum-static-" + VERSION;
 const KNOWN_CACHES = [SHELL_CACHE, STATIC_CACHE];
