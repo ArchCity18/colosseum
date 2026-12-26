@@ -491,7 +491,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       </section>
       <details className="pdf-privacy-details">
         <summary>How your PDF is handled</summary>
-        <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Google may retain API prompts for abuse monitoring, and product improvement data use depends on your API project’s free or paid tier. Generated cards and quiz are saved in this browser after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
+        <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Google may retain API prompts for abuse monitoring, and product improvement data use depends on your API project’s free or paid tier. Generated cards and quiz sync to your account after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
       </details>
       {error && <p className="assistant-error" role="alert">{error}</p>}
       {isBatch ? <>

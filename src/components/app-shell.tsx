@@ -36,6 +36,7 @@ import { activeWorkspaceUserId, setActiveWorkspaceUser } from "@/lib/local-works
 import { shouldKeepLocalOwner } from "@/lib/offline";
 import { clearOfflineDocumentsForUser } from "@/lib/offline-documents";
 import { warmOfflineShell } from "@/components/offline-provider";
+import { SyncStatusPill, flushWorkspaceSync } from "@/components/workspace-sync-provider";
 
 const iconMap = {
   LayoutDashboard,
@@ -204,6 +205,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
     const owner = activeWorkspaceUserId();
+    // Best-effort: push queued workspace edits to the account first,
+    // but never block sign-out on a slow or failing sync.
+    await Promise.race([
+      flushWorkspaceSync(),
+      new Promise((resolve) => window.setTimeout(resolve, 3000)),
+    ]);
     const { error } = await supabase.auth.signOut();
     if (!error) {
       // Offline copies belong to the account, not the device: remove them.
@@ -411,6 +418,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="topbar-actions">
+            <SyncStatusPill />
             <label className="topbar-search">
               <Search size={15} />
               <input

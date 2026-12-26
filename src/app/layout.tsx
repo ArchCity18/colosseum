@@ -5,6 +5,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "sw
 const fraunces = Fraunces({ subsets: ["latin"], variable: "--font-display", display: "swap" });
 import { AppShell } from "@/components/app-shell";
 import { OfflineProvider } from "@/components/offline-provider";
+import { WorkspaceSyncProvider } from "@/components/workspace-sync-provider";
 import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 import "./sections.css";
@@ -16,6 +17,7 @@ import "./privacy.css";
 import "./design.css";
 import "./modern.css";
 import "./offline.css";
+import "./workspace-sync.css";
 // Responsive finishing layer loads last so its media queries win over
 // the design/modern layers it refines on small screens.
 import "./mobile-responsive.css";
@@ -60,7 +62,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className={`${inter.variable} ${fraunces.variable}`}>
       <body>
-        <OfflineProvider><AppShell>{children}</AppShell></OfflineProvider>
+        <OfflineProvider><WorkspaceSyncProvider><AppShell>{children}</AppShell></WorkspaceSyncProvider></OfflineProvider>
       </body>
     </html>
   );
