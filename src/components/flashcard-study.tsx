@@ -144,7 +144,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
   }
 
   if (isComplete) {
-    return <div className="flashcard-study-empty flashcard-session-complete"><div className="flashcard-study-empty-icon"><Check size={18}/></div><span className="flashcard-eyebrow">SESSION COMPLETE</span><h3>Good work. That’s {ratedCount} {ratedCount === 1 ? "card" : "cards"} reviewed.</h3><div className="flashcard-session-stats"><div><strong>{ratedCount}</strong><span>Reviewed</span></div><div><strong>{rememberedCount}</strong><span>Remembered</span></div><div><strong>{difficultIds.length}</strong><span>More practice</span></div></div><CalibrationSummary entries={calibrationEntries} /><p>Spaced repetition scheduled each card from your grade — Again returns in 10 minutes, Easy pushes furthest. Ratings stay in this browser under your account.</p><div className="flashcard-complete-actions">{difficultIds.length > 0 && <button className="button button-primary" onClick={() => startSession(difficultIds)}><RotateCcw size={15}/> Review difficult cards</button>}<button className="button button-secondary" onClick={onClose}>Back to decks</button></div></div>;
+    return <div className="flashcard-study-empty flashcard-session-complete"><div className="flashcard-study-empty-icon"><Check size={18}/></div><span className="flashcard-eyebrow">SESSION COMPLETE</span><h3>Good work. That’s {ratedCount} {ratedCount === 1 ? "card" : "cards"} reviewed.</h3><div className="flashcard-session-stats"><div><strong>{ratedCount}</strong><span>Reviewed</span></div><div><strong>{rememberedCount}</strong><span>Remembered</span></div><div><strong>{difficultIds.length}</strong><span>More practice</span></div></div><CalibrationSummary entries={calibrationEntries} /><p>Spaced repetition scheduled each card from your grade — Again returns in 10 minutes, Easy pushes furthest. Ratings sync to your account, so your schedule follows you between devices.</p><div className="flashcard-complete-actions">{difficultIds.length > 0 && <button className="button button-primary" onClick={() => startSession(difficultIds)}><RotateCcw size={15}/> Review difficult cards</button>}<button className="button button-secondary" onClick={onClose}>Back to decks</button></div></div>;
   }
 
   return <div className="flashcard-study">
@@ -207,6 +207,6 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
       <div className="flashcard-rating-options">{ratingOptions.map((option) => <button key={option.value} className={`flashcard-rating flashcard-rating-${option.value}`} onClick={() => rateCard(option.value)} disabled={!flipped || isAnimating || Boolean(ratings[card?.id ?? ""])}><strong>{option.label}</strong><span>{option.detail}</span>{card && <small className="flashcard-interval">{intervalLabel(migrateSrsState(card.review), option.value)}</small>}</button>)}</div>
       {ratings[card?.id ?? ""] && <div className="flashcard-rated-note"><Check size={14}/> Saved. Choose another card or close this session.</div>}
     </div>
-    <div className="flashcard-study-footnote"><ArrowLeft size={13}/><span>Ratings are stored with this browser’s study deck.</span><ArrowRight size={13}/></div>
+    <div className="flashcard-study-footnote"><ArrowLeft size={13}/><span>Ratings sync to your account with this deck.</span><ArrowRight size={13}/></div>
   </div>;
 }

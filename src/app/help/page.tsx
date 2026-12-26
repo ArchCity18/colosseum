@@ -74,10 +74,13 @@ export default function HelpPage() {
           <h2>Where is my data stored?</h2>
           <p>
             Your account, study groups, messages, shared files, and saved academic records live in
-            your Colosseum account. Some things — courses, planner tasks, flashcards, quizzes, and
-            resource-list details — are currently stored in your browser only, scoped to your
-            account. That means they do not automatically appear on another device, and clearing
-            your browser storage removes them. The <Link href="/privacy">privacy policy</Link>{" "}
+            your Colosseum account. Your study workspace — courses, planner tasks, flashcards and
+            their ratings, quizzes, textbook chapters, resource-list details, and assistant chat
+            history — syncs to your account too, so signing in on another device brings it with
+            you; a copy also stays on each device so studying keeps working offline, and changes
+            made offline sync when you reconnect. Deleting an item deletes it on your other
+            devices as well. The one exception is PDFs you pin for offline reading: those copies
+            stay on the device you pinned them on. The <Link href="/privacy">privacy policy</Link>{" "}
             explains this in full.
           </p>
         </section>
@@ -89,7 +92,7 @@ export default function HelpPage() {
             credits, 12 textbook-PDF credits (1 per flashcard/quiz study set, 2 per textbook chapter), and 8 transcript extractions per hour. A normal
             assistant question uses 1 credit; an AI Council question, where Gemini and GPT-OSS answer and
             Qwen judges and compares them, uses 3 credits. If you hit
-            a limit, wait for the next hour. Assistant conversations are saved to chat history in this browser for your account (up to 50 chats, oldest removed first); clearing browser data removes them, and they do not sync to other devices. AI answers, flashcards, and extracted transcript rows
+            a limit, wait for the next hour. Assistant conversations are saved to chat history in your account (up to 50 chats, oldest removed first) and sync between your devices. AI answers, flashcards, and extracted transcript rows
             can be wrong — always review them before relying on them or saving them to your
             academic record.
           </p>
@@ -119,7 +122,7 @@ export default function HelpPage() {
           <p>
             After you have opened Colosseum online once on a device, your flashcard decks, quizzes,
             textbook chapters and course shelves keep working without a connection, and progress you
-            make offline is saved on that device. On a course shelf,{" "}
+            make offline is saved on that device and syncs to your account when you reconnect. On a course shelf,{" "}
             <strong>Make available offline</strong> pins a PDF to the device so it reads offline;
             recently opened PDFs (up to 25 MB) are kept automatically, within a 200 MB offline
             budget. Offline copies belong to your account on that device and are removed when you

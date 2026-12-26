@@ -329,7 +329,7 @@ export function StudyAssistant({
           )}
           {chats.length === 0 ? (
             <p className="assistant-history-empty">
-              No saved chats yet. Conversations you start are saved here, in this browser for your account.
+              No saved chats yet. Conversations you start are saved to your account and sync between your devices.
             </p>
           ) : (
             <ul className="assistant-history-list">
@@ -383,7 +383,7 @@ export function StudyAssistant({
             </ul>
           )}
           <p className="assistant-history-note">
-            History lives in this browser for your account (up to 50 chats). Clearing browser data removes it.
+            History syncs to your account (up to 50 chats), so it follows you between devices.
           </p>
         </aside>
 
@@ -526,7 +526,7 @@ export function StudyAssistant({
         <p className="assistant-privacy">
           Your message is sent to Google Gemini to generate a reply
           {councilOn ? ", and with AI Council on, also to Groq-hosted models (GPT-OSS answers, Qwen judges) so they can be compared" : ""}.
-          Your conversation is saved to chat history in this browser for your account. Colosseum doesn’t save it as a Gemini conversation, but Google may retain API prompts for abuse monitoring; product
+          Your conversation is saved to chat history in your account and syncs between your devices. Colosseum doesn’t save it as a Gemini conversation, but Google may retain API prompts for abuse monitoring; product
           improvement data use depends on the API project’s free or paid tier. Don’t include private grades, contact details, or
           other sensitive information. <a href="/privacy">Privacy details</a>
         </p>

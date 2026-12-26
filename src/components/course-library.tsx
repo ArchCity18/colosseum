@@ -276,7 +276,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
 
     {visible.resources.length > 0 && <section className="course-shelf-group" aria-label="Resources">
       <h3><FolderOpen size={16}/> Resources</h3>
-      <div className="item-list">{visible.resources.map((r) => <div className="list-row" key={r.id}><div className="list-main"><strong>{r.name}</strong><span>{r.fileName} · {formatBytes(r.size)} · details saved in this browser</span></div></div>)}</div>
+      <div className="item-list">{visible.resources.map((r) => <div className="list-row" key={r.id}><div className="list-main"><strong>{r.name}</strong><span>{r.fileName} · {formatBytes(r.size)} · details synced to your account</span></div></div>)}</div>
     </section>}
 
     {shelf.total === 0 && <div className="section-empty"><div className="empty-state-icon"><BookOpen size={18}/></div><h2>Nothing here yet.</h2><p>Upload this course’s first PDF — read it here, or turn it into a textbook chapter, flashcards and a quiz.</p><Link className="button button-primary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload a PDF</Link></div>}

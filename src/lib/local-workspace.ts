@@ -105,7 +105,7 @@ export type LocalTextbook = {
   createdAt: string;
 };
 export type WorkspaceData = {
-  /** Assistant chat history, this browser + this account only. */
+  /** Assistant chat history; synced to the account, cached per browser. */
   chats: LocalChat[];
   textbooks: LocalTextbook[];
   groups: LocalGroup[];
@@ -124,7 +124,7 @@ export type WorkspaceData = {
   assistantStudyMode?: AssistantStudyMode;
   /** Course assignment + display name for PDFs in the private library. */
   documentMeta?: { path: string; course: string; displayName?: string }[];
-  /** Confidence-calibration log from quizzes/flashcards (this browser). */
+  /** Confidence-calibration log from quizzes/flashcards (synced). */
   confidenceLog?: { confidence: Confidence; correct: boolean; at: string }[];
 };
 
@@ -344,7 +344,7 @@ export function activeWorkspaceUserId(): string | null {
 }
 
 /**
- * Bind browser-only data to the signed-in account. Signing out removes the
+ * Bind the local workspace copy to the signed-in account. Signing out removes the
  * active-owner pointer, so the next account on this browser gets its own
  * workspace instead of inheriting the previous student's local records.
  * Legacy unscoped data is deliberately not auto-migrated: there is no safe
