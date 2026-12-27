@@ -1,0 +1,90 @@
+/* Document-to-markdown pipeline + photo input surfaces.
+   Uses the shared design tokens so both themes stay readable. */
+
+.document-markdown-modal { max-width: 860px; width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow-y: auto; }
+.document-markdown-modal header h2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.document-markdown-empty { display: grid; gap: 12px; justify-items: start; padding: 16px 0; }
+.document-markdown-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; color: var(--muted); font-size: 0.85rem; margin: 10px 0 4px; }
+.document-markdown-tokens { color: var(--ink-secondary); font-size: 0.9rem; margin: 6px 0; }
+.document-markdown-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.document-markdown-preview {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 16px 18px;
+  max-height: 52dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.document-markdown-preview table { display: block; overflow-x: auto; }
+.document-markdown-preview pre { overflow-x: auto; }
+.document-markdown-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.assistant-photo-preview {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.assistant-photo-preview img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 8px;
+  flex: none;
+}
+.assistant-photo-preview > div { display: grid; gap: 4px; min-width: 0; }
+.assistant-photo-preview strong { color: var(--ink); overflow-wrap: anywhere; }
+.assistant-photo-preview span { color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
+.assistant-photo-consent { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.assistant-photo-consent input { margin-top: 3px; flex: none; }
+
+.assistant-photo-attachment { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 8px; }
+.assistant-photo-attachment img {
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: 10px;
+  flex: none;
+}
+.assistant-photo-attachment > div { display: grid; gap: 3px; min-width: 0; }
+.assistant-photo-attachment span { font-size: 0.85rem; opacity: 0.85; }
+.assistant-photo-warning { font-weight: 600; }
+.assistant-photo-attachment details { margin-top: 4px; }
+.assistant-photo-attachment summary { cursor: pointer; font-size: 0.88rem; font-weight: 600; }
+.assistant-photo-attachment .assistant-rich-text {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 10px 14px;
+  margin-top: 8px;
+  max-height: 40dvh;
+  overflow: auto;
+  text-align: left;
+}
+
+@media (max-width: 640px) {
+  .document-markdown-modal { width: calc(100vw - 16px); }
+  .document-markdown-actions .button { flex: 1 1 auto; justify-content: center; }
+  .assistant-photo-preview img { width: 56px; height: 56px; }
+  .assistant-photo-attachment img { width: 64px; height: 64px; }
+  .assistant-composer-row { flex-wrap: wrap; }
+}

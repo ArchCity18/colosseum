@@ -118,7 +118,15 @@ export function isArraySection(section: WorkspaceSection): boolean {
 }
 
 /** Payload shape version this client writes and understands. */
-export const CURRENT_SYNC_SCHEMA_VERSION = 1;
+/**
+ * v2: documentMeta items may carry canonical markdown and chat
+ * messages may carry a photo attachment (thumbnail + markdown).
+ * Additive fields, but an old client would strip them on write, so
+ * the version bump makes old clients treat upgraded sections as
+ * read-only (migration 0022 already refuses downgrades server-side;
+ * no new migration is needed for v2).
+ */
+export const CURRENT_SYNC_SCHEMA_VERSION = 2;
 
 /** Version of payloads written before versioning existed. */
 export const LEGACY_SYNC_SCHEMA_VERSION = 1;

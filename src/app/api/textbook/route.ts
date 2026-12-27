@@ -4,7 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
 import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
-import { reportServerError } from "@/lib/observability";
+import { logServerEvent, reportServerError } from "@/lib/observability";
+import { markdownQuality, MAX_DOCUMENT_MARKDOWN_CHARS } from "@/lib/document-markdown";
 import { withModelFallback } from "@/lib/gemini";
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 import {
@@ -26,6 +27,9 @@ const timeoutMs = 120_000;
 
 const requestSchema = z.object({
   storagePath: z.string().min(3).max(512),
+  /** Canonical markdown; quality-gated, PDF route is the fallback. */
+  markdown: z.string().max(MAX_DOCUMENT_MARKDOWN_CHARS).optional(),
+  markdownConfidence: z.number().min(0).max(1).optional(),
   programme: z.object({
     id: z.string().refine(isProgrammeId),
     customLabel: z.string().trim().max(120).optional(),
@@ -66,7 +70,7 @@ export async function POST(request: NextRequest) {
   }
 
   const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 8 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
+  if (contentLength > MAX_DOCUMENT_MARKDOWN_CHARS + 16 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
 
   let body: unknown;
   try {
@@ -123,7 +127,59 @@ export async function POST(request: NextRequest) {
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
   let remoteFileName: string | undefined;
+  const markdownInput = parsedRequest.data.markdown?.trim() ?? "";
+  const useMarkdown = markdownInput
+    ? markdownQuality(markdownInput, parsedRequest.data.markdownConfidence ?? 0).ok
+    : false;
   try {
+    if (useMarkdown) {
+      logServerEvent("info", "textbook.from_markdown", { route: "/api/textbook", chars: markdownInput.length });
+      const interaction = await withModelFallback((model) => ai.interactions.create({
+        model,
+        store: false,
+        system_instruction: buildTextbookPrompt(plan, programme),
+        generation_config: { max_output_tokens: plan.maxOutputTokens },
+        response_format: { type: "text", mime_type: "application/json", schema: textbookOutputSchema },
+        input: [
+          { type: "text", text: `Rewrite this canonical markdown of the student's saved textbook PDF as a structured textbook chapter. Use a clear title based on the document and do not assume a school or grading scheme.\n\n${markdownInput}` },
+        ],
+      }, { timeout: timeoutMs, maxRetries: 0 }));
+      let output: unknown;
+      try { output = JSON.parse(interaction.output_text || ""); } catch {
+        await refundDownToGate();
+        return NextResponse.json({ error: "The chapter couldn’t be formatted this time. Try the PDF again." }, { status: 502 });
+      }
+      const parsedChapter = textbookSchemaFor(plan).safeParse(output);
+      if (!parsedChapter.success) {
+        await refundDownToGate();
+        return NextResponse.json({ error: "The chapter came back incomplete. Retry with a different PDF or a shorter chapter." }, { status: 502 });
+      }
+      const chapter = parsedChapter.data;
+      if (!fitsTextbookStorage(chapter)) {
+        await refundDownToGate();
+        return NextResponse.json({ error: "That chapter came back too large to save in this browser. Try a shorter PDF." }, { status: 502 });
+      }
+      while (creditsCharged < TEXTBOOK_CREDIT_COST) {
+        const extra = await consumeAiRequestUnits(supabase, "textbook_pdf", 1);
+        if (extra.result !== "allowed") break;
+        creditsCharged += extra.charged;
+      }
+      return NextResponse.json(
+        {
+          chapter,
+          generatedFrom: "markdown",
+          sizing: {
+            pages: plan.pages,
+            pagesEstimated: plan.pagesEstimated,
+            sections: chapter.sections.length,
+            words: chapterWordCount(chapter),
+            capped: plan.pages > 60,
+          },
+          creditsCharged,
+        },
+        { headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
     let remoteFile = await ai.files.upload({
       file: new Blob([pdfBuffer], { type: "application/pdf" }),
       config: { mimeType: "application/pdf", displayName: "Colosseum textbook PDF" },
@@ -184,6 +240,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         chapter,
+        generatedFrom: "pdf",
         sizing: {
           pages: plan.pages,
           pagesEstimated: plan.pagesEstimated,

@@ -1,4 +1,5 @@
 import type { CouncilInfo } from "./council";
+import type { DocumentKind } from "./document-markdown";
 
 /**
  * Assistant chat history, stored account-scoped in the browser workspace
@@ -7,10 +8,23 @@ import type { CouncilInfo } from "./council";
  * it. Capped so it can never crowd out the rest of the workspace.
  */
 
+/** Photo attached to a user message: thumbnail + canonical markdown. */
+export type ChatPhotoAttachment = {
+  /** Small JPEG data URL (<=320px) so history shows the original. */
+  thumbnail: string;
+  /** Markdown extracted once by Gemini vision; answers read this. */
+  markdown: string;
+  kind: DocumentKind;
+  confidence: number;
+  tokenEstimate: number;
+  sourceTokenEstimate: number;
+};
+
 export type LocalChatMessage = {
   role: "user" | "model";
   content: string;
   council?: CouncilInfo;
+  attachment?: ChatPhotoAttachment;
 };
 
 export type LocalChat = {

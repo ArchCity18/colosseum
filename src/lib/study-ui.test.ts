@@ -26,7 +26,8 @@ test("study layer loads late, responsive layer still last", () => {
   assert.ok(imports.indexOf("study-ui") > imports.indexOf("modern"), "study-ui must override modern");
   assert.ok(imports.indexOf("study-ui") > imports.indexOf("offline"), "study-ui must override offline");
   assert.equal(imports[imports.length - 1], "mobile-responsive", `css order: ${imports.join(", ")}`);
-  assert.equal(imports[imports.length - 2], "study-ui", `css order: ${imports.join(", ")}`);
+  assert.equal(imports[imports.length - 2], "document-markdown", `css order: ${imports.join(", ")}`);
+  assert.equal(imports[imports.length - 3], "study-ui", `css order: ${imports.join(", ")}`);
 });
 
 test("study layer uses theme tokens only, never hardcoded colours", () => {

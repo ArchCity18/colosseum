@@ -22,6 +22,7 @@ import "./workspace-sync.css";
 // Loaded late, but before the responsive layer below so phone
 // tap-target and overflow guards still win.
 import "./study-ui.css";
+import "./document-markdown.css";
 // Responsive finishing layer loads last so its media queries win over
 // the design/modern layers it refines on small screens.
 import "./mobile-responsive.css";

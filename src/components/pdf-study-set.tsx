@@ -14,6 +14,9 @@ import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { hasCodeBlock } from "@/lib/code-text";
 import { assignDocumentCourse, forgetDocument } from "@/lib/course-library";
+import {
+  documentMarkdownFor, markdownQuality, upsertDocumentMarkdown, type DocumentMarkdown,
+} from "@/lib/document-markdown";
 import { countLabel } from "@/lib/plural";
 import { CreditsIndicator, useAiCredits } from "@/components/credits-indicator";
 import { PDF_CREDITS_PER_HOUR } from "@/lib/ai-credits";
@@ -29,11 +32,13 @@ type StoredPdf = { path: string; name: string; size: number; createdAt?: string 
 type QueueItem = { id: string; file: File; status: BatchStatus; error?: string; result?: string; storedPath?: string };
 type GeneratedTextbook = {
   chapter: TextbookChapter;
+  generatedFrom?: "markdown" | "pdf";
   sizing?: { pages: number; pagesEstimated: boolean; sections: number; words: number; capped: boolean };
   creditsCharged?: number;
 };
 type GeneratedSet = {
   title: string;
+  generatedFrom?: "markdown" | "pdf";
   flashcards: { front: string; back: string }[];
   quiz: {
     title: string;
@@ -187,6 +192,36 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     setQueue((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
   }
 
+  /**
+   * Canonical markdown for generation: reuse the saved/edited markdown
+   * when it passes the quality gate; otherwise extract once (no AI
+   * credit), save it synced, and use it when good enough. Weak or
+   * failed extraction returns undefined and generation falls back to
+   * the original PDF route exactly as before.
+   */
+  async function markdownForGeneration(storagePath: string): Promise<{ markdown: string; markdownConfidence: number } | undefined> {
+    const existing = documentMarkdownFor(readWorkspace().documentMeta, storagePath);
+    if (existing && markdownQuality(existing.markdown, existing.confidence).ok) {
+      return { markdown: existing.markdown, markdownConfidence: existing.confidence };
+    }
+    if (existing?.source === "edited") return undefined; // never overwrite the student's corrections
+    try {
+      const response = await fetch("/api/document-markdown", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storagePath }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.documentMarkdown) return undefined;
+      const doc = result.documentMarkdown as DocumentMarkdown;
+      const workspace = readWorkspace();
+      writeWorkspace({ ...workspace, documentMeta: upsertDocumentMarkdown(workspace.documentMeta ?? [], storagePath, doc) });
+      return result.quality?.ok ? { markdown: doc.markdown, markdownConfidence: doc.confidence } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async function processQueueItem(item: QueueItem, generate: boolean): Promise<string> {
     let storedPath = item.storedPath;
     if (!storedPath) {
@@ -206,7 +241,8 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
     updateQueueItem(item.id, { status: "generating" });
     const createdAt = new Date().toISOString();
     if (batchOutput === "textbook") {
-      const response = await fetch("/api/textbook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: storedPath, programme: programme ?? undefined }) });
+      const md = await markdownForGeneration(storedPath);
+      const response = await fetch("/api/textbook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: storedPath, programme: programme ?? undefined, ...md }) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "The textbook chapter couldn’t be created.");
       const generatedChapter = result as GeneratedTextbook;
@@ -215,7 +251,8 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       updateQueueItem(item.id, { status: "done", result: `Chapter saved: “${generatedChapter.chapter.title}”` });
       return "textbook";
     }
-    const response = await fetch("/api/study-set", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: storedPath, quizFormat, programme: programme ?? undefined }) });
+    const md = await markdownForGeneration(storedPath);
+    const response = await fetch("/api/study-set", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: storedPath, quizFormat, programme: programme ?? undefined, ...md }) });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
     const set = result as GeneratedSet;
@@ -266,20 +303,22 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
         writeWorkspace({ ...workspace, documentMeta: assignDocumentCourse(workspace.documentMeta ?? [], stored.path, course) });
       }
       if (mode === "textbook") {
+        const md = await markdownForGeneration(stored.path);
         const response = await fetch("/api/textbook", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ storagePath: stored.path, programme: programme ?? undefined }),
+          body: JSON.stringify({ storagePath: stored.path, programme: programme ?? undefined, ...md }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "The textbook chapter couldn’t be created.");
         setGeneratedTextbook(result as GeneratedTextbook);
         return;
       }
+      const md = await markdownForGeneration(stored.path);
       const response = await fetch("/api/study-set", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ storagePath: stored.path, quizFormat, programme: programme ?? undefined }),
+        body: JSON.stringify({ storagePath: stored.path, quizFormat, programme: programme ?? undefined, ...md }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
@@ -382,7 +421,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       {textbookSaved
         ? <p className="form-footnote">Saved — find it under “Your textbook chapters” in the <Link href="/textbook">Textbook section</Link>.</p>
         : <button type="button" className="button button-primary pdf-generate-button" onClick={saveTextbook}><Check size={15}/>Save chapter to Textbook</button>}
-      <p className="form-footnote">Generated from your PDF only. Check it against the source before relying on it.</p>
+      <p className="form-footnote">{generatedTextbook.generatedFrom === "markdown" ? "Generated from your document’s canonical markdown (see Courses → Markdown to view or correct it). " : "Generated from your PDF only. "}Check it against the source before relying on it.</p>
     </div></div>;
   }
 
