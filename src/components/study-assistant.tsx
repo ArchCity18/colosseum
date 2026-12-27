@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, CloudOff, Copy, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowUp, Camera, Check, CloudOff, Copy, ImagePlus, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
 import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
 import { useOnline } from "@/components/offline-provider";
 import { RichText } from "@/components/rich-text";
@@ -22,8 +22,13 @@ import {
 import { newId, readWorkspace, writeWorkspace, WORKSPACE_EVENT } from "@/lib/local-workspace";
 import type { AssistantStudyMode } from "@/lib/learning";
 import { CreditsIndicator, useAiCredits } from "@/components/credits-indicator";
+import {
+  confidenceWarning, PHOTO_COUNCIL_CONSENT_COPY, PHOTO_JPEG_QUALITY, PHOTO_MAX_DIMENSION,
+  PHOTO_PRIVACY_COPY, scaledDimensions, THUMBNAIL_MAX_DIMENSION,
+} from "@/lib/document-markdown";
+import type { ChatPhotoAttachment } from "@/lib/chat-history";
 
-export type AssistantMessage = { role: "user" | "model"; content: string; council?: CouncilInfo };
+export type AssistantMessage = { role: "user" | "model"; content: string; council?: CouncilInfo; attachment?: ChatPhotoAttachment };
 
 const starters = [
   "Explain triggers in DBMS",
@@ -85,6 +90,10 @@ export function StudyAssistant({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const { state: creditsState, refresh: refreshCredits } = useAiCredits("assistant");
+  const [photo, setPhoto] = useState<{ base64: string; mimeType: "image/jpeg"; width: number; height: number; thumbnail: string; name: string } | null>(null);
+  const [councilMarkdownConsent, setCouncilMarkdownConsent] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   // Load this account's saved conversations from this browser, and stay
   // in sync if the workspace changes (account switch, clear).
@@ -237,10 +246,46 @@ export function StudyAssistant({
     ? "Thinking"
     : ["Asking the models", "Comparing their answers", "Still comparing — the council takes a little longer"][councilStage];
 
+  /** Compress on-device (canvas) before upload: <=1600px JPEG + 320px thumbnail for history. */
+  async function attachPhoto(file: File | undefined) {
+    if (!file) return;
+    setError("");
+    try {
+      const bitmap = await createImageBitmap(file);
+      const render = (maxDimension: number, quality: number) => {
+        const size = scaledDimensions(bitmap.width, bitmap.height, maxDimension);
+        const canvas = document.createElement("canvas");
+        canvas.width = size.width;
+        canvas.height = size.height;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("This browser could not prepare that photo.");
+        context.drawImage(bitmap, 0, 0, size.width, size.height);
+        return { dataUrl: canvas.toDataURL("image/jpeg", quality), width: size.width, height: size.height };
+      };
+      const full = render(PHOTO_MAX_DIMENSION, PHOTO_JPEG_QUALITY);
+      const thumb = render(THUMBNAIL_MAX_DIMENSION, 0.72);
+      bitmap.close();
+      setPhoto({
+        base64: full.dataUrl.split(",")[1] ?? "",
+        mimeType: "image/jpeg",
+        width: full.width,
+        height: full.height,
+        thumbnail: thumb.dataUrl,
+        name: file.name || "Photo",
+      });
+      setCouncilMarkdownConsent(false);
+      inputRef.current?.focus();
+    } catch {
+      setError("That photo could not be prepared on this device. Try a JPG or PNG photo.");
+    }
+  }
+
   async function send(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     const content = draft.trim();
-    if (!content || loading || content.length > 3000) return;
+    if (loading || content.length > 3000) return;
+    if (photo) { await sendPhoto(content); return; }
+    if (!content) return;
     const next = [...messages, { role: "user" as const, content }];
     setMessages(next);
     const chatId = saveConversation(next, activeChatId);
@@ -268,6 +313,75 @@ export function StudyAssistant({
         else persistChats(deleteChat(readWorkspace().chats, chatId));
       }
       setDraft(content);
+      setError(cause instanceof Error ? cause.message : "The assistant couldn’t reply. Please try again.");
+    } finally {
+      setLoading(false);
+      void refreshCredits();
+      inputRef.current?.focus();
+    }
+  }
+
+  async function sendPhoto(question: string) {
+    if (!photo || loading) return;
+    if (councilOn && !councilMarkdownConsent) {
+      setError("Tick the consent box so the extracted markdown text can go to the council models, or turn AI Council off.");
+      return;
+    }
+    const asked = question || "Explain what is in this photo and help me understand it.";
+    setDraft("");
+    setError("");
+    setNotice("");
+    setLoadingSeconds(0);
+    setLoading(true);
+    try {
+      const response = await fetch("/api/assistant/photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image: { data: photo.base64, mimeType: photo.mimeType, width: photo.width, height: photo.height },
+          question: asked,
+          history: messages.slice(-6).map(({ role, content }) => ({ role, content: content.slice(0, 3000) })),
+          programme: programme ?? undefined,
+          council: councilOn,
+          councilMarkdownConsent,
+          studyMode,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      const extraction = result.extraction;
+      if (extraction) {
+        const userMessage: AssistantMessage = {
+          role: "user",
+          content: asked,
+          attachment: {
+            thumbnail: photo.thumbnail,
+            markdown: extraction.markdown,
+            kind: extraction.kind,
+            confidence: extraction.confidence,
+            tokenEstimate: extraction.tokenEstimate,
+            sourceTokenEstimate: extraction.sourceTokenEstimate,
+          },
+        };
+        const withUser = [...messages, userMessage];
+        if (response.ok && result.answer) {
+          const withReply = [...withUser, { role: "model" as const, content: result.answer, council: result.council }];
+          setMessages(withReply);
+          saveConversation(withReply, activeChatId);
+          setPhoto(null);
+          setCouncilMarkdownConsent(false);
+          if (extraction.warning) setNotice(extraction.warning);
+        } else {
+          // Gated or answer failed: keep the markdown in history so it
+          // can be corrected/reused, keep the photo for a clearer re-send.
+          setMessages(withUser);
+          saveConversation(withUser, activeChatId);
+          setError(result.error || "The assistant couldn’t reply.");
+        }
+        return;
+      }
+      throw new Error(result.error || "The assistant couldn’t reply.");
+    } catch (cause) {
+      setDraft(question);
       setError(cause instanceof Error ? cause.message : "The assistant couldn’t reply. Please try again.");
     } finally {
       setLoading(false);
@@ -420,7 +534,7 @@ export function StudyAssistant({
           <div className="assistant-welcome">
             <div className="assistant-welcome-mark" aria-hidden="true"><Sparkles size={22} /></div>
             <h2>What are you working on?</h2>
-            <p>Ask about a topic, work through a concept step by step, or outline a study session.</p>
+            <p>Ask about a topic, work through a concept step by step, or attach a photo of notes, a page or a diagram — Colosseum turns it into markdown it can answer from.</p>
             <div className="assistant-starters">
               {starters.map((starter) => (
                 <button
@@ -438,6 +552,26 @@ export function StudyAssistant({
             {messages.map((message, index) =>
               message.role === "user" ? (
                 <article className="assistant-message user" key={`${index}-user`}>
+                  {message.attachment && (
+                    <div className="assistant-photo-attachment">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- local thumbnail data URL */}
+                      <img src={message.attachment.thumbnail} alt="Photo you attached" />
+                      <div>
+                        <strong>Photo → markdown</strong>
+                        <span>
+                          {message.attachment.kind} · {Math.round(message.attachment.confidence * 100)}% confidence · ≈{message.attachment.tokenEstimate.toLocaleString()} tokens
+                          {" "}(photo route ≈{message.attachment.sourceTokenEstimate.toLocaleString()})
+                        </span>
+                        {confidenceWarning(message.attachment.confidence) && (
+                          <span className="assistant-photo-warning">{confidenceWarning(message.attachment.confidence)}</span>
+                        )}
+                        <details>
+                          <summary>Markdown extracted from your photo</summary>
+                          <RichText text={message.attachment.markdown} className="assistant-rich-text" />
+                        </details>
+                      </div>
+                    </div>
+                  )}
                   <p>{message.content}</p>
                 </article>
               ) : (
@@ -480,10 +614,33 @@ export function StudyAssistant({
         {error && <p className="assistant-error" role="alert">{error}</p>}
         {notice && <p className="assistant-notice" role="status">{notice}</p>}
         <form className="assistant-composer" onSubmit={send}>
+          {photo && (
+            <div className="assistant-photo-preview">
+              {/* eslint-disable-next-line @next/next/no-img-element -- local thumbnail data URL */}
+              <img src={photo.thumbnail} alt="Attached photo preview" />
+              <div>
+                <strong>{photo.name}</strong>
+                <span>Compressed on this device to {photo.width}×{photo.height}. {PHOTO_PRIVACY_COPY}</span>
+                {councilOn && (
+                  <label className="assistant-photo-consent">
+                    <input
+                      type="checkbox"
+                      checked={councilMarkdownConsent}
+                      onChange={(event) => setCouncilMarkdownConsent(event.target.checked)}
+                    />
+                    <span>{PHOTO_COUNCIL_CONSENT_COPY}</span>
+                  </label>
+                )}
+              </div>
+              <button type="button" className="icon-button" aria-label="Remove attached photo" onClick={() => { setPhoto(null); setCouncilMarkdownConsent(false); }}>
+                <X size={15} />
+              </button>
+            </div>
+          )}
           <textarea
             ref={inputRef}
             aria-label="Your question"
-            placeholder={online ? "Ask a question or describe what you’re studying…" : "Offline — sending needs a connection"}
+            placeholder={online ? (photo ? "Ask about this photo (optional)…" : "Ask a question, or attach a photo of notes or a diagram…") : "Offline — sending needs a connection"}
             rows={1}
             maxLength={3000}
             value={draft}
@@ -492,6 +649,41 @@ export function StudyAssistant({
             disabled={loading || !online}
           />
           <div className="assistant-composer-row">
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="sr-only"
+              aria-label="Attach a photo"
+              onChange={(event) => { void attachPhoto(event.target.files?.[0]); event.target.value = ""; }}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="sr-only"
+              aria-label="Take a photo"
+              onChange={(event) => { void attachPhoto(event.target.files?.[0]); event.target.value = ""; }}
+            />
+            <button
+              type="button"
+              className="council-chip"
+              disabled={loading || !online}
+              title={!online ? OFFLINE_DISABLED_REASON : "Attach a photo of notes, a page or a diagram"}
+              onClick={() => photoInputRef.current?.click()}
+            >
+              <ImagePlus size={13} /> Photo
+            </button>
+            <button
+              type="button"
+              className="council-chip"
+              disabled={loading || !online}
+              title={!online ? OFFLINE_DISABLED_REASON : "Take a photo with your camera"}
+              onClick={() => cameraInputRef.current?.click()}
+            >
+              <Camera size={13} /> Camera
+            </button>
             <button
               type="button"
               className={councilOn ? "council-chip active" : "council-chip"}
@@ -512,14 +704,14 @@ export function StudyAssistant({
               </button>
             ))}
             <span className="assistant-composer-hint">
-              {draft.length > 2400 ? `${draft.length}/3000` : councilOn ? "Council verdict · 3 credits" : "Single answer · 1 credit"}
+              {draft.length > 2400 ? `${draft.length}/3000` : photo ? (councilOn ? "Photo + council · 3 credits" : "Photo question · 1 credit") : councilOn ? "Council verdict · 3 credits" : "Single answer · 1 credit"}
             </span>
             <button
               type="submit"
               className="assistant-send"
               aria-label="Send message"
               title={!online ? OFFLINE_DISABLED_REASON : undefined}
-              disabled={loading || !online || !draft.trim()}
+              disabled={loading || !online || (!draft.trim() && !photo)}
             >
               <ArrowUp size={16} />
             </button>
@@ -529,6 +721,8 @@ export function StudyAssistant({
         <p className="assistant-privacy">
           Your message is sent to Google Gemini to generate a reply
           {councilOn ? ", and with AI Council on, also to Groq-hosted models (GPT-OSS answers, Qwen judges) so they can be compared" : ""}.
+          Attached photos go to Gemini once to become markdown text; the photo itself is never sent to Groq or Qwen,
+          and council models only read the extracted markdown when you tick the consent box for that photo.
           Your conversation is saved to chat history in your account and syncs between your devices. Colosseum doesn’t save it as a Gemini conversation, but Google may retain API prompts for abuse monitoring; product
           improvement data use depends on the API project’s free or paid tier. Don’t include private grades, contact details, or
           other sensitive information. <a href="/privacy">Privacy details</a>

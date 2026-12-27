@@ -8,6 +8,7 @@ import { logServerEvent, reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
 import { buildStudySetPrompt, outputTokenBudget, resolveStudySetSize, type StudySetSize } from "@/lib/study-set-size";
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
+import { markdownQuality, MAX_DOCUMENT_MARKDOWN_CHARS } from "@/lib/document-markdown";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -24,6 +25,14 @@ const requestSchema = z.object({
   storagePath: z.string().min(3).max(512),
   quizFormat: z.enum(["multiple-choice", "essay"]).default("multiple-choice"),
   programme: programmeSchema,
+  /**
+   * Canonical markdown for this document (document-to-markdown
+   * pipeline). When it passes the quality gate, generation reads the
+   * markdown text instead of re-uploading the PDF to Gemini; credits
+   * are unchanged. Weak markdown falls back to the PDF route.
+   */
+  markdown: z.string().max(MAX_DOCUMENT_MARKDOWN_CHARS).optional(),
+  markdownConfidence: z.number().min(0).max(1).optional(),
 });
 
 /**
@@ -105,7 +114,7 @@ export async function POST(request: NextRequest) {
   }
 
   const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 8 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
+  if (contentLength > MAX_DOCUMENT_MARKDOWN_CHARS + 16 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
 
   let body: unknown;
   try {
@@ -158,7 +167,53 @@ export async function POST(request: NextRequest) {
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
   let remoteFileName: string | undefined;
+  const markdownInput = parsedRequest.data.markdown?.trim() ?? "";
+  const markdownQualityResult = markdownInput
+    ? markdownQuality(markdownInput, parsedRequest.data.markdownConfidence ?? 0)
+    : null;
+  const useMarkdown = Boolean(markdownQualityResult?.ok);
   try {
+    if (useMarkdown) {
+      logServerEvent("info", "study_set.from_markdown", { route: "/api/study-set", chars: markdownInput.length });
+      const interaction = await withModelFallback((model) => ai.interactions.create({
+        model,
+        store: false,
+        system_instruction: buildStudySetPrompt(size, quizFormat, programme),
+        generation_config: { max_output_tokens: outputTokenBudget(size, quizFormat) },
+        response_format: { type: "text", mime_type: "application/json", schema: outputSchemaFor(quizFormat) },
+        input: [
+          { type: "text", text: `Create the study set from this canonical markdown of the student's saved textbook PDF. Use a clear title based on the document and do not assume a school or grading scheme.\n\n${markdownInput}` },
+        ],
+      }, { timeout: timeoutMs, maxRetries: 0 }));
+      let output: unknown;
+      try { output = JSON.parse(interaction.output_text || ""); } catch {
+        return NextResponse.json({ error: "The study set couldn’t be formatted this time. Try the PDF again." }, { status: 502 });
+      }
+      const generatedSet = (quizFormat === "essay" ? schemas.essay : schemas.mcq).safeParse(output);
+      if (!generatedSet.success) return NextResponse.json({ error: "The generated questions need another try. Retry with a different PDF or chapter." }, { status: 502 });
+      const data = generatedSet.data;
+      const questions = data.quiz.questions.map((question) =>
+        "modelAnswer" in question
+          ? { kind: question.kind, prompt: question.prompt, options: [] as string[], answer: 0, modelAnswer: question.modelAnswer, marks: question.marks }
+          : question
+      );
+      return NextResponse.json(
+        {
+          title: data.title,
+          flashcards: data.flashcards,
+          quiz: { title: data.quiz.title, format: quizFormat, questions },
+          generatedFrom: "markdown",
+          sizing: {
+            pages: size.pages,
+            pagesEstimated: size.pagesEstimated,
+            flashcards: size.flashcards,
+            questions: quizFormat === "essay" ? size.essay.total : size.mcq.total,
+            caseStudies: questions.filter((question) => question.kind === "case-study").length,
+          },
+        },
+        { headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
     let remoteFile = await ai.files.upload({
       file: new Blob([pdfBuffer], { type: "application/pdf" }),
       config: { mimeType: "application/pdf", displayName: "Colosseum textbook PDF" },
@@ -206,6 +261,7 @@ export async function POST(request: NextRequest) {
         title: data.title,
         flashcards: data.flashcards,
         quiz: { title: data.quiz.title, format: quizFormat, questions },
+        generatedFrom: "pdf",
         sizing: {
           pages: size.pages,
           pagesEstimated: size.pagesEstimated,

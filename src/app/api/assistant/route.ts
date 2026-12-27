@@ -1,18 +1,16 @@
-import { GoogleGenAI } from "@google/genai";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { consumeAiRequest, consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
+import { consumeAiRequest } from "@/lib/ai-rate-limit";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError } from "@/lib/observability";
-import { isModelFallbackError, withModelFallback } from "@/lib/gemini";
+import { isModelFallbackError } from "@/lib/gemini";
 import { askGroq } from "@/lib/groq";
 import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
-import { COUNCIL_MEMBER_LABELS, DEFAULT_JUDGE_MODEL, runCouncil } from "@/lib/council";
+import { askGeminiText, runAssistantCouncil } from "@/lib/assistant-server";
 import { assistantModeInstruction, parseAssistantStudyMode, type AssistantStudyMode } from "@/lib/learning";
 
 export const runtime = "nodejs";
-const GEMINI_TIMEOUT_MS = 25_000;
 const SYSTEM_INSTRUCTION = "You are Colosseum’s study tutor. Help the student understand and practice academic ideas with clear, age-appropriate explanations. Break difficult topics into steps, ask guiding questions when useful, and encourage the student to do their own work. Be supportive and respectful. Do not claim to have seen course files, grades, or school records unless they are included in the current conversation. If unsure, say so.";
 
 const messageSchema = z.object({
@@ -37,22 +35,6 @@ const requestSchema = z.object({
 function systemInstructionFor(programme: ProgrammeSelection | null, studyMode: AssistantStudyMode = "normal"): string {
   const parts = [SYSTEM_INSTRUCTION, assistantCodeInstruction(programme), assistantModeInstruction(studyMode)].filter(Boolean);
   return parts.join(" ");
-}
-
-async function askGemini(apiKey: string, messages: { role: "user" | "model"; content: string }[], systemInstruction: string): Promise<string> {
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
-  const interaction = await withModelFallback((model) => ai.interactions.create({
-    model,
-    store: false,
-    system_instruction: systemInstruction,
-    input: messages.map((message) => ({
-      type: message.role === "user" ? "user_input" as const : "model_output" as const,
-      content: [{ type: "text" as const, text: message.content }],
-    })),
-  }, { timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 }));
-  const answer = interaction.output_text?.trim();
-  if (!answer) throw Object.assign(new Error("Gemini returned an empty answer"), { status: 502 });
-  return answer;
 }
 
 export async function POST(request: NextRequest) {
@@ -107,55 +89,10 @@ export async function POST(request: NextRequest) {
         { status: 503 }
       );
     }
-    const outcome = await runCouncil({
-      askGemini: () => askGemini(apiKey, messages, systemInstruction),
-      askGptOss: () => askGroq({ apiKey: groqApiKey, messages, systemInstruction }),
-      askQwen: () =>
-        askGroq({
-          apiKey: groqApiKey,
-          messages,
-          systemInstruction,
-          model: (process.env.GROQ_JUDGE_MODEL?.trim() || process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_JUDGE_MODEL),
-        }),
-      // Qwen is always the judge; Gemini/GPT-OSS only judge if Qwen fails.
-      judges: [
-        {
-          id: "qwen" as const,
-          label: COUNCIL_MEMBER_LABELS.qwen,
-          call: (prompt: string) =>
-            askGroq({
-              apiKey: groqApiKey,
-              messages: [{ role: "user", content: prompt }],
-              systemInstruction: "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
-              model: (process.env.GROQ_JUDGE_MODEL?.trim() || process.env.GROQ_TIEBREAKER_MODEL?.trim() || DEFAULT_JUDGE_MODEL),
-              maxCompletionTokens: 4000,
-            }),
-        },
-        {
-          id: "gemini" as const,
-          label: COUNCIL_MEMBER_LABELS.gemini,
-          call: (prompt: string) =>
-            askGemini(
-              apiKey,
-              [{ role: "user", content: prompt }],
-              "You are a careful judge comparing study-assistant answers. Return only the requested JSON."
-            ),
-        },
-        {
-          id: "gpt-oss" as const,
-          label: COUNCIL_MEMBER_LABELS["gpt-oss"],
-          call: (prompt: string) =>
-            askGroq({
-              apiKey: groqApiKey,
-              messages: [{ role: "user", content: prompt }],
-              systemInstruction: "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
-              maxCompletionTokens: 4000,
-            }),
-        },
-      ],
-      consumeCredits: (units: number) => consumeAiRequestUnits(supabase, "assistant", units),
-      refundCredits: (units: number, reservationId: string | null) =>
-        refundAiRequestUnits(supabase, "assistant", units, reservationId),
+    const outcome = await runAssistantCouncil({
+      supabase,
+      geminiApiKey: apiKey,
+      groqApiKey,
       messages,
       systemInstruction,
     });
@@ -178,7 +115,7 @@ export async function POST(request: NextRequest) {
 
   try {
     if (!apiKey) throw Object.assign(new Error("Gemini is not configured"), { status: 503 });
-    const answer = await askGemini(apiKey, messages, systemInstruction);
+    const answer = await askGeminiText(apiKey, messages, systemInstruction);
     return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     // Invisible provider switch: Gemini quota/availability failures retry on

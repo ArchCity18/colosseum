@@ -18,6 +18,8 @@ import { useOnline } from "@/components/offline-provider";
 import { createClient } from "@/lib/supabase/client";
 import { SavedTextbookReader } from "@/components/textbook-reader";
 import { countLabel } from "@/lib/plural";
+import { DocumentMarkdownPanel } from "@/components/document-markdown-panel";
+import { documentMarkdownFor, upsertDocumentMarkdown, type DocumentMarkdown } from "@/lib/document-markdown";
 
 function formatBytes(n: number) {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -42,6 +44,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
   const [query, setQuery] = useState("");
   const [viewing, setViewing] = useState<(StoredDocument & { displayName: string; course: string }) | null>(null);
   const [activeTextbook, setActiveTextbook] = useState<string | null>(null);
+  const [markdownDoc, setMarkdownDoc] = useState<(StoredDocument & { displayName: string }) | null>(null);
   const online = useOnline();
   const [offlineDocs, setOfflineDocs] = useState<OfflineDocumentMeta[]>([]);
   const [pinningPath, setPinningPath] = useState<string | null>(null);
@@ -239,9 +242,10 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
         const readableOffline = Boolean(offlineCopy);
         return <div className="list-row course-document-row" key={doc.path}>
         <div className="activity-icon activity-resource"><FileText size={15}/></div>
-        <div className="list-main"><strong>{doc.displayName}</strong><span>{formatBytes(doc.size)}{doc.createdAt ? ` · ${formatDate(doc.createdAt)}` : ""} · private to your account{offlineCopy ? <> · <span className="offline-badge"><Check size={11}/>{offlineCopy.pinned ? "Available offline" : "On this device"}</span></> : null}{!online && !readableOffline ? " · needs a connection to read" : ""}</span></div>
+        <div className="list-main"><strong>{doc.displayName}</strong><span>{formatBytes(doc.size)}{doc.createdAt ? ` · ${formatDate(doc.createdAt)}` : ""} · private to your account{offlineCopy ? <> · <span className="offline-badge"><Check size={11}/>{offlineCopy.pinned ? "Available offline" : "On this device"}</span></> : null}{!online && !readableOffline ? " · needs a connection to read" : ""}{documentMarkdownFor(data.documentMeta, doc.path) ? <> · <span className="offline-badge"><FileText size={11}/>Markdown ready</span></> : null}</span></div>
         <div className="course-document-actions">
           <button type="button" className="button button-primary" disabled={!online && !readableOffline} title={!online && !readableOffline ? OFFLINE_DISABLED_REASON : undefined} onClick={() => setViewing({ ...doc, course: shelf.name })}>Read</button>
+          <button type="button" className="button button-secondary" onClick={() => setMarkdownDoc(doc)} title="View, edit or create the canonical markdown generation reads"><FileText size={13}/> Markdown</button>
           <span className="offline-doc-actions">
             {offlineCopy
               ? <button type="button" className="button button-secondary" onClick={() => void removeOfflineCopy(doc)}>Remove offline copy</button>
@@ -281,6 +285,14 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
 
     {shelf.total === 0 && <div className="section-empty"><div className="empty-state-icon"><BookOpen size={18}/></div><h2>Nothing here yet.</h2><p>Upload this course’s first PDF — read it here, or turn it into a textbook chapter, flashcards and a quiz.</p><Link className="button button-primary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload a PDF</Link></div>}
 
+    {markdownDoc && <DocumentMarkdownPanel
+      displayName={markdownDoc.displayName}
+      storagePath={markdownDoc.path}
+      markdown={documentMarkdownFor(data.documentMeta, markdownDoc.path)}
+      online={online}
+      onSave={(markdown: DocumentMarkdown) => updateMeta(upsertDocumentMarkdown(readWorkspace().documentMeta ?? [], markdownDoc.path, markdown))}
+      onClose={() => setMarkdownDoc(null)}
+    />}
     {viewing && <PdfViewer document={viewing} onClose={() => setViewing(null)} />}
     {activeTextbook && (() => { const t = (data.textbooks ?? []).find((x) => x.id === activeTextbook); return t ? <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setActiveTextbook(null); }}><section className="workflow-modal" role="dialog" aria-modal="true" aria-label="Textbook chapter"><header><h2>Textbook chapter</h2><button className="icon-button" onClick={() => setActiveTextbook(null)} aria-label="Close dialog"><X size={18}/></button></header><SavedTextbookReader textbook={t}/></section></div> : null; })()}
   </div>;

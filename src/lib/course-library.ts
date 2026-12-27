@@ -15,6 +15,7 @@ export type DocumentMeta = {
   path: string;
   course: string;
   displayName?: string;
+  markdown?: import("./document-markdown").DocumentMarkdown;
 };
 
 export type CourseShelf = {
@@ -106,7 +107,7 @@ export function filterShelf(shelf: CourseShelf, query: string): CourseShelf {
 export function assignDocumentCourse(meta: DocumentMeta[], path: string, course: string): DocumentMeta[] {
   const name = normalizeCourseName(course).slice(0, 200);
   const existing = meta.find((item) => item.path === path);
-  if (!name && !existing?.displayName) return meta.filter((item) => item.path !== path);
+  if (!name && !existing?.displayName && !existing?.markdown) return meta.filter((item) => item.path !== path);
   if (existing) return meta.map((item) => (item.path === path ? { ...item, course: name } : item));
   return [...meta, { path, course: name }];
 }

@@ -99,6 +99,32 @@ export default function HelpPage() {
         </section>
 
         <section>
+          <h2>Photos and document markdown</h2>
+          <p>
+            In the study assistant you can attach or take a photo of notes, a textbook page or a
+            diagram (circuit, graph, flowchart, table, geometry, handwriting). Your photo is
+            compressed on your device and sent to Google Gemini once, which converts it to
+            markdown text — diagrams become their native structure, like a circuit netlist or a
+            graph data table. The assistant answers from that markdown, which you can view in the
+            chat. A photo question costs the same as a text one: 1 assistant credit, or 3 with AI
+            Council. Your photo is never sent to Groq or Qwen; with AI Council on, the extracted
+            markdown text (not the photo) goes to those models only if you tick the consent box
+            for that photo. If the photo is too blurry to read reliably, Colosseum shows you the
+            markdown and asks for a clearer photo instead of guessing.
+          </p>
+          <p>
+            PDFs in your library also get a canonical markdown version: open Courses, find the
+            document and choose <strong>Markdown</strong> to view, edit or correct it, or convert
+            it. Conversion runs on Colosseum’s server and uses no AI credits. Flashcards, quizzes
+            and textbook chapters read the markdown when it is good enough — cheaper and
+            correctable — and fall back to the original PDF when it is not (for example scanned
+            PDFs). The original PDF always stays in your library. Saved markdown syncs between
+            your devices and reads/edits offline; converting and photo questions need a
+            connection.
+          </p>
+        </section>
+
+        <section>
           <h2>Delete my account or export my data</h2>
           <p>
             Go to <Link href="/settings">Settings</Link> and use{" "}
@@ -133,7 +159,7 @@ export default function HelpPage() {
             <strong>Make available offline</strong> pins a PDF to the device so it reads offline;
             recently opened PDFs (up to 25 MB) are kept automatically, within a 200 MB offline
             budget. Offline copies belong to your account on that device and are removed when you
-            sign out. Generation, uploads, the study assistant, AI Council and study groups need a
+            sign out. Generation, uploads, photo questions, PDF-to-markdown conversion, the study assistant, AI Council and study groups need a
             connection. Browsers can still clear site storage under storage pressure, so keep
             anything irreplaceable in your private library online as well.
           </p>

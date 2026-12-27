@@ -7,6 +7,8 @@ import {
 import { isProgrammeId, type ProgrammeSelection } from "./programme";
 import { parseHistoryCollapsed, type LocalChat } from "./chat-history";
 import { parseAssistantStudyMode, type AssistantStudyMode, type Confidence } from "./learning";
+import { DOCUMENT_KINDS, MAX_DOCUMENT_MARKDOWN_CHARS, MAX_PHOTO_MARKDOWN_CHARS, type DocumentMarkdown } from "./document-markdown";
+export type { DocumentMarkdown } from "./document-markdown";
 export type { AssistantStudyMode, Confidence } from "./learning";
 
 export type { LocalChat, LocalChatMessage } from "./chat-history";
@@ -122,8 +124,13 @@ export type WorkspaceData = {
   assistantHistoryCollapsed?: boolean;
   /** Assistant study mode: normal, try-first, or explain-it-back. */
   assistantStudyMode?: AssistantStudyMode;
-  /** Course assignment + display name for PDFs in the private library. */
-  documentMeta?: { path: string; course: string; displayName?: string }[];
+  /**
+   * Course assignment + display name for PDFs in the private library,
+   * plus each document's canonical markdown (document-to-markdown
+   * pipeline). Synced in the existing documentMeta section, so no new
+   * migration; payload shape change bumps sync schema to v2.
+   */
+  documentMeta?: { path: string; course: string; displayName?: string; markdown?: DocumentMarkdown }[];
   /** Confidence-calibration log from quizzes/flashcards (synced). */
   confidenceLog?: { confidence: Confidence; correct: boolean; at: string }[];
 };
@@ -242,12 +249,21 @@ const councilInfoSchema = z.object({
   incomplete: z.string().max(2000).optional(),
   creditsCharged: z.number().int().min(0).max(10),
 });
+const chatPhotoAttachmentSchema = z.object({
+  thumbnail: z.string().max(80_000),
+  markdown: z.string().max(MAX_PHOTO_MARKDOWN_CHARS + 10_000),
+  kind: z.enum(DOCUMENT_KINDS),
+  confidence: z.number().min(0).max(1),
+  tokenEstimate: z.number().int().min(0).max(1_000_000),
+  sourceTokenEstimate: z.number().int().min(0).max(1_000_000),
+});
 const localChatSchema = z.object({
   id: idField, title: z.string().max(200), createdAt: dateField, updatedAt: dateField,
   messages: z.array(z.object({
     role: z.enum(["user", "model"]),
     content: z.string().max(30_000),
     council: councilInfoSchema.optional(),
+    attachment: chatPhotoAttachmentSchema.optional(),
   })).max(200),
 });
 const programmeSchema = z.object({
@@ -255,9 +271,20 @@ const programmeSchema = z.object({
   customLabel: z.string().trim().max(120).optional(),
 });
 
+const documentMarkdownSchema = z.object({
+  markdown: z.string().max(MAX_DOCUMENT_MARKDOWN_CHARS),
+  source: z.enum(["digital-pdf", "photo", "edited"]),
+  kind: z.enum(DOCUMENT_KINDS),
+  confidence: z.number().min(0).max(1),
+  tokenEstimate: z.number().int().min(0).max(10_000_000),
+  sourceTokenEstimate: z.number().int().min(0).max(10_000_000),
+  pages: z.number().int().min(0).max(100_000).optional(),
+  updatedAt: dateField,
+});
 const documentMetaSchema = z.object({
   path: z.string().min(1).max(500), course: z.string().max(200),
   displayName: z.string().max(200).optional(),
+  markdown: documentMarkdownSchema.optional(),
 });
 const confidenceLogSchema = z.object({
   confidence: z.enum(["guessing", "fairly-sure", "certain"]),
