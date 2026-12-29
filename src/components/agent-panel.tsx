@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bot, Check, GraduationCap, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
+import { Check, GraduationCap, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
+import { EddyOrb } from "@/components/eddy-orb";
 import { RichText } from "@/components/rich-text";
 import {
   activeWorkspaceUserId, newId, readWorkspace, writeWorkspace, WORKSPACE_EVENT,
@@ -17,9 +18,9 @@ import {
 import type { ProgrammeSelection } from "@/lib/programme";
 
 /**
- * Agent mode panel: named entry in the assistant, exam-prep flagship,
+ * Eddy panel: named entry in the assistant and top bar, exam-prep flagship,
  * approval cards for every write/spend proposal, audit log, and the
- * "What your agent has learned" panel with consent + forget controls.
+ * "What Eddy has learned" panel with consent + forget controls.
  * Honest copy throughout: no fine-tuning claim — knowledge pack +
  * tools + harness, and self-learning = your patterns, not your documents.
  */
@@ -61,7 +62,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
 
   async function run(runGoal: string) {
     const ownerId = activeWorkspaceUserId();
-    if (!ownerId) { setError("Sign in again to use Agent mode."); return; }
+    if (!ownerId) { setError("Sign in again to ask Eddy."); return; }
     if (!runGoal.trim() || running) return;
     setRunning(true); setError(""); setResult(null); setDecided({});
     try {
@@ -77,7 +78,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
         }),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || "The agent couldn't run.");
+      if (!response.ok) throw new Error(body.error || "Eddy couldn't run.");
       const outcome = body as AgentRunResult;
       setResult(outcome);
       appendAudit(outcome.audit);
@@ -90,7 +91,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
           { id: newId(), pattern: `run failed after ${outcome.steps} steps` }));
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The agent couldn't run. Please try again.");
+      setError(cause instanceof Error ? cause.message : "Eddy couldn't run. Please try again.");
     } finally {
       setRunning(false);
       onCreditsChanged();
@@ -127,7 +128,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
           return;
         }
         saveMemory(applyApprovedMemoryProposal(ws.agentMemory, proposal.proposal, "approved-proposal", new Date(), newId()));
-        setDecided((d) => ({ ...d, [proposal.id]: "Remembered. See “What your agent has learned” to forget it any time." }));
+        setDecided((d) => ({ ...d, [proposal.id]: "Remembered. See “What Eddy has learned” to forget it any time." }));
       } else if (proposal.kind === "generate-study-set" || proposal.kind === "generate-textbook") {
         const meta = (ws.documentMeta ?? []).find((d) => d.path === proposal.documentPath);
         const md = meta?.markdown
@@ -195,9 +196,9 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
   }
 
   return (
-    <div className="agent-panel" aria-label="Agent mode">
+    <div className="agent-panel" aria-label="Ask Eddy">
       <div className="agent-panel-head">
-        <span><Bot size={15} aria-hidden="true" /> Agent mode</span>
+        <span><EddyOrb size={26} /> Eddy</span>
         <span className="agent-price">
           {AGENT_PRICING.baseRunAssistantCredits} assistant credits per run, read tools + plan included ·
           max {AGENT_PRICING.maxSteps} steps · write/spend only after your approval
@@ -226,13 +227,13 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
       </div>
       <div className="agent-goal-row">
         <input value={goal} onChange={(e) => setGoal(e.target.value)} maxLength={3000}
-          placeholder="Or give the agent a goal — e.g. find where triggers are explained in my slides and drill my weakest topic"
-          aria-label="Agent goal" />
+          placeholder="Or give Eddy a goal — e.g. find where triggers are explained in my slides and drill my weakest topic"
+          aria-label="Goal for Eddy" />
         <button type="button" disabled={running || !online || !goal.trim()} onClick={() => void run(goal)}>
-          {running ? "Running…" : "Run agent"}
+          {running ? "Eddy is working…" : "Ask Eddy"}
         </button>
       </div>
-      {!online && <p className="agent-note">Agent mode needs a connection. Your materials and learned panel stay readable offline.</p>}
+      {!online && <p className="agent-note">Eddy needs a connection. Your materials and learned panel stay readable offline.</p>}
       {error && <p className="assistant-error" role="alert">{error}</p>}
 
       {result && (
@@ -250,7 +251,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
             </p>
           )}
           {result.loop.length > 0 && (
-            <ol className="agent-loop" aria-label="Agent loop progress">
+            <ol className="agent-loop" aria-label="Eddy progress">
               {result.loop.map((entry, i) => (
                 <li key={i}><strong>{entry.phase}</strong> · step {entry.iteration} — {entry.detail}</li>
               ))}
@@ -268,7 +269,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
                   </button>
                 ))}
               </div>
-              <p className="agent-note">Add the exam date above, then pick — the agent prepares, you decide.</p>
+              <p className="agent-note">Add the exam date above, then pick — Eddy prepares, you decide.</p>
             </div>
           )}
           {result.deepLinks.map((link) => (
@@ -315,7 +316,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
       <div className="agent-learned">
         <button type="button" className="agent-learned-toggle" aria-expanded={showLearned}
           onClick={() => setShowLearned((v) => !v)}>
-          What your agent has learned {showLearned ? "▾" : "▸"}
+          What Eddy has learned {showLearned ? "▾" : "▸"}
         </button>
         {showLearned && (
           <div className="agent-learned-body">
@@ -323,7 +324,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
               <input type="checkbox" checked={memory.consent}
                 onChange={(e) => saveMemory({ ...memory, consent: e.target.checked, updatedAt: new Date().toISOString() })} />
               <span>
-                Let my agent learn my patterns (style, topic mastery from my quiz/flashcard results,
+                Let Eddy learn my patterns (style, topic mastery from my quiz/flashcard results,
                 exam dates, plan pacing, corrections). Stored in my synced workspace, included in
                 account export, deleted with my account. Not trained on my documents; never shared
                 across students. Off = no learning and no memory read.
@@ -359,7 +360,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
                     <button type="button" onClick={() => saveMemory(forgetMemoryItem(memory, "correction", c.id))}>Forget</button></p>
                 ))}
                 {memory.gaps.length > 0 && (
-                  <p className="agent-note">Knowledge gaps logged (agent said don’t-know): {memory.gaps.map((g) => g.topic).join("; ")}</p>
+                  <p className="agent-note">Knowledge gaps logged (Eddy said don’t-know): {memory.gaps.map((g) => g.topic).join("; ")}</p>
                 )}
                 {memory.failures.length > 0 && (
                   <p className="agent-note">Failure patterns for eval review (no document content): {memory.failures.map((f) => f.pattern).join("; ")}</p>
@@ -367,11 +368,11 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
                 <p className="agent-note">{memory.feedback.length} feedback rating{memory.feedback.length === 1 ? "" : "s"} remembered.</p>
                 <button type="button" className="agent-forget-all"
                   onClick={() => saveMemory(forgetAllMemory())}>
-                  Forget everything my agent has learned
+                  Forget everything Eddy has learned
                 </button>
               </>
             ) : (
-              <p className="agent-note">Self-learning is off. The agent still works — it just starts fresh every run.</p>
+              <p className="agent-note">Self-learning is off. Eddy still works — it just starts fresh every run.</p>
             )}
           </div>
         )}
@@ -379,7 +380,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
 
       {audit.length > 0 && (
         <details className="agent-audit">
-          <summary>Agent audit log ({audit.length}) — actions, costs, approvals; no document content</summary>
+          <summary>Eddy audit log ({audit.length}) — actions, costs, approvals; no document content</summary>
           <ul>
             {[...audit].slice(-12).reverse().map((entry) => (
               <li key={entry.id}>

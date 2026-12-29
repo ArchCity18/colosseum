@@ -1,4 +1,4 @@
-# Memory (self-learning)
+# Memory (Eddy self-learning)
 Purpose: per-student patterns, consent-gated, in synced workspace
 (agentMemory section, schema v4; audit in agentAudit).
 Inputs: student actions, quiz/flashcard outcomes, approved proposals.

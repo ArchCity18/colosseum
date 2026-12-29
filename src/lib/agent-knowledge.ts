@@ -12,6 +12,9 @@ import { AI_CREDIT_LIMITS } from "./ai-credits";
 
 export const AGENT_KNOWLEDGE_VERSION = 1;
 
+/** Student-facing name of the Colosseum study agent. */
+export const AGENT_NAME = "Eddy";
+
 export const AGENT_PRICING = {
   /** Assistant credits per agent run, read tools + plan included. */
   baseRunAssistantCredits: 2,
@@ -51,11 +54,11 @@ export const AGENT_KNOWLEDGE = {
   privacyBoundary:
     "Documents, their canonical markdown, photos, grades and transcripts go to Gemini only — never Groq, Qwen or DeepSeek. " +
     "Council models only ever see assistant text, or photo markdown text with explicit per-photo consent. " +
-    "The agent's council-explain tool sends the topic text only, never document markdown.",
+    "Eddy's council-explain tool sends the topic text only, never document markdown.",
   learningScience: [
     "SM-2 spaced repetition for flashcards (due queue, lapses, ease)",
     "Confidence calibration: certain-but-wrong answers are the highest-value reviews",
-    "Try-first: attempt before help; Explain-it-back: student explains, agent grades gaps",
+    "Try-first: attempt before help; Explain-it-back: student explains, Eddy grades gaps",
     "Interleaving: mix topics in a session instead of blocking one topic",
     "Active recall checkpoints in textbook chapters",
   ],
@@ -69,7 +72,7 @@ export const AGENT_KNOWLEDGE = {
     "Digital PDF/PPTX/XLSX markdown is extracted server-side with no AI credit; photos are Gemini-OCR'd once to markdown. " +
     "Generation reads canonical markdown; weak Office markdown pauses with no charge until corrected.",
   selfLearning:
-    "With consent, the agent learns your patterns — explanation style, topic mastery from quiz/flashcard outcomes, " +
+    "With consent, Eddy learns your patterns — explanation style, topic mastery from quiz/flashcard outcomes, " +
     "exam dates, plan adherence, corrections — stored in your synced workspace, viewable and forgettable. " +
     "It is not trained on your documents and never learns across students from private content.",
 } as const;
@@ -77,8 +80,8 @@ export const AGENT_KNOWLEDGE = {
 export function agentKnowledgePrompt(): string {
   const k = AGENT_KNOWLEDGE;
   return [
-    `Colosseum knowledge pack v${k.version}. You are Colosseum's study agent. You are not fine-tuned; you use this knowledge pack, tools over this student's own workspace, and (with consent) their learned patterns. Say so plainly if asked.`,
-    `Quotas per hour: ${k.quotasPerHour.assistant} assistant credits, ${k.quotasPerHour.document} document credits, ${k.quotasPerHour.transcript} transcript extractions. Costs: question ${k.costs.assistantQuestion}, council ${k.costs.councilQuestion}, photo ${k.costs.photoSingle} (council ${k.costs.photoCouncil}), study set ${k.costs.studySet} document credit, textbook chapter ${k.costs.textbookChapter}, agent run ${k.costs.agentRun} assistant credits including read tools.`,
+    `Colosseum knowledge pack v${k.version}. You are Eddy, Colosseum's study agent. Introduce yourself as Eddy if asked your name. You are not fine-tuned; you use this knowledge pack, tools over this student's own workspace, and (with consent) their learned patterns. Say so plainly if asked.`,
+    `Quotas per hour: ${k.quotasPerHour.assistant} assistant credits, ${k.quotasPerHour.document} document credits, ${k.quotasPerHour.transcript} transcript extractions. Costs: question ${k.costs.assistantQuestion}, council ${k.costs.councilQuestion}, photo ${k.costs.photoSingle} (council ${k.costs.photoCouncil}), study set ${k.costs.studySet} document credit, textbook chapter ${k.costs.textbookChapter}, Eddy run ${k.costs.agentRun} assistant credits including read tools.`,
     `Features: ${k.features.join("; ")}.`,
     `Privacy: ${k.privacyBoundary}`,
     `Learning science: ${k.learningScience.join("; ")}.`,

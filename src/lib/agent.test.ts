@@ -60,7 +60,21 @@ test("knowledge pack pins quotas, costs, privacy; ICM mirror agrees", () => {
     assert.ok(inMirror || inIdentity, `ICM mirror missing ${fact}`);
   }
   const help = readFileSync(new URL("../app/help/page.tsx", import.meta.url), "utf8");
-  assert.match(help, /Agent mode/);
+  assert.match(help, /Ask Eddy/);
+  assert.match(help, /What Eddy has learned/);
+  assert.match(agentKnowledgePrompt(), /You are Eddy/);
+  const identity = readFileSync(new URL("../../agent/context/identity/CONTEXT.md", import.meta.url), "utf8");
+  assert.match(identity, /Eddy/);
+  const shell = readFileSync(new URL("../components/app-shell.tsx", import.meta.url), "utf8");
+  assert.match(shell, /EddyLauncher/);
+  const launcher = readFileSync(new URL("../components/eddy-launcher.tsx", import.meta.url), "utf8");
+  assert.match(launcher, /aria-label="Ask Eddy"/);
+  assert.match(launcher, /AgentPanel/);
+  const agentCss = readFileSync(new URL("../app/agent.css", import.meta.url), "utf8");
+  assert.match(agentCss, /\.eddy-launch \{[^}]*min-height: 44px/);
+  assert.match(agentCss, /prefers-reduced-motion: reduce[\s\S]*\.eddy-orb-body[\s\S]*animation: none/);
+  const privacy = readFileSync(new URL("../app/privacy/page.tsx", import.meta.url), "utf8");
+  assert.match(privacy, /Eddy and self-learning/);
   assert.match(help, /2 assistant credits/);
 });
 

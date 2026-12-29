@@ -72,3 +72,83 @@
 
 .agent-loop { margin: 0; padding-left: 20px; display: grid; gap: 3px; font-size: 13px; color: var(--muted); line-height: 1.5; }
 .agent-loop strong { color: var(--green); text-transform: capitalize; }
+
+/* Eddy: top-bar launcher + drawer. Theme tokens only; the orb face is
+   cream-on-deep-green in both themes so it stays readable. Drawer sits
+   at z 40 — above the topbar/tab bar, below modals (59+). */
+.eddy-launch {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; min-width: 44px; padding: 5px 14px 5px 7px;
+  border-radius: 999px; cursor: pointer; font: inherit; font-weight: 700;
+  font-size: 13.5px; color: var(--ink);
+  border: 1px solid var(--green-border); background: var(--green-soft);
+  transition: transform .16s ease, background .16s ease, box-shadow .16s ease;
+  -webkit-tap-highlight-color: transparent; flex: none;
+}
+.eddy-launch:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm, 0 4px 14px rgb(23 61 40 / 14%)); }
+.eddy-launch:active { transform: scale(.97); }
+.eddy-launch:focus-visible, .eddy-drawer-close:focus-visible {
+  outline: 3px solid var(--green); outline-offset: 2px;
+}
+.eddy-launch-label-short { display: none; }
+.eddy-orb { display: inline-grid; place-items: center; flex: none; color: var(--green); }
+.eddy-orb svg { display: block; overflow: visible; }
+.eddy-orb-body { transform-origin: 24px 24px; animation: eddy-breathe 3.2s ease-in-out infinite; }
+.eddy-orb-eyes { transform-origin: 24px 23px; animation: eddy-blink 4.6s ease-in-out infinite; }
+.eddy-orb-orbit { transform-origin: 24px 24px; animation: eddy-orbit 7s linear infinite; }
+@keyframes eddy-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
+}
+@keyframes eddy-blink {
+  0%, 91%, 100% { transform: scaleY(1); }
+  94% { transform: scaleY(.12); }
+  97% { transform: scaleY(1); }
+}
+@keyframes eddy-orbit { to { transform: rotate(360deg); } }
+
+.eddy-scrim {
+  position: fixed; inset: 0; z-index: 39; border: 0; padding: 0; cursor: pointer;
+  background: rgb(16 28 20 / 42%); backdrop-filter: blur(2px);
+}
+.eddy-drawer {
+  position: fixed; z-index: 40; top: 0; right: 0; bottom: 0;
+  width: min(520px, 100vw); display: flex; flex-direction: column;
+  background: var(--panel); color: var(--ink);
+  border-left: 1px solid var(--line-strong);
+  box-shadow: -18px 0 44px rgb(16 28 20 / 22%);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-right: env(safe-area-inset-right);
+  box-sizing: border-box;
+}
+.eddy-drawer-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border-bottom: 1px solid var(--line);
+}
+.eddy-drawer-title { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; }
+.eddy-drawer-title small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+.eddy-drawer-close {
+  width: 44px; height: 44px; flex: none; display: grid; place-items: center;
+  border-radius: 12px; cursor: pointer; border: 1px solid var(--line-strong);
+  background: var(--surface-subtle); color: var(--ink);
+}
+.eddy-drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 18px; }
+.eddy-drawer .agent-panel { margin: 12px; }
+
+@media (max-width: 640px) {
+  /* Make room for Eddy in the phone topbar: breadcrumb yields first. */
+  .topbar:has(.eddy-launch) .breadcrumb { display: none; }
+  .eddy-launch { padding: 5px 11px 5px 6px; gap: 6px; font-size: 13px; }
+  .eddy-launch-label { display: none; }
+  .eddy-launch-label-short { display: inline; }
+  .eddy-drawer { width: 100vw; border-left: 0; }
+}
+@media (max-width: 400px) {
+  .topbar-actions > .sync-pill { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eddy-orb-body, .eddy-orb-eyes, .eddy-orb-orbit { animation: none !important; }
+  .eddy-launch { transition: none; }
+  .eddy-launch:hover, .eddy-launch:active { transform: none; }
+}

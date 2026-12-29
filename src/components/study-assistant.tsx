@@ -32,7 +32,7 @@ import type { ChatPhotoAttachment } from "@/lib/chat-history";
 export type AssistantMessage = { role: "user" | "model"; content: string; council?: CouncilInfo; attachment?: ChatPhotoAttachment };
 
 const starters = [
-  "Prepare me for my exam",
+  "Ask Eddy to prepare me for my exam",
   "Explain triggers in DBMS",
   "Quiz me on a topic I choose",
   "Help me make a study plan",
@@ -526,7 +526,7 @@ export function StudyAssistant({
         <span className="assistant-chat-title">
           <Sparkles size={14} aria-hidden="true" /> Study assistant
           {councilOn && <span className="assistant-chat-mode">AI Council on</span>}
-          {agentOn && <span className="assistant-chat-mode">Agent mode on</span>}
+          {agentOn && <span className="assistant-chat-mode">Eddy on</span>}
         </span>
         <button className="chat-clear" type="button" onClick={startNewChat}>
           <Plus size={13} /> New chat
@@ -545,7 +545,7 @@ export function StudyAssistant({
                   type="button"
                   key={starter}
                   onClick={() => {
-                    if (starter === "Prepare me for my exam") { setAgentOn(true); return; }
+                    if (starter === "Ask Eddy to prepare me for my exam") { setAgentOn(true); return; }
                     setDraft(starter); inputRef.current?.focus();
                   }}
                 >
@@ -699,11 +699,11 @@ export function StudyAssistant({
               type="button"
               className={agentOn ? "council-chip active" : "council-chip"}
               aria-pressed={agentOn}
-              aria-label="Toggle Agent mode"
+              aria-label="Toggle Eddy"
               onClick={() => setAgentOn((value) => !value)}
-              title="Agent mode: inspects your materials, proposes a plan, acts only after your approval (2 assistant credits per run)"
+              title="Ask Eddy: inspects your materials, proposes a plan, acts only after your approval (2 assistant credits per run)"
             >
-              <Bot size={13} /> Agent mode
+              <Bot size={13} /> Eddy
             </button>
             <button
               type="button"

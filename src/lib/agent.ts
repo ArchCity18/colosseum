@@ -362,8 +362,8 @@ export async function runAgentHarness(input: {
       entries.push(audit("model-failed", `step ${step}`, now));
       return result("failed",
         toolSuccesses === 0
-          ? "The agent couldn't start, so the base charge is refunded. Try again in a moment."
-          : "The agent stopped partway. Nothing was written or spent beyond the base run charge; approved actions, if any, are in the audit log.",
+          ? "Eddy couldn't start, so the base charge is refunded. Try again in a moment."
+          : "Eddy stopped partway. Nothing was written or spent beyond the base run charge; approved actions, if any, are in the audit log.",
         [], step, toolSuccesses, deepLinks);
     }
 
@@ -449,7 +449,7 @@ export async function runAgentHarness(input: {
 
   entries.push(audit("step-cap", `max ${maxSteps} steps`, now, base));
   return result("step-cap",
-    `The agent hit its ${maxSteps}-step cap and stopped safely. Nothing was written or spent beyond the base run charge. Ask a narrower question to continue.`,
+    `Eddy hit the ${maxSteps}-step cap and stopped safely. Nothing was written or spent beyond the base run charge. Ask a narrower question to continue.`,
     [], maxSteps, toolSuccesses, deepLinks);
 }
 

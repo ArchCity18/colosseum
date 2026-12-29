@@ -1,5 +1,5 @@
 # Tools
-Purpose: what the agent may do over the signed-in student's own data.
+Purpose: what Eddy may do over the signed-in student's own data.
 Inputs: validated workspace snapshot (ownerId must equal session user).
 Outputs: read results, or proposals awaiting approval.
 Read (included in base charge): list_materials, search_documents,

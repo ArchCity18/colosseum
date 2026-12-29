@@ -34,14 +34,14 @@ export async function POST(request: NextRequest) {
   }
   if (!agentEnabled()) {
     return NextResponse.json(
-      { error: "Agent mode is turned off right now. The study assistant still works as normal.", agentDisabled: true },
+      { error: "Eddy is turned off right now. The study assistant still works as normal.", agentDisabled: true },
       { status: 503 });
   }
   const supabase = await createClient(request);
   if (!supabase) return NextResponse.json({ error: "Sign-in service is not configured." }, { status: 503 });
   const { data, error: authError } = await supabase.auth.getUser();
   if (authError || !data.user) {
-    return NextResponse.json({ error: "Please sign in again to use Agent mode." }, { status: 401 });
+    return NextResponse.json({ error: "Please sign in again to ask Eddy." }, { status: 401 });
   }
   if (requestBearerNeedsMfa(request, data.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "That workspace snapshot is too large for one agent run." }, { status: 413 });
   }
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return NextResponse.json({ error: "Agent mode is not configured yet." }, { status: 503 });
+  if (!apiKey) return NextResponse.json({ error: "Eddy is not configured yet." }, { status: 503 });
 
   let raw: unknown;
   try { raw = await request.json(); } catch {
@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
   }
   if (charge.result === "unavailable") {
-    return NextResponse.json({ error: "Agent mode is temporarily unavailable. Please try again shortly." }, { status: 503 });
+    return NextResponse.json({ error: "Eddy is temporarily unavailable. Please try again shortly." }, { status: 503 });
   }
 
   try {
@@ -112,7 +112,7 @@ export async function POST(request: NextRequest) {
     await refundAiRequestUnits(supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits, charge.reservationId);
     void reportServerError("agent.failed", error, { route: "/api/agent" });
     return NextResponse.json(
-      { error: "The agent couldn’t run, so the base charge was refunded. Please try again in a moment." },
+      { error: "Eddy couldn’t run, so the base charge was refunded. Please try again in a moment." },
       { status: 502 });
   }
 }
