@@ -37,6 +37,7 @@ import { shouldKeepLocalOwner } from "@/lib/offline";
 import { clearOfflineDocumentsForUser } from "@/lib/offline-documents";
 import { warmOfflineShell } from "@/components/offline-provider";
 import { SyncStatusPill, flushWorkspaceSync } from "@/components/workspace-sync-provider";
+import { EddyLauncher } from "@/components/eddy-launcher";
 
 const iconMap = {
   LayoutDashboard,
@@ -419,6 +420,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="topbar-actions">
             <SyncStatusPill />
+            <EddyLauncher />
             <label className="topbar-search">
               <Search size={15} />
               <input

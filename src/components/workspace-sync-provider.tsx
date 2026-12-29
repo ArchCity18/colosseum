@@ -190,7 +190,7 @@ function classifyError(error: { code?: string; message?: string } | null): SyncF
     code === "42P01" ||
     code === "PGRST202" ||
     code === "PGRST205" ||
-    /workspace_sections|push_workspace_section|schema cache/i.test(message)
+    /workspace_sections|push_workspace_section|schema cache|Unknown workspace section/i.test(message)
   ) {
     return { kind: "unavailable", message };
   }

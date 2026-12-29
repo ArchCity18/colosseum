@@ -130,6 +130,31 @@ export default function HelpPage() {
         </section>
 
         <section>
+          <h2>Eddy and self-learning</h2>
+          <p>
+            Tap <strong>Ask Eddy</strong> at the top of any page, or open <strong>Eddy</strong> in the study assistant (try <strong>Ask Eddy to prepare me for my exam</strong>). Eddy
+            inspects your own materials, due flashcards and weak topics, then proposes a dated revision
+            plan. A run costs 2 assistant credits including those read-only checks, runs at most 8 steps,
+            and you set a credit budget before it starts. Anything that writes or spends — creating tasks,
+            generating a study set (1 document credit) or textbook chapter (2), an AI Council explanation
+            (3 assistant credits, topic text only) — appears on an approval card showing the exact action
+            and cost, and nothing runs until you approve. Declining costs nothing. Eddy is not
+            fine-tuned: it uses a knowledge pack about Colosseum, tools over your workspace, and a checked
+            harness, and every run leaves an audit log (actions, costs, approvals — no document content)
+            you can read in the panel.
+          </p>
+          <p>
+            With your consent, Eddy also learns your patterns: preferred explanation style, topic
+            mastery from your quiz and flashcard results, exam dates, how plan pacing should adjust when
+            tasks slip, and your corrections and feedback. It is not trained on your documents and never
+            learns across students. Open <strong>What Eddy has learned</strong> to see, forget
+            individual items, or forget everything; turning consent off stops all learning and memory use.
+            Learned data syncs with your workspace, is included in account export, and is deleted with
+            your account.
+          </p>
+        </section>
+
+        <section>
           <h2>Delete my account or export my data</h2>
           <p>
             Go to <Link href="/settings">Settings</Link> and use{" "}

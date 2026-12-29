@@ -231,7 +231,7 @@ test("canonical markdown syncs in documentMeta and survives course moves + edits
   const newerMeta = upsertDocumentMarkdown(meta, "u1/a.pdf", edited);
   const newer = { schemaVersion: 2, items: newerMeta, meta: { "u1/a.pdf": "2026-12-27T02:00:00.000Z" }, tombstones: {} };
   const merged = mergeSection("documentMeta", older, newer);
-  assert.equal(merged.schemaVersion, 3); // v3: PPTX/XLSX markdown sources
+  assert.equal(merged.schemaVersion, 4); // v4: agent sections (v3 added PPTX/XLSX markdown)
   const item = (merged.items as { markdown?: DocumentMarkdown }[])[0];
   assert.equal(item.markdown?.source, "edited");
 });

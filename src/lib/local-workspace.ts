@@ -8,6 +8,10 @@ import { isProgrammeId, type ProgrammeSelection } from "./programme";
 import { parseHistoryCollapsed, type LocalChat } from "./chat-history";
 import { parseAssistantStudyMode, type AssistantStudyMode, type Confidence } from "./learning";
 import { DOCUMENT_KINDS, MAX_DOCUMENT_MARKDOWN_CHARS, MAX_PHOTO_MARKDOWN_CHARS, type DocumentMarkdown } from "./document-markdown";
+import { parseAgentMemory, type AgentMemory } from "./agent-memory";
+import type { AgentAuditEntry } from "./agent";
+export type { AgentMemory } from "./agent-memory";
+export type { AgentAuditEntry } from "./agent";
 export type { DocumentMarkdown } from "./document-markdown";
 export type { AssistantStudyMode, Confidence } from "./learning";
 
@@ -133,6 +137,10 @@ export type WorkspaceData = {
   documentMeta?: { path: string; course: string; displayName?: string; markdown?: DocumentMarkdown }[];
   /** Confidence-calibration log from quizzes/flashcards (synced). */
   confidenceLog?: { confidence: Confidence; correct: boolean; at: string }[];
+  /** Agent self-learning memory, consent-gated (synced, schema v4). */
+  agentMemory?: AgentMemory;
+  /** Agent audit log: actions/costs/approvals, no content (synced). */
+  agentAudit?: AgentAuditEntry[];
 };
 
 const OWNER_KEY = "colosseum.local-workspace.owner.v1";
@@ -293,6 +301,11 @@ const confidenceLogSchema = z.object({
   confidence: z.enum(["guessing", "fairly-sure", "certain"]),
   correct: z.boolean(), at: dateField,
 });
+const agentAuditSchema = z.object({
+  id: idField, at: dateField, action: z.string().max(80), detail: z.string().max(500),
+  costAssistant: z.number().int().min(0).max(40), costDocument: z.number().int().min(0).max(12),
+  approval: z.enum(["not-needed", "pending", "approved", "declined"]),
+});
 
 /**
  * Validation results memoised by item identity. Workspace data is treated
@@ -360,6 +373,8 @@ export function parseWorkspaceData(value: unknown): WorkspaceData {
     assistantHistoryCollapsed: parseHistoryCollapsed(raw.assistantHistoryCollapsed),
     assistantStudyMode: parseAssistantStudyMode(raw.assistantStudyMode),
     confidenceLog: validItems(raw.confidenceLog, confidenceLogSchema).slice(-500),
+    agentMemory: parseAgentMemory(raw.agentMemory),
+    agentAudit: validItems(raw.agentAudit, agentAuditSchema).slice(-200),
   };
 }
 
