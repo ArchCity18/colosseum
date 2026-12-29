@@ -16,7 +16,7 @@ test("batch validation rejects non-PDF, oversize, empty and duplicate names", ()
   );
   assert.deepEqual(accepted.map((f) => f.name), ["a.pdf"]);
   assert.equal(rejected.length, 5);
-  assert.match(rejected[0].reason, /Not a PDF/);
+  assert.match(rejected[0].reason, /Not a PDF, PowerPoint/);
   assert.match(rejected[1].reason, /50 MB/);
   assert.match(rejected[3].reason, /Already in the queue/);
 });

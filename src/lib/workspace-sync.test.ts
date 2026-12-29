@@ -407,7 +407,7 @@ test("public copy describes synced workspace, pinned PDFs stay per-device", () =
 
 test("sync schema version: legacy payloads are v1, malformed versions fall back", () => {
   // v2: documentMeta canonical markdown + chat photo attachments.
-  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 2);
+  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 3);
   assert.equal(syncVersionOf({ items: [] }), 1, "pre-versioning payload");
   assert.equal(syncVersionOf({ schemaVersion: 3 }), 3);
   assert.equal(syncVersionOf({ schemaVersion: 0 }), 1);
@@ -415,20 +415,20 @@ test("sync schema version: legacy payloads are v1, malformed versions fall back"
   assert.equal(syncVersionOf({ schemaVersion: "2" }), 1);
   assert.equal(syncVersionOf(null), 1);
   assert.equal(syncVersionOf(2), 2, "bare column value");
-  assert.equal(isNewerSyncVersion(3), true);
+  assert.equal(isNewerSyncVersion(4), true);
   assert.equal(isNewerSyncVersion(1), false);
 });
 
 test("sync schema version: normalize preserves, merge upgrades older, keeps newer", () => {
   const legacy = normalizePayload("decks", { items: [deck("d1", "Old")] });
   assert.equal(legacy.schemaVersion, 1);
-  const newer = normalizePayload("decks", { schemaVersion: 3, items: [deck("d2", "New")] });
-  assert.equal(newer.schemaVersion, 3, "version survives normalisation for the provider check");
+  const newer = normalizePayload("decks", { schemaVersion: 4, items: [deck("d2", "New")] });
+  assert.equal(newer.schemaVersion, 4, "version survives normalisation for the provider check");
   const merged = mergeSection("decks", { items: [deck("d1", "Old")] }, { items: [] });
   assert.equal(merged.schemaVersion, CURRENT_SYNC_SCHEMA_VERSION);
   // Pure merge preserves the newer claim; the provider is what
   // refuses to merge/push such a section at all.
-  assert.equal(mergeSection("decks", merged, newer).schemaVersion, 3);
+  assert.equal(mergeSection("decks", merged, newer).schemaVersion, 4);
   const value = mergeSection("programme", { value: "a" }, { schemaVersion: 5, value: "b" });
   assert.equal(value.schemaVersion, 5);
 });

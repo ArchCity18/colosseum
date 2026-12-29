@@ -20,6 +20,7 @@ import { SavedTextbookReader } from "@/components/textbook-reader";
 import { countLabel } from "@/lib/plural";
 import { DocumentMarkdownPanel } from "@/components/document-markdown-panel";
 import { documentMarkdownFor, upsertDocumentMarkdown, type DocumentMarkdown } from "@/lib/document-markdown";
+import { DOCUMENT_KIND_SHORT, documentKindFromName, isSupportedDocumentName } from "@/lib/document-types";
 
 function formatBytes(n: number) {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -109,7 +110,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       if (!active) return;
       if (listError) setError(listError.message);
       else {
-        const docs = (rows || []).filter((item) => item.name?.toLowerCase().endsWith(".pdf")).map((item) => ({
+        const docs = (rows || []).filter((item) => item.name && isSupportedDocumentName(item.name)).map((item) => ({
           path: `${authData.user.id}/${item.name}`, name: item.name,
           size: Number(item.metadata?.size || 0), createdAt: item.created_at,
         }));
@@ -167,8 +168,11 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       const result = await storeOfflineDocument({
         userId, path: doc.path, displayName: doc.displayName, course, blob, pinned: true,
       });
+      const officeNote = (documentKindFromName(doc.displayName) ?? "pdf") !== "pdf"
+        ? " Its markdown reads offline; the pinned original is for download (Colosseum doesn’t fake PowerPoint/Excel rendering)."
+        : "";
       onNotice(result.ok
-        ? `“${doc.displayName}” is available offline on this device${result.evicted ? ` (${countLabel(result.evicted, "older recent copy", "older recent copies")} removed to make room)` : ""}.`
+        ? `“${doc.displayName}” is available offline on this device${result.evicted ? ` (${countLabel(result.evicted, "older recent copy", "older recent copies")} removed to make room)` : ""}.${officeNote}`
         : result.message);
     } finally {
       setPinningPath(null);
@@ -179,6 +183,27 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
     if (!userId) return;
     await removeOfflineDocument(userId, doc.path).catch(() => undefined);
     onNotice(`Removed the offline copy of “${doc.displayName}” from this device. It stays in your private library online.`);
+  }
+  async function downloadOriginal(doc: StoredDocument & { displayName: string }) {
+    const userId = activeWorkspaceUserId();
+    if (!navigator.onLine && userId) {
+      const cached = await getOfflineDocument(userId, doc.path).catch(() => null);
+      if (cached) {
+        const objectUrl = URL.createObjectURL(cached.blob);
+        const anchor = document.createElement("a");
+        anchor.href = objectUrl; anchor.download = doc.displayName; anchor.click();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+        return;
+      }
+      onNotice("You’re offline and the original isn’t pinned on this device. Its markdown still reads offline; pin the document while online to download the original offline.");
+      return;
+    }
+    const supabase = createClient();
+    if (!supabase) { onNotice("Sign in to download this document."); return; }
+    const request = signedUrlRequest(doc.path, doc.displayName);
+    const { data, error: signError } = await supabase.storage.from(request.bucket).createSignedUrl(request.path, request.expiresIn, request.options);
+    if (signError || !data?.signedUrl) { onNotice("Couldn’t create a download link — try again."); return; }
+    window.open(data.signedUrl, "_blank", "noopener");
   }
   async function removeDocument(doc: StoredDocument & { displayName: string }) {
     if (!window.confirm(`Delete “${doc.displayName}” from your private library? This can't be undone.`)) return;
@@ -216,7 +241,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
             <span className="course-open-link">Open course <ArrowRight size={14}/></span>
           </button>
         </article>;
-      })}</div> : !loading && <div className="section-empty"><div className="empty-state-icon"><BookOpen size={18}/></div><h2>Add a course to get organized.</h2><p>Create a course, then upload its PDFs from Textbook or Flashcards — they’ll appear here under the course, ready to read in Colosseum.</p><button type="button" className="button button-primary" onClick={onCreateCourse}>Create a course</button></div>}
+      })}</div> : !loading && <div className="section-empty"><div className="empty-state-icon"><BookOpen size={18}/></div><h2>Add a course to get organized.</h2><p>Create a course, then upload its documents (PDF, PPTX or XLSX) from Textbook or Flashcards — they’ll appear here under the course, ready to read in Colosseum.</p><button type="button" className="button button-primary" onClick={onCreateCourse}>Create a course</button></div>}
     </div>;
   }
 
@@ -228,8 +253,8 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       <div><h2>{shelf.name}</h2><p>{countLabel(shelf.total, "item")} · {countLabel(shelf.documents.length, "document")} · {countLabel(shelf.textbooks.length, "chapter")} · {countLabel(shelf.decks.length, "deck")} · {countLabel(shelf.quizzes.length, "quiz", "quizzes")}</p></div>
       <div className="course-shelf-actions">
         {online ? <>
-          <Link className="button button-primary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → chapter</Link>
-          <Link className="button button-secondary" href={`/flashcards${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload PDF → flashcards</Link>
+          <Link className="button button-primary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload document → chapter</Link>
+          <Link className="button button-secondary" href={`/flashcards${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload document → flashcards</Link>
         </> : <span className="offline-note"><CloudOff size={15}/><span>Uploads and generation need a connection — reading what&rsquo;s on this device still works.</span></span>}
       </div>
     </div>
@@ -242,10 +267,11 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
         const readableOffline = Boolean(offlineCopy);
         return <div className="list-row course-document-row" key={doc.path}>
         <div className="activity-icon activity-resource"><FileText size={15}/></div>
-        <div className="list-main"><strong>{doc.displayName}</strong><span>{formatBytes(doc.size)}{doc.createdAt ? ` · ${formatDate(doc.createdAt)}` : ""} · private to your account{offlineCopy ? <> · <span className="offline-badge"><Check size={11}/>{offlineCopy.pinned ? "Available offline" : "On this device"}</span></> : null}{!online && !readableOffline ? " · needs a connection to read" : ""}{documentMarkdownFor(data.documentMeta, doc.path) ? <> · <span className="offline-badge"><FileText size={11}/>Markdown ready</span></> : null}</span></div>
+        <div className="list-main"><strong>{doc.displayName}</strong><span><span className="offline-badge">{DOCUMENT_KIND_SHORT[documentKindFromName(doc.displayName) ?? "pdf"]}</span> {formatBytes(doc.size)}{doc.createdAt ? ` · ${formatDate(doc.createdAt)}` : ""} · private to your account{offlineCopy ? <> · <span className="offline-badge"><Check size={11}/>{offlineCopy.pinned ? "Available offline" : "On this device"}</span></> : null}{!online && !readableOffline ? " · needs a connection to read" : ""}{documentMarkdownFor(data.documentMeta, doc.path) ? <> · <span className="offline-badge"><FileText size={11}/>Markdown ready</span></> : null}</span></div>
         <div className="course-document-actions">
-          <button type="button" className="button button-primary" disabled={!online && !readableOffline} title={!online && !readableOffline ? OFFLINE_DISABLED_REASON : undefined} onClick={() => setViewing({ ...doc, course: shelf.name })}>Read</button>
+          <button type="button" className="button button-primary" disabled={!online && !readableOffline} title={!online && !readableOffline ? OFFLINE_DISABLED_REASON : undefined} onClick={() => (documentKindFromName(doc.displayName) ?? "pdf") === "pdf" ? setViewing({ ...doc, course: shelf.name }) : setMarkdownDoc(doc)}>{(documentKindFromName(doc.displayName) ?? "pdf") === "pdf" ? "Read" : "Read markdown"}</button>
           <button type="button" className="button button-secondary" onClick={() => setMarkdownDoc(doc)} title="View, edit or create the canonical markdown generation reads"><FileText size={13}/> Markdown</button>
+          {(documentKindFromName(doc.displayName) ?? "pdf") !== "pdf" && <button type="button" className="button button-secondary" onClick={() => void downloadOriginal(doc)} title="Download the original file unchanged"><Download size={13}/> Original</button>}
           <span className="offline-doc-actions">
             {offlineCopy
               ? <button type="button" className="button button-secondary" onClick={() => void removeOfflineCopy(doc)}>Remove offline copy</button>
@@ -262,7 +288,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
           <button type="button" className="delete-button" aria-label={`Delete ${doc.displayName}`} disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void removeDocument(doc)}><Trash2 size={14}/></button>
         </div>
       </div>;})}
-      </div> : <p className="course-empty-note">{query ? "No documents match your search." : "No documents yet — upload a PDF and it will appear here to read in Colosseum."}</p>}
+      </div> : <p className="course-empty-note">{query ? "No documents match your search." : "No documents yet — upload a PDF, PowerPoint or Excel file and it will appear here. PDFs read in Colosseum; PPTX/XLSX read as markdown with the original downloadable."}</p>}
     </section>
 
     {visible.textbooks.length > 0 && <section className="course-shelf-group" aria-label="Textbook chapters">
@@ -283,7 +309,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       <div className="item-list">{visible.resources.map((r) => <div className="list-row" key={r.id}><div className="list-main"><strong>{r.name}</strong><span>{r.fileName} · {formatBytes(r.size)} · details synced to your account</span></div></div>)}</div>
     </section>}
 
-    {shelf.total === 0 && <div className="section-empty"><div className="empty-state-icon"><BookOpen size={18}/></div><h2>Nothing here yet.</h2><p>Upload this course’s first PDF — read it here, or turn it into a textbook chapter, flashcards and a quiz.</p><Link className="button button-primary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload a PDF</Link></div>}
+    {shelf.total === 0 && <div className="section-empty"><div className="empty-state-icon"><BookOpen size={18}/></div><h2>Nothing here yet.</h2><p>Upload this course’s first document (PDF, PPTX or XLSX) — read it here, or turn it into a textbook chapter, flashcards and a quiz.</p><Link className="button button-primary" href={`/textbook${uploadCourse ? `?course=${encodeURIComponent(uploadCourse)}` : ""}`}>Upload a document</Link></div>}
 
     {markdownDoc && <DocumentMarkdownPanel
       displayName={markdownDoc.displayName}
@@ -372,7 +398,7 @@ export function PdfViewer({ document: doc, onClose, previewUrl }: { document: St
         });
         if (active) setOfflineState(result.ok ? "Saved on this device — this document now reads offline too." : result.message);
       } else if (doc.size > 0) {
-        setOfflineState("This PDF is over 25 MB, so it isn't auto-saved offline. Use “Make available offline” on the shelf to pin it.");
+        setOfflineState("This document is over 25 MB, so it isn't auto-saved offline. Use “Make available offline” on the shelf to pin it.");
       }
     }
     void open();
@@ -411,8 +437,8 @@ export function PdfViewer({ document: doc, onClose, previewUrl }: { document: St
         <div className="pdf-viewer-title"><FileText size={16}/><strong>{doc.displayName}</strong><small>{source === "offline" ? "Private · reading the copy on this device" : "Private · temporary signed link"}{offlineState ? <> · <span className="pdf-viewer-offline-state">{offlineState}</span></> : null}</small></div>
         <div className="pdf-viewer-actions">
           {online ? <>
-            <Link className="button button-secondary" href={`/textbook?pdf=${encodeURIComponent(doc.path)}${courseQuery}`}><BookOpenText size={14}/> Make chapter</Link>
-            <Link className="button button-secondary" href={`/flashcards?pdf=${encodeURIComponent(doc.path)}${courseQuery}`}><Sparkles size={14}/> Flashcards + quiz</Link>
+            <Link className="button button-secondary" href={`/textbook?document=${encodeURIComponent(doc.path)}${courseQuery}`}><BookOpenText size={14}/> Make chapter</Link>
+            <Link className="button button-secondary" href={`/flashcards?document=${encodeURIComponent(doc.path)}${courseQuery}`}><Sparkles size={14}/> Flashcards + quiz</Link>
             <button type="button" className="button button-secondary" onClick={() => setNonce((n) => n + 1)}><RefreshCw size={14}/> Refresh link</button>
           </> : <span className="offline-badge"><CloudOff size={11}/> Offline copy</span>}
           <button type="button" className="button button-secondary" onClick={() => void download()}><Download size={14}/> Download</button>

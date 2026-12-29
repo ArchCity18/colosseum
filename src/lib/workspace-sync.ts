@@ -119,6 +119,9 @@ export function isArraySection(section: WorkspaceSection): boolean {
 
 /** Payload shape version this client writes and understands. */
 /**
+ * v3: documentMeta markdown may come from PPTX/XLSX (source, units,
+ * warnings). An older client would drop those items on write, so the
+ * bump makes it treat documentMeta as read-only until it updates.
  * v2: documentMeta items may carry canonical markdown and chat
  * messages may carry a photo attachment (thumbnail + markdown).
  * Additive fields, but an old client would strip them on write, so
@@ -126,7 +129,7 @@ export function isArraySection(section: WorkspaceSection): boolean {
  * read-only (migration 0022 already refuses downgrades server-side;
  * no new migration is needed for v2).
  */
-export const CURRENT_SYNC_SCHEMA_VERSION = 2;
+export const CURRENT_SYNC_SCHEMA_VERSION = 3;
 
 /** Version of payloads written before versioning existed. */
 export const LEGACY_SYNC_SCHEMA_VERSION = 1;

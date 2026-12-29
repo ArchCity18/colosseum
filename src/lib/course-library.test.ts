@@ -88,6 +88,10 @@ test("only own-folder PDFs are readable documents", () => {
   assert.equal(isOwnDocumentPath("user-2/a.pdf", "user-1"), false);
   assert.equal(isOwnDocumentPath("user-1/../user-2/a.pdf", "user-1"), false);
   assert.equal(isOwnDocumentPath("user-1/a.txt", "user-1"), false);
+  assert.equal(isOwnDocumentPath("user-1/deck.pptx", "user-1"), true);
+  assert.equal(isOwnDocumentPath("user-1/marks.xlsx", "user-1"), true);
+  assert.equal(isOwnDocumentPath("user-1/deck.pptm", "user-1"), false);
+  assert.equal(isOwnDocumentPath("user-1/sub/deck.pptx", "user-1"), false);
 });
 
 test("document metadata survives workspace parsing and junk is dropped", () => {

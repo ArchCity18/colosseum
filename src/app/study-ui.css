@@ -708,7 +708,9 @@
 .list-main { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .list-main strong { font-size: 14.5px; font-weight: 680; overflow-wrap: anywhere; }
 .list-main > span { font-size: 12.5px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
-.course-document-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.course-document-row { flex-wrap: wrap; }
+.course-document-row .list-main { flex: 1 1 230px; }
+.course-document-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: 2 1 430px; }
 .course-document-actions .button { min-height: 42px; padding-inline: 15px; font-size: 13.5px; }
 .course-assign select {
   min-height: 42px; max-width: 168px; padding: 0 12px;

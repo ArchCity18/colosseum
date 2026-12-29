@@ -11,6 +11,7 @@ import {
   type DocumentMarkdown,
 } from "@/lib/document-markdown";
 import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
+import { DOCUMENT_KIND_LABELS, documentKindFromName } from "@/lib/document-types";
 
 /**
  * Canonical markdown for one library document: view, edit/correct,
@@ -58,7 +59,7 @@ export function DocumentMarkdownPanel({
         body: JSON.stringify({ storagePath }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "That PDF couldn’t be converted to markdown.");
+      if (!response.ok) throw new Error(result.error || "That document couldn’t be converted to markdown.");
       const doc = result.documentMarkdown as DocumentMarkdown;
       setCurrent(doc);
       setDraft(doc.markdown);
@@ -67,12 +68,14 @@ export function DocumentMarkdownPanel({
       setNotice(
         savedOk
           ? result.quality?.ok
-            ? "Markdown saved and synced. Flashcards, quizzes and chapters will now read this markdown instead of re-sending the PDF."
-            : `Markdown saved, but generation will keep using the original PDF: ${(result.quality?.reasons ?? []).join("; ")}.`
+            ? "Markdown saved and synced. Flashcards, quizzes and chapters will now read this markdown."
+            : kind === "pdf"
+              ? `Markdown saved, but generation will keep using the original PDF: ${(result.quality?.reasons ?? []).join("; ")}.`
+              : `Markdown saved, but it is not generation-ready yet: ${(result.quality?.reasons ?? []).join("; ")}. Correct it below — Office originals are never sent to a model as a fallback.`
           : "Markdown extracted, but this browser’s storage is full so it could not be saved here. Download the .md below.",
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "That PDF couldn’t be converted to markdown.");
+      setError(cause instanceof Error ? cause.message : "That document couldn’t be converted to markdown.");
     } finally {
       setExtracting(false);
     }
@@ -93,7 +96,7 @@ export function DocumentMarkdownPanel({
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = displayName.replace(/\.pdf$/i, "") + ".md";
+    anchor.download = displayName.replace(/\.(pdf|pptx|xlsx)$/i, "") + ".md";
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
@@ -108,6 +111,8 @@ export function DocumentMarkdownPanel({
     }
   }
 
+  const kind = documentKindFromName(displayName) ?? "pdf";
+  const kindLabel = DOCUMENT_KIND_LABELS[kind];
   const quality = current ? markdownQuality(draft, current.confidence) : null;
   const comparison = current ? tokenComparison(draft, current.sourceTokenEstimate) : null;
   const warning = current ? confidenceWarning(current.confidence) : null;
@@ -121,9 +126,9 @@ export function DocumentMarkdownPanel({
         </header>
 
         <p className="form-footnote">
-          Colosseum converts the PDF to markdown once — headings, lists, tables, code and equations as text you can
-          check and correct. The original PDF stays in your library. Flashcards, quizzes and textbook chapters then
-          read this markdown instead of re-sending the PDF to the AI each time. Extraction happens on Colosseum’s
+          Colosseum converts the {kindLabel} to markdown once — {kind === "pptx" ? "slides, bullets, tables and speaker notes" : kind === "xlsx" ? "sheets, tables, formulas with their cached values and merged cells" : "headings, lists, tables, code and equations"} as text you can
+          check and correct. The original stays in your library and can be downloaded unchanged. Flashcards, quizzes and textbook chapters then
+          read this markdown{kind === "pdf" ? " instead of re-sending the PDF to the AI each time" : " — the original Office file is never uploaded to any AI model"}. Extraction happens on Colosseum’s
           server and uses no AI credits.
         </p>
 
@@ -146,16 +151,21 @@ export function DocumentMarkdownPanel({
         {current && (
           <>
             <div className="document-markdown-meta">
-              <span className="pill">{current.source === "edited" ? "EDITED BY YOU" : current.source === "photo" ? "FROM PHOTO" : "FROM DIGITAL PDF"}</span>
+              <span className="pill">{current.source === "edited" ? "EDITED BY YOU" : current.source === "photo" ? "FROM PHOTO" : current.source === "pptx" ? "FROM POWERPOINT" : current.source === "xlsx" ? "FROM EXCEL" : "FROM DIGITAL PDF"}</span>
               <span>{Math.round(current.confidence * 100)}% extraction confidence</span>
-              {current.pages ? <span>{current.pages} page{current.pages === 1 ? "" : "s"}</span> : null}
-              <span>{quality?.ok ? "Generation reads this markdown" : "Generation falls back to the PDF"}</span>
+              {current.units ?? current.pages ? <span>{current.units ?? current.pages} {current.unitKind ?? "page"}{(current.units ?? current.pages) === 1 ? "" : "s"}</span> : null}
+              <span>{quality?.ok ? "Generation reads this markdown" : kind === "pdf" ? "Generation falls back to the PDF" : "Not generation-ready — correct it below"}</span>
             </div>
             {comparison && <p className="document-markdown-tokens">{comparison.summary} <em>(estimates)</em></p>}
             {warning && <p className="assistant-notice" role="status">{warning}</p>}
+            {current.warnings && current.warnings.length > 0 && (
+              <p className="assistant-notice" role="status">Conversion notes: {current.warnings.join(" ")}</p>
+            )}
             {quality && !quality.ok && (
               <p className="assistant-notice" role="status">
-                Why generation still uses the PDF: {quality.reasons.join("; ")}. Correct the markdown below or keep the PDF route.
+                {kind === "pdf"
+                  ? `Why generation still uses the PDF: ${quality.reasons.join("; ")}. Correct the markdown below or keep the PDF route.`
+                  : `Why generation is paused for this file: ${quality.reasons.join("; ")}. Correct the markdown below — no credits are charged while it is not ready.`}
               </p>
             )}
 
@@ -175,7 +185,7 @@ export function DocumentMarkdownPanel({
                 title={!online ? OFFLINE_DISABLED_REASON : undefined}
                 onClick={() => void extract()}
               >
-                {extracting ? <LoaderCircle size={13} className="pdf-spinner" /> : <RefreshCw size={13} />} Re-extract from PDF
+                {extracting ? <LoaderCircle size={13} className="pdf-spinner" /> : <RefreshCw size={13} />} Re-extract from {kindLabel}
               </button>
               <button type="button" className="button button-secondary" onClick={download}><Download size={13} /> Download .md</button>
               <button type="button" className="button button-secondary" onClick={() => void copy()}>

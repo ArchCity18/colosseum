@@ -231,7 +231,7 @@ test("canonical markdown syncs in documentMeta and survives course moves + edits
   const newerMeta = upsertDocumentMarkdown(meta, "u1/a.pdf", edited);
   const newer = { schemaVersion: 2, items: newerMeta, meta: { "u1/a.pdf": "2026-12-27T02:00:00.000Z" }, tombstones: {} };
   const merged = mergeSection("documentMeta", older, newer);
-  assert.equal(merged.schemaVersion, 2);
+  assert.equal(merged.schemaVersion, 3); // v3: PPTX/XLSX markdown sources
   const item = (merged.items as { markdown?: DocumentMarkdown }[])[0];
   assert.equal(item.markdown?.source, "edited");
 });
@@ -251,5 +251,5 @@ test("help and privacy copy state the photo/markdown boundary", () => {
   assert.match(help, /tick the consent box/);
   assert.match(help, /1 assistant credit, or 3 with AI/);
   assert.match(privacy, /photo itself is never sent to Groq or Qwen/);
-  assert.match(privacy, /Markdown derived from your PDFs is never sent to Groq or Qwen/);
+  assert.match(privacy, /Your documents and their markdown are never sent to Groq, Qwen or DeepSeek/);
 });

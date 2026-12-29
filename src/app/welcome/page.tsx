@@ -26,7 +26,7 @@ export const metadata = {
 const steps = [
   {
     title: "Bring your material",
-    copy: "Upload a textbook chapter PDF, or start from the free starter library of open textbooks.",
+    copy: "Upload a textbook chapter PDF, lecture PowerPoint or Excel workbook, or start from the free starter library of open textbooks.",
   },
   {
     title: "Turn it into practice",
@@ -86,7 +86,7 @@ const features = [
 const faqs = [
   {
     q: "Do I need my own books?",
-    a: "You can bring your own course PDFs, and the starter library links free, openly licensed textbooks you can download. Colosseum turns a chapter PDF into flashcards and a quiz for you.",
+    a: "You can bring your own course PDFs, PowerPoint slides and Excel workbooks, and the starter library links free, openly licensed textbooks you can download. Colosseum turns a chapter, deck or workbook into flashcards and a quiz for you.",
   },
   {
     q: "Can my classmates see my grades?",
@@ -98,7 +98,7 @@ const faqs = [
   },
   {
     q: "Does everything sync between my phone and laptop?",
-    a: "Yes. Your account, study groups, saved academic records, and your study workspace — courses, planner tasks, flashcards, quizzes, textbook chapters, and assistant chats — sync between devices you sign in on, and keep working offline on each device. Only PDFs you pin for offline reading stay on the device you pinned them on. See the privacy policy for the full picture.",
+    a: "Yes. Your account, study groups, saved academic records, and your study workspace — courses, planner tasks, flashcards, quizzes, textbook chapters, and assistant chats — sync between devices you sign in on, and keep working offline on each device. Only documents you pin for offline reading stay on the device you pinned them on. See the privacy policy for the full picture.",
   },
   {
     q: "How do I delete my account?",
@@ -106,7 +106,7 @@ const faqs = [
   },
   {
     q: "Is it free?",
-    a: "Yes. Study groups, flashcards, quizzes, and academic tracking are free. AI features have hourly fair-use limits — up to 40 assistant questions, 12 textbook-PDF credits, and 8 transcript extractions per hour — so the free service keeps working for everyone.",
+    a: "Yes. Study groups, flashcards, quizzes, and academic tracking are free. AI features have hourly fair-use limits — up to 40 assistant questions, 12 document credits, and 8 transcript extractions per hour — so the free service keeps working for everyone.",
   },
 ];
 

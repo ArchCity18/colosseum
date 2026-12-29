@@ -52,7 +52,7 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
         <h2>{chapter.title}</h2>
         <p className="textbook-meta">
           {course ? `${course} · ` : ""}{countLabel(chapter.sections.length, "section")} · about {words.toLocaleString()} {words === 1 ? "word" : "words"}
-          {sourcePages ? ` · from a ${sourcePages}-page PDF` : ""} · Generated from your PDF — check against the source.
+          {sourcePages ? ` · from a ${sourcePages}-page/slide/sheet document` : ""} · Generated from your document — check against the source.
         </p>
         <div className="textbook-actions">
           <button type="button" className="button button-secondary" onClick={() => window.print()}><Printer size={14} /> Print / save PDF</button>
@@ -126,7 +126,7 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
         <ol>{chapter.reviewQuestions.map((question, index) => <li key={index}>{question}</li>)}</ol>
         <div className="textbook-next-actions">
           <strong>Reading is not enough — retrieve it.</strong>
-          <p>Turn this chapter into flashcards or a quiz from the same PDF (1 PDF credit), then review on the spaced schedule.</p>
+          <p>Turn this chapter into flashcards or a quiz from the same document (1 document credit), then review on the spaced schedule.</p>
           <div>
             <Link className="button button-primary" href="/flashcards"><Layers3 size={14} /> Make flashcards from this chapter</Link>
             <Link className="button button-secondary" href="/quizzes"><ListChecks size={14} /> Quiz me on this chapter</Link>

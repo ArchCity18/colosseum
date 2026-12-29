@@ -43,7 +43,7 @@ export function isDocumentKind(value: unknown): value is DocumentKind {
 /** Canonical markdown stored per document (in synced documentMeta). */
 export type DocumentMarkdown = {
   markdown: string;
-  source: "digital-pdf" | "photo" | "edited";
+  source: "digital-pdf" | "pptx" | "xlsx" | "photo" | "edited";
   kind: DocumentKind;
   /** 0..1 extraction confidence; edited markdown keeps the last score. */
   confidence: number;
@@ -52,6 +52,11 @@ export type DocumentMarkdown = {
   /** Estimated tokens the original PDF/photo route would cost. */
   sourceTokenEstimate: number;
   pages?: number;
+  /** Slides/sheets for Office documents (pages mirrors it for sizing). */
+  units?: number;
+  unitKind?: "page" | "slide" | "sheet";
+  /** Honest extraction warnings (truncation, placeholders, merges). */
+  warnings?: string[];
   updatedAt: string;
 };
 
@@ -423,3 +428,16 @@ export function editedDocumentMarkdown(previous: DocumentMarkdown, markdown: str
     updatedAt: now,
   };
 }
+
+/**
+ * Document privacy routing, stated once and tested: library documents
+ * (PDF, PPTX, XLSX) and their canonical markdown are private to the
+ * account. Conversion runs on Colosseum's server with no AI provider.
+ * Generation sends markdown text (or, for PDFs whose markdown fails
+ * the quality gate, the PDF itself) to Gemini only — never Groq,
+ * Qwen or DeepSeek. Office originals are never uploaded to any model:
+ * generation reads their markdown, and weak markdown is refused
+ * before charging instead of silently sending the file elsewhere.
+ */
+export const DOCUMENT_PRIVACY_COPY =
+  "Your document (PDF, PowerPoint or Excel) is stored in your private library and converted to markdown on Colosseum’s server — no AI provider sees it for conversion. Generation reads that markdown with Google Gemini only; your documents and markdown are never sent to Groq, Qwen or DeepSeek.";

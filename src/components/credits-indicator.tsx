@@ -61,7 +61,7 @@ export function useAiCredits(feature: AiFeature) {
   return { state, refresh };
 }
 
-/** "9 of 12 PDF credits left · resets 04:00 · in 23 min", or an honest fallback. */
+/** "9 of 12 document credits left · resets 04:00 · in 23 min", or an honest fallback. */
 export function CreditsIndicator({ state, label }: { state: CreditsState; label: string }) {
   if (state.kind === "loading") {
     return <p className="credits-indicator" role="status">Checking your {label} credits…</p>;
