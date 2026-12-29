@@ -4,19 +4,31 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { AgentPanel } from "@/components/agent-panel";
-import { EddyOrb } from "@/components/eddy-orb";
+import { EddyOrb, type EddyState } from "@/components/eddy-orb";
 import { useProgramme } from "@/components/programme-select";
+
+const STATUS_COPY: Record<EddyState, string> = {
+  idle: "Your study agent — ready when you are",
+  thinking: "Thinking through your materials…",
+  done: "Done — over to you",
+  escalation: "Needs your call before going further",
+};
 
 /**
  * "Ask Eddy" top-bar button, present on every signed-in route.
  * Opens the same Eddy agent panel used in the study assistant
  * (no duplicated logic) in a drawer below modal z-index.
+ * The orb mirrors Eddy's live state; its motion pauses while the
+ * panel is open, while offscreen, and while the tab is hidden.
  * Closing (button, scrim, Escape) returns focus to the button.
  */
 export function EddyLauncher() {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [online, setOnline] = useState(true);
+  const [eddyState, setEddyState] = useState<EddyState>("idle");
+  const [visible, setVisible] = useState(true);
+  const [tabHidden, setTabHidden] = useState(false);
   const [programme] = useProgramme();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -33,14 +45,40 @@ export function EddyLauncher() {
     };
   }, []);
 
+  // Pause the orb when it scrolls out of view or the tab is hidden —
+  // a character nobody can see should not burn frames.
+  useEffect(() => {
+    const button = buttonRef.current;
+    let observer: IntersectionObserver | null = null;
+    if (button && "IntersectionObserver" in window) {
+      observer = new IntersectionObserver(
+        (entries) => setVisible(entries[0]?.isIntersecting ?? true),
+        { threshold: 0.1 }
+      );
+      observer.observe(button);
+    }
+    const onVisibility = () => setTabHidden(document.hidden);
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
   const close = useCallback(() => {
     setOpen(false);
+    setEddyState((state) => (state === "done" ? "idle" : state));
     buttonRef.current?.focus();
   }, []);
 
   useEffect(() => {
     if (!open) return;
-    closeRef.current?.focus();
+    // Land on the composer for pointer-fine devices; on touch, focus
+    // the close button so the keyboard does not jump up uninvited.
+    const composer = drawerRef.current?.querySelector<HTMLElement>(".agent-composer-input");
+    if (composer && window.matchMedia("(pointer: fine)").matches) composer.focus();
+    else closeRef.current?.focus();
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -48,7 +86,7 @@ export function EddyLauncher() {
       }
       if (event.key === "Tab" && drawerRef.current) {
         const focusable = drawerRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])'
+          'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])'
         );
         if (focusable.length === 0) return;
         const first = focusable[0];
@@ -66,13 +104,15 @@ export function EddyLauncher() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, close]);
 
+  const orbPaused = open || !visible || tabHidden;
+
   return (
     <>
       <button
         ref={buttonRef}
         type="button"
-        className="eddy-launch"
-        aria-label="Ask Eddy"
+        className={`eddy-launch is-${eddyState}`}
+        aria-label={eddyState === "escalation" ? "Ask Eddy — needs your call" : "Ask Eddy"}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="eddy-drawer"
@@ -82,9 +122,10 @@ export function EddyLauncher() {
           setOpen(true);
         }}
       >
-        <EddyOrb size={30} />
+        <EddyOrb size={30} state={eddyState} paused={orbPaused} />
         <span className="eddy-launch-label">Ask Eddy</span>
         <span className="eddy-launch-label-short" aria-hidden="true">Eddy</span>
+        {eddyState === "escalation" && <span className="eddy-launch-dot" aria-hidden="true" />}
       </button>
 
       {mounted && createPortal(
@@ -108,8 +149,11 @@ export function EddyLauncher() {
           >
             <div className="eddy-drawer-head">
               <span className="eddy-drawer-title">
-                <EddyOrb size={34} /> Eddy
-                <small>Your Colosseum study agent</small>
+                <EddyOrb size={38} state={eddyState} paused={tabHidden} />
+                <span className="eddy-drawer-name">
+                  Eddy
+                  <small role="status">{online ? STATUS_COPY[eddyState] : "Offline — your materials stay readable"}</small>
+                </span>
               </span>
               <button
                 ref={closeRef}
@@ -122,7 +166,13 @@ export function EddyLauncher() {
               </button>
             </div>
             <div className="eddy-drawer-body">
-              <AgentPanel online={online} programme={programme ?? null} onCreditsChanged={() => undefined} />
+              <AgentPanel
+                online={online}
+                programme={programme ?? null}
+                onCreditsChanged={() => undefined}
+                onStateChange={setEddyState}
+                inDrawer
+              />
             </div>
           </div>
         </>,
