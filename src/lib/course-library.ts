@@ -1,4 +1,5 @@
 import type { LocalDeck, LocalQuiz, LocalResource, LocalTextbook, WorkspaceData } from "./local-workspace";
+import { isOwnDocumentPathForKinds } from "./document-types";
 
 export const TEXTBOOK_BUCKET = "colosseum-textbooks";
 export const SIGNED_URL_TTL_SECONDS = 3600;
@@ -137,7 +138,7 @@ export function signedUrlRequest(path: string, downloadName?: string) {
   };
 }
 
-/** A document path is only ever "<own-user-id>/<file>.pdf". */
+/** A document path is only ever "<own-user-id>/<file>" with a pdf/pptx/xlsx extension. */
 export function isOwnDocumentPath(path: string, userId: string): boolean {
-  return path.startsWith(`${userId}/`) && path.toLowerCase().endsWith(".pdf") && !path.includes("..");
+  return isOwnDocumentPathForKinds(path, userId);
 }

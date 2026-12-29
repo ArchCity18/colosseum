@@ -273,12 +273,15 @@ const programmeSchema = z.object({
 
 const documentMarkdownSchema = z.object({
   markdown: z.string().max(MAX_DOCUMENT_MARKDOWN_CHARS),
-  source: z.enum(["digital-pdf", "photo", "edited"]),
+  source: z.enum(["digital-pdf", "pptx", "xlsx", "photo", "edited"]),
   kind: z.enum(DOCUMENT_KINDS),
   confidence: z.number().min(0).max(1),
   tokenEstimate: z.number().int().min(0).max(10_000_000),
   sourceTokenEstimate: z.number().int().min(0).max(10_000_000),
   pages: z.number().int().min(0).max(100_000).optional(),
+  units: z.number().int().min(0).max(100_000).optional(),
+  unitKind: z.enum(["page", "slide", "sheet"]).optional(),
+  warnings: z.array(z.string().max(500)).max(8).optional(),
   updatedAt: dateField,
 });
 const documentMetaSchema = z.object({

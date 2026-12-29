@@ -38,7 +38,7 @@ export default function TermsPage() {
             Notes, files, messages, flashcards, and academic records you add remain yours.
             Colosseum only stores and processes them to provide the features you use — for
             example, showing a file you shared to members of your study group, or sending a
-            chapter PDF you chose to an AI provider to generate flashcards. We do not claim
+            document you chose to an AI provider to generate flashcards. We do not claim
             ownership of your content and we do not sell it.
           </p>
           <p>
@@ -90,7 +90,7 @@ export default function TermsPage() {
           <h2>Free, with fair-use limits</h2>
           <p>
             Colosseum is free to use. To keep it free and working for everyone, AI features have
-            hourly per-account limits: up to 40 study-assistant credits (1 per question, 3 per AI Council question), 12 textbook-PDF credits (1 per flashcard/quiz study set, 2 per textbook chapter), and 8 transcript extractions per hour. Limits may change as costs and capacity
+            hourly per-account limits: up to 40 study-assistant credits (1 per question, 3 per AI Council question), 12 document credits (1 per flashcard/quiz study set, 2 per textbook chapter, from a PDF, PowerPoint or Excel file), and 8 transcript extractions per hour. Limits may change as costs and capacity
             change; if they do, this page will be updated. Colosseum is provided as-is, without
             a guarantee that it will always be available or error-free, and features may change
             or be removed as the product develops.
@@ -103,7 +103,7 @@ export default function TermsPage() {
             Your study workspace (courses, planner tasks, flashcards, quizzes, textbook chapters,
             resource-list details, assistant chat history) syncs to your account between devices,
             with a copy kept on each device for offline use; deleting an item deletes it
-            everywhere you are signed in. PDFs pinned for offline reading stay on that device.
+            everywhere you are signed in. Documents pinned for offline reading stay on that device.
             Sync is best-effort — keep your own copies of anything you cannot afford to lose. The <Link href="/privacy">privacy policy</Link> describes storage, AI data
             flow, and deletion in detail. You can export your data (a JSON file listing your
             stored files, not embedding them) or delete your account yourself in{" "}

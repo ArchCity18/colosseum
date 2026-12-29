@@ -25,11 +25,15 @@ import {
   BATCH_CREDIT_COST, batchCreditTotal, estimatePdfPages, planBatchWithinQuota,
   runBatchSequentially, validateBatchFiles, type BatchOutput, type BatchStatus,
 } from "@/lib/pdf-batch";
+import {
+  DOCUMENT_ACCEPT, DOCUMENT_FORMATS_COPY, DOCUMENT_KIND_SHORT, DOCUMENT_MIME_TYPES,
+  documentKindFromName, documentMagicError, documentMagicMatches, isSupportedDocumentName,
+} from "@/lib/document-types";
 
 const bucket = "colosseum-textbooks";
 
 type StoredPdf = { path: string; name: string; size: number; createdAt?: string };
-type QueueItem = { id: string; file: File; status: BatchStatus; error?: string; result?: string; storedPath?: string };
+type QueueItem = { id: string; file: File; contentHash?: string; status: BatchStatus; error?: string; result?: string; storedPath?: string };
 type GeneratedTextbook = {
   chapter: TextbookChapter;
   generatedFrom?: "markdown" | "pdf";
@@ -49,12 +53,13 @@ type GeneratedSet = {
 };
 
 function explainStorageError(message: string) {
-  if (/bucket.*not found|not found.*bucket/i.test(message)) return "Your private PDF library needs the latest Supabase storage migration. Apply 0003_private_textbook_storage.sql, then try again.";
+  if (/bucket.*not found|not found.*bucket/i.test(message)) return "Your private document library needs the latest Supabase storage migration. Apply 0003_private_textbook_storage.sql, then try again.";
+  if (/mime|content type|invalid.*type/i.test(message)) return "This storage bucket doesn’t accept PowerPoint/Excel files yet — apply migration 0024_office_document_storage.sql in Supabase, then try again. PDFs still work.";
   if (/maximum allowed file size|file size limit|too large/i.test(message)) return "Supabase’s global file limit must be set to at least 50 MB for this upload.";
-  return message || "The PDF couldn’t be saved. Please try again.";
+  return message || "The document couldn’t be saved. Please try again.";
 }
 
-export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { courses: string[]; onSave: (deck: LocalDeck, quiz: LocalQuiz) => void; onSaveTextbook?: (textbook: LocalTextbook) => boolean; fixedMode?: "textbook" }) {
+export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previewQueue }: { courses: string[]; onSave: (deck: LocalDeck, quiz: LocalQuiz) => void; onSaveTextbook?: (textbook: LocalTextbook) => boolean; fixedMode?: "textbook"; /** Sample queue for previews/screenshots. */ previewQueue?: { name: string; size: number }[] }) {
   const [file, setFile] = useState<File | null>(null);
   const [selectedPdf, setSelectedPdf] = useState<StoredPdf | null>(null);
   const [savedPdfs, setSavedPdfs] = useState<StoredPdf[]>([]);
@@ -69,7 +74,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
   const [storageError, setStorageError] = useState("");
   const [error, setError] = useState("");
   const [programme] = useProgramme();
-  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [queue, setQueue] = useState<QueueItem[]>(() => (previewQueue ?? []).map((entry, index) => ({ id: `preview-${index}`, file: Object.defineProperty(new File(["x"], entry.name), "size", { value: entry.size }), status: "waiting" as BatchStatus, })));
   const [batchOutput, setBatchOutput] = useState<BatchOutput>(fixedMode ?? "study-set");
   const [fitWithinHour, setFitWithinHour] = useState(true);
   const [batchRunning, setBatchRunning] = useState(false);
@@ -102,12 +107,12 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       }
       const supabase = createClient();
       if (!supabase) {
-        if (active) { setStorageError("Sign in to use your private PDF library."); setStorageLoading(false); }
+        if (active) { setStorageError("Sign in to use your private document library."); setStorageLoading(false); }
         return;
       }
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError || !authData.user) {
-        if (active) { setStorageError("Please sign in again to open your private PDF library."); setStorageLoading(false); }
+        if (active) { setStorageError("Please sign in again to open your private document library."); setStorageLoading(false); }
         return;
       }
       const data: { name: string; metadata?: { size?: number }; created_at?: string }[] = [];
@@ -124,14 +129,14 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       if (listError) {
         setStorageError(explainStorageError(listError.message));
       } else {
-        const pdfs = (data || []).filter((item) => item.name && item.name.toLowerCase().endsWith(".pdf")).map((item) => ({
+        const pdfs = (data || []).filter((item) => item.name && isSupportedDocumentName(item.name)).map((item) => ({
           path: `${authData.user.id}/${item.name}`,
           name: item.name.replace(/^[0-9a-f-]{36}-/i, ""),
           size: Number(item.metadata?.size || 0),
           createdAt: item.created_at,
         }));
         setSavedPdfs(pdfs);
-        const wanted = new URLSearchParams(window.location.search).get("pdf");
+        const wanted = new URLSearchParams(window.location.search).get("document") ?? new URLSearchParams(window.location.search).get("pdf");
         const preselected = wanted ? pdfs.find((pdf) => pdf.path === wanted) : undefined;
         if (preselected) setSelectedPdf(preselected);
       }
@@ -143,13 +148,14 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
 
   async function uploadFileToLibrary(upload: File): Promise<StoredPdf> {
     const supabase = createClient();
-    if (!supabase) throw new Error("Sign in to use your private PDF library.");
+    if (!supabase) throw new Error("Sign in to use your private document library.");
     const { data: authData, error: authError } = await supabase.auth.getUser();
-    if (authError || !authData.user) throw new Error("Please sign in again before saving this PDF.");
-    const safeName = upload.name.replace(/[^A-Za-z0-9._-]/g, "_").replace(/_+/g, "_").slice(-120) || "textbook.pdf";
+    if (authError || !authData.user) throw new Error("Please sign in again before saving this document.");
+    const kind = documentKindFromName(upload.name) ?? "pdf";
+    const safeName = upload.name.replace(/[^A-Za-z0-9._-]/g, "_").replace(/_+/g, "_").slice(-120) || `document.${kind}`;
     const path = `${authData.user.id}/${crypto.randomUUID()}-${safeName}`;
     const { error: uploadError } = await supabase.storage.from(bucket).upload(path, upload, {
-      contentType: "application/pdf",
+      contentType: DOCUMENT_MIME_TYPES[kind],
       upsert: false,
       cacheControl: "3600",
     });
@@ -161,7 +167,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
 
   async function savePdfToLibrary(): Promise<StoredPdf> {
     if (selectedPdf) return selectedPdf;
-    if (!file) throw new Error("Choose a PDF first.");
+    if (!file) throw new Error("Choose a PDF, PPTX or XLSX file first.");
     const stored = await uploadFileToLibrary(file);
     setSelectedPdf(stored);
     setFile(null);
@@ -171,21 +177,33 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
   async function addFiles(incoming: File[]) {
     setError("");
     setBatchDone(false);
-    const { accepted, rejected } = validateBatchFiles(incoming, queue.map((item) => item.file.name));
-    const checked: File[] = [];
+    // Never mutate File objects (browsers may refuse); carry the
+    // hash beside the file through validation into the queue item.
+    const hashed = await Promise.all(incoming.map(async (file) => {
+      let contentHash = "";
+      try {
+        const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+        contentHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      } catch { contentHash = ""; }
+      return { name: file.name, size: file.size, type: file.type, contentHash, file };
+    }));
+    const queuedHashes = queue.map((item) => item.contentHash ?? "");
+    const { accepted, rejected } = validateBatchFiles(hashed, queue.map((item) => item.file.name), queuedHashes);
+    const checked: { file: File; contentHash: string }[] = [];
     const problems = rejected.map((entry) => `${entry.file.name}: ${entry.reason}`);
     for (const candidate of accepted) {
-      const header = new TextDecoder().decode(await candidate.slice(0, 5).arrayBuffer());
-      if (header !== "%PDF-") problems.push(`${candidate.name}: doesn’t look like a valid PDF.`);
-      else checked.push(candidate);
+      const kind = documentKindFromName(candidate.name) ?? "pdf";
+      const header = new Uint8Array(await candidate.file.slice(0, 5).arrayBuffer());
+      if (!documentMagicMatches(kind, header)) problems.push(`${candidate.name}: ${documentMagicError(kind)}`);
+      else checked.push({ file: candidate.file, contentHash: candidate.contentHash });
     }
     if (problems.length) setError(problems.join(" "));
     if (!checked.length) return;
     setSelectedPdf(null);
-    if (queue.length === 0 && checked.length === 1) { setFile(checked[0]); return; }
+    if (queue.length === 0 && checked.length === 1) { setFile(checked[0].file); return; }
     const base = queue.length === 0 && file ? [{ id: crypto.randomUUID(), file, status: "waiting" as BatchStatus }] : [];
     setFile(null);
-    setQueue((current) => [...base, ...current, ...checked.map((entry) => ({ id: crypto.randomUUID(), file: entry, status: "waiting" as BatchStatus }))]);
+    setQueue((current) => [...base, ...current, ...checked.map((entry) => ({ id: crypto.randomUUID(), file: entry.file, contentHash: entry.contentHash, status: "waiting" as BatchStatus }))]);
   }
 
   function updateQueueItem(id: string, patch: Partial<QueueItem>) {
@@ -212,7 +230,10 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
         body: JSON.stringify({ storagePath }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.documentMarkdown) return undefined;
+      if (!response.ok || !result.documentMarkdown) {
+        if (!storagePath.toLowerCase().endsWith(".pdf") && result.error) throw new Error(result.error);
+        return undefined;
+      }
       const doc = result.documentMarkdown as DocumentMarkdown;
       const workspace = readWorkspace();
       writeWorkspace({ ...workspace, documentMeta: upsertDocumentMarkdown(workspace.documentMeta ?? [], storagePath, doc) });
@@ -247,7 +268,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       if (!response.ok) throw new Error(result.error || "The textbook chapter couldn’t be created.");
       const generatedChapter = result as GeneratedTextbook;
       const saved = onSaveTextbook?.({ id: crypto.randomUUID(), title: generatedChapter.chapter.title, course, chapter: generatedChapter.chapter, sourcePages: generatedChapter.sizing?.pages, createdAt });
-      if (!saved) throw new Error("Chapter generated but browser storage is full — the PDF is filed in your library; free space and retry.");
+      if (!saved) throw new Error("Chapter generated but browser storage is full — the document is filed in your library; free space and retry.");
       updateQueueItem(item.id, { status: "done", result: `Chapter saved: “${generatedChapter.chapter.title}”` });
       return "textbook";
     }
@@ -324,7 +345,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
       if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
       setGenerated(result as GeneratedSet);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "That couldn’t be created. The PDF remains in your private library if it uploaded successfully.");
+      setError(cause instanceof Error ? cause.message : "That couldn’t be created. The document remains in your private library if it uploaded successfully.");
     } finally {
       setLoading(false);
       void refreshCredits();
@@ -332,7 +353,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
   }
 
   async function deletePdf(pdf: StoredPdf) {
-    if (!confirm(`Remove “${pdf.name}” from your saved PDFs? This also removes it from your private library.`)) return;
+    if (!confirm(`Remove “${pdf.name}” from your saved documents? This also removes it from your private library.`)) return;
     const supabase = createClient();
     if (!supabase) return;
     const { error: deleteError } = await supabase.storage.from(bucket).remove([pdf.path]);
@@ -409,13 +430,13 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
 
   if (generatedTextbook) {
     return <div className="pdf-study-flow"><div className="pdf-preview">
-      <div className="pdf-preview-heading"><div><span className="panel-kicker">TEXTBOOK CHAPTER · READY TO REVIEW</span><h3>{generatedTextbook.chapter.title}</h3></div><button type="button" className="subtle-button" onClick={() => { if (textbookSaved || window.confirm("Discard this generated chapter? It used PDF credits and has not been saved yet.")) setGeneratedTextbook(null); }}>Back to my PDFs</button></div>
+      <div className="pdf-preview-heading"><div><span className="panel-kicker">TEXTBOOK CHAPTER · READY TO REVIEW</span><h3>{generatedTextbook.chapter.title}</h3></div><button type="button" className="subtle-button" onClick={() => { if (textbookSaved || window.confirm("Discard this generated chapter? It used document credits and has not been saved yet.")) setGeneratedTextbook(null); }}>Back to my documents</button></div>
       <div className="pdf-preview-summary">
         {generatedTextbook.sizing && <span><FileText size={15}/>{generatedTextbook.sizing.pagesEstimated ? "About " : ""}{countLabel(generatedTextbook.sizing.pages, "page")}{generatedTextbook.sizing.pagesEstimated ? " (estimated)" : ""}</span>}
         <span><Layers3 size={15}/>{countLabel(generatedTextbook.chapter.sections.length, "section")} · about {(generatedTextbook.sizing?.words ?? 0).toLocaleString()} words</span>
-        <span><Check size={15}/>{countLabel(generatedTextbook.creditsCharged ?? TEXTBOOK_CREDIT_COST, "PDF credit")} used</span>
+        <span><Check size={15}/>{countLabel(generatedTextbook.creditsCharged ?? TEXTBOOK_CREDIT_COST, "document credit")} used</span>
       </div>
-      {generatedTextbook.sizing?.capped && <p className="form-footnote">Your PDF is longer than 60 pages, so this is a capped full chapter (about 7,000 words) condensed from the whole document — not a page-for-page reproduction.</p>}
+      {generatedTextbook.sizing?.capped && <p className="form-footnote">Your document is longer than 60 pages/slides/sheets, so this is a capped full chapter (about 7,000 words) condensed from the whole document — not a page-for-page reproduction.</p>}
       <TextbookReader chapter={generatedTextbook.chapter} course={course} sourcePages={generatedTextbook.sizing?.pages} />
       {error && <p className="assistant-error" role="alert">{error}</p>}
       {textbookSaved
@@ -427,29 +448,29 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
 
   return <div className="pdf-study-flow">
     {!generated ? <form className="workflow-form" onSubmit={generate}>
-      {!online && <p className="offline-note" role="status"><CloudOff size={15}/><span><strong>Generation is paused offline.</strong> Uploading a PDF and making flashcards, quizzes or chapters needs a connection — reviewing what you already have still works.</span></p>}
-      <section className="pdf-form-step" aria-label="Choose your PDF">
-        <h3><span className="pdf-step-number">1</span>Choose your PDF</h3>
-        {!fixedMode && <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF and Colosseum will save it privately, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to the length of your PDF: longer PDFs get more cards and more questions.</span></div>}
+      {!online && <p className="offline-note" role="status"><CloudOff size={15}/><span><strong>Generation is paused offline.</strong> Uploading a document and making flashcards, quizzes or chapters needs a connection — reviewing what you already have still works.</span></p>}
+      <section className="pdf-form-step" aria-label="Choose your document">
+        <h3><span className="pdf-step-number">1</span>Choose your document</h3>
+        {!fixedMode && <div className="pdf-upload-note"><FileText size={17}/><span>Choose a chapter PDF, lecture PowerPoint (PPTX) or Excel workbook (XLSX) and Colosseum will save it privately, convert it to markdown you can check, then draft a flashcard deck and an examination-style quiz — including case-study questions — sized to its length: longer documents get more cards and more questions.</span></div>}
         <label className={`pdf-dropzone ${dragOver ? "is-drag-over" : ""}`}
           onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(event) => { event.preventDefault(); setDragOver(false); void addFiles(Array.from(event.dataTransfer.files)); }}>
-          <input type="file" accept="application/pdf,.pdf" multiple aria-label="Choose PDF textbooks or chapters" disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onChange={(event) => { void addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}/>
+          <input type="file" accept={DOCUMENT_ACCEPT} multiple aria-label="Choose PDF, PowerPoint or Excel documents" disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onChange={(event) => { void addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}/>
           <span className="pdf-drop-icon"><FileText size={19}/></span>
-          <strong>{isBatch ? `${queue.length} PDFs queued — add more` : selectedName || "Choose PDF textbooks or chapters"}</strong>
-          <small>{isBatch ? "Drop more PDFs here, or tap to add" : selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : "PDF only · up to 50 MB each · select or drop several at once"}</small>
+          <strong>{isBatch ? `${queue.length} documents queued — add more` : selectedName || "Choose PDF, PowerPoint or Excel documents"}</strong>
+          <small>{isBatch ? "Drop more documents here, or tap to add (PDF, PPTX and XLSX can mix)" : selectedName ? `${((file?.size ?? selectedPdf?.size ?? 0) / (1024 * 1024)).toFixed(1)} MB · ${selectedPdf ? "saved privately" : "will be saved to your library"}` : `${DOCUMENT_FORMATS_COPY} · select or drop several at once, types can mix`}</small>
         </label>
         
-        {queue.length > 0 && <section className="pdf-batch-queue" aria-label="PDF upload queue">
-          <div className="saved-pdf-heading"><strong>{countLabel(queue.length, "PDF")} queued</strong>
+        {queue.length > 0 && <section className="pdf-batch-queue" aria-label="Document upload queue">
+          <div className="saved-pdf-heading"><strong>{countLabel(queue.length, "document")} queued</strong>
             {!batchRunning && <button type="button" className="subtle-button" onClick={() => { setQueue([]); setBatchDone(false); }}>Clear all</button>}
           </div>
           <ul className="pdf-batch-list">
             {queue.map((item) => <li key={item.id} className={`pdf-batch-row status-${item.status}`}>
               <FileText size={15}/>
               <span className="pdf-batch-meta"><strong>{item.file.name}</strong>
-                <small>{(item.file.size / (1024 * 1024)).toFixed(1)} MB · about {countLabel(estimatePdfPages(item.file.size), "page")} (estimated)</small>
+                <small>{DOCUMENT_KIND_SHORT[documentKindFromName(item.file.name) ?? "pdf"]} · {(item.file.size / (1024 * 1024)).toFixed(1)} MB{(documentKindFromName(item.file.name) ?? "pdf") === "pdf" ? ` · about ${countLabel(estimatePdfPages(item.file.size), "page")} (estimated)` : ""}</small>
                 {item.result && <small className="pdf-batch-result">{item.result}</small>}
                 {item.error && <small className="pdf-batch-error" role="alert">{item.error}</small>}
               </span>
@@ -471,83 +492,83 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode }: { co
             Chapters are in the <Link href="/textbook">Textbook section</Link>, decks and quizzes in Flashcards/Quizzes, documents on the <Link href="/courses">Courses shelf</Link>{course.trim() ? ` under ${course.trim()}` : " under Unsorted"}.
           </p>}
         </section>}
-        {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved textbook PDFs"><div className="saved-pdf-heading"><strong>Or use a saved PDF</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={16}/><span className="saved-pdf-meta"><strong title={pdf.name}>{pdf.name}</strong><small>{(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={!online || loading} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={!online || loading} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
-        {storageLoading && <p className="form-footnote">Loading your saved PDFs…</p>}
+        {savedPdfs.length > 0 && <section className="saved-pdf-library" aria-label="Saved documents"><div className="saved-pdf-heading"><strong>Or use a saved document</strong><small>Private to your account</small></div>{savedPdfs.map((pdf) => <div className={`saved-pdf-row ${selectedPdf?.path === pdf.path ? "selected" : ""}`} key={pdf.path}><FileText size={16}/><span className="saved-pdf-meta"><strong title={pdf.name}>{pdf.name}</strong><small>{DOCUMENT_KIND_SHORT[documentKindFromName(pdf.name) ?? "pdf"]} · {(pdf.size / (1024 * 1024)).toFixed(1)} MB</small></span><button type="button" className="button button-secondary" disabled={!online || loading} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => { setFile(null); setSelectedPdf(pdf); setError(""); }}>Use</button><button type="button" className="delete-button" aria-label={`Delete ${pdf.name}`} disabled={!online || loading} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void deletePdf(pdf)}><Trash2 size={14}/></button></div>)}</section>}
+        {storageLoading && <p className="form-footnote">Loading your saved documents…</p>}
         {storageError && <p className="assistant-error" role="alert">{storageError}</p>}
       </section>
       <section className="pdf-form-step" aria-label="File it under a course">
         <h3><span className="pdf-step-number">2</span>File it under a course</h3>
         <div className="pdf-file-grid">
-          <label className="workflow-field"><span>Course</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist><small className="form-footnote">Files this PDF under Courses.</small></label>
+          <label className="workflow-field"><span>Course</span><input list="pdf-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="e.g. Cell biology"/><datalist id="pdf-course-options">{courses.map((name) => <option key={name} value={name}/>)}</datalist><small className="form-footnote">Files this document under Courses.</small></label>
           <ProgrammeSelect compact showWhenSet={false} />
         </div>
       </section>
       <section className="pdf-form-step" aria-label="What you get">
         <h3><span className="pdf-step-number">3</span>What you get</h3>
-        <CreditsIndicator state={creditsState} label="PDF" />
-        {isBatch && <div className="workflow-field"><span>Batch output — applies to all {queue.length} PDFs</span><div className="exam-format-switch pdf-batch-output" role="radiogroup" aria-label="Batch output mode">
-          <button type="button" role="radio" aria-checked={batchOutput === "textbook"} className={batchOutput === "textbook" ? "is-active" : ""} onClick={() => setBatchOutput("textbook")}><strong>All textbook chapters</strong><small>{countLabel(BATCH_CREDIT_COST.textbook, "PDF credit")} each · auto-saved</small></button>
-          <button type="button" role="radio" aria-checked={batchOutput === "study-set"} className={batchOutput === "study-set" ? "is-active" : ""} onClick={() => setBatchOutput("study-set")}><strong>All flashcards + quiz</strong><small>1 PDF credit each · auto-saved</small></button>
+        <CreditsIndicator state={creditsState} label="document" />
+        {isBatch && <div className="workflow-field"><span>Batch output — applies to all {queue.length} documents</span><div className="exam-format-switch pdf-batch-output" role="radiogroup" aria-label="Batch output mode">
+          <button type="button" role="radio" aria-checked={batchOutput === "textbook"} className={batchOutput === "textbook" ? "is-active" : ""} onClick={() => setBatchOutput("textbook")}><strong>All textbook chapters</strong><small>{countLabel(BATCH_CREDIT_COST.textbook, "document credit")} each · auto-saved</small></button>
+          <button type="button" role="radio" aria-checked={batchOutput === "study-set"} className={batchOutput === "study-set" ? "is-active" : ""} onClick={() => setBatchOutput("study-set")}><strong>All flashcards + quiz</strong><small>1 document credit each · auto-saved</small></button>
           <button type="button" role="radio" aria-checked={batchOutput === "library"} className={batchOutput === "library" ? "is-active" : ""} onClick={() => setBatchOutput("library")}><strong>Library only</strong><small>Upload and file on the course shelf · 0 credits</small></button>
         </div>
-        <p className="form-footnote">Total: {countLabel(batchCreditTotal(queue.length, batchOutput), "PDF credit")} for {countLabel(queue.length, "PDF")}. Files process one at a time; one failure never stops the rest.</p>
+        <p className="form-footnote">Total: {countLabel(batchCreditTotal(queue.length, batchOutput), "document credit")} for {countLabel(queue.length, "document")}. Files process one at a time; one failure never stops the rest.</p>
         {planBatchWithinQuota(queue.length, batchOutput, creditsAvailable).exceedsQuota && <div className="pdf-batch-quota" role="alert">
-          <p>This batch needs {countLabel(batchCreditTotal(queue.length, batchOutput), "PDF credit")} but you have {creditsState.kind === "ready" ? `${countLabel(creditsAvailable, "PDF credit")} left this hour` : `at most ${countLabel(PDF_CREDITS_PER_HOUR, "PDF credit")} per hour`}. You can generate the first {planBatchWithinQuota(queue.length, batchOutput, creditsAvailable).generateCount} now and file the rest in your library to generate later, or try all and let the later ones fail on quota.</p>
+          <p>This batch needs {countLabel(batchCreditTotal(queue.length, batchOutput), "document credit")} but you have {creditsState.kind === "ready" ? `${countLabel(creditsAvailable, "document credit")} left this hour` : `at most ${countLabel(PDF_CREDITS_PER_HOUR, "document credit")} per hour`}. You can generate the first {planBatchWithinQuota(queue.length, batchOutput, creditsAvailable).generateCount} now and file the rest in your library to generate later, or try all and let the later ones fail on quota.</p>
           <label><input type="checkbox" checked={fitWithinHour} onChange={(event) => setFitWithinHour(event.target.checked)}/> Generate what fits this hour, file the rest (recommended)</label>
         </div>}
         </div>}
-        {!isBatch && !fixedMode && <><div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="PDF output mode">
+        {!isBatch && !fixedMode && <><div className="workflow-field"><span>What should Colosseum make?</span><div className="exam-format-switch" role="radiogroup" aria-label="Document output mode">
           <button type="button" role="radio" aria-checked={mode === "study-set"} className={mode === "study-set" ? "is-active" : ""} onClick={() => setMode("study-set")}>
-            <strong>Flashcards + quiz</strong><small>Deck and examination paper · 1 PDF credit</small>
+            <strong>Flashcards + quiz</strong><small>Deck and examination paper · 1 document credit</small>
           </button>
           <button type="button" role="radio" aria-checked={mode === "textbook"} className={mode === "textbook" ? "is-active" : ""} onClick={() => setMode("textbook")}>
-            <strong>Textbook chapter</strong><small>Full structured chapter to read · {countLabel(TEXTBOOK_CREDIT_COST, "PDF credit")} · takes longer</small>
+            <strong>Textbook chapter</strong><small>Full structured chapter to read · {countLabel(TEXTBOOK_CREDIT_COST, "document credit")} · takes longer</small>
           </button>
         </div></div>
         <p className="form-footnote">Textbook chapters live in the <Link href="/textbook">Textbook section</Link> — generate and read them there.</p></>}
         {(isBatch ? batchOutput === "study-set" : mode === "study-set") && <div className="workflow-field"><span>Examination style</span><div className="exam-format-switch" role="radiogroup" aria-label="Quiz format">
           <button type="button" role="radio" aria-checked={quizFormat === "multiple-choice"} className={quizFormat === "multiple-choice" ? "is-active" : ""} onClick={() => setQuizFormat("multiple-choice")}>
-            <strong>Multiple choice</strong><small>10–40 questions by PDF length · case studies included · A–D · instant marking</small>
+            <strong>Multiple choice</strong><small>10–40 questions by document length · case studies included · A–D · instant marking</small>
           </button>
           <button type="button" role="radio" aria-checked={quizFormat === "essay"} className={quizFormat === "essay" ? "is-active" : ""} onClick={() => setQuizFormat("essay")}>
-            <strong>Essay</strong><small>5–12 questions by PDF length · case studies included · marks · model answers</small>
+            <strong>Essay</strong><small>5–12 questions by document length · case studies included · marks · model answers</small>
           </button>
         </div></div>}
-        {mode === "textbook" ? <ul className="pdf-tier-list" aria-label="How textbook chapter size scales with PDF length">
-          <li><strong>Up to 5 pages</strong><span>3–4 sections · about 1,500 words</span></li>
-          <li><strong>6–15 pages</strong><span>5–7 sections · about 3,000 words</span></li>
-          <li><strong>16–30 pages</strong><span>7–10 sections · about 4,500 words</span></li>
-          <li><strong>31–60 pages</strong><span>9–12 sections · about 6,000 words</span></li>
-          <li><strong>61+ pages</strong><span>10–14 sections · about 7,000 words (capped full chapter — very long PDFs are condensed, not reproduced page for page)</span></li>
-        </ul> : <ul className="pdf-tier-list" aria-label="How study-set size scales with PDF length">
-          <li><strong>Up to 5 pages</strong><span>8 flashcards · 10 MCQ (2 case studies) or 5 essay (1 case study)</span></li>
-          <li><strong>6–15 pages</strong><span>12 flashcards · 15 MCQ (4 case) or 6 essay (2 case)</span></li>
-          <li><strong>16–30 pages</strong><span>18 flashcards · 20 MCQ (6 case) or 8 essay (3 case)</span></li>
-          <li><strong>31–60 pages</strong><span>24 flashcards · 30 MCQ (9 case) or 10 essay (4 case)</span></li>
-          <li><strong>61+ pages</strong><span>30 flashcards · 40 MCQ (12 case) or 12 essay (5 case)</span></li>
+        {mode === "textbook" ? <ul className="pdf-tier-list" aria-label="How textbook chapter size scales with document length">
+          <li><strong>Up to 5 pages/slides/sheets</strong><span>3–4 sections · about 1,500 words</span></li>
+          <li><strong>6–15 pages/slides/sheets</strong><span>5–7 sections · about 3,000 words</span></li>
+          <li><strong>16–30 pages/slides/sheets</strong><span>7–10 sections · about 4,500 words</span></li>
+          <li><strong>31–60 pages/slides/sheets</strong><span>9–12 sections · about 6,000 words</span></li>
+          <li><strong>61+ pages/slides/sheets</strong><span>10–14 sections · about 7,000 words (capped full chapter — very long documents are condensed, not reproduced page for page)</span></li>
+        </ul> : <ul className="pdf-tier-list" aria-label="How study-set size scales with document length">
+          <li><strong>Up to 5 pages/slides/sheets</strong><span>8 flashcards · 10 MCQ (2 case studies) or 5 essay (1 case study)</span></li>
+          <li><strong>6–15 pages/slides/sheets</strong><span>12 flashcards · 15 MCQ (4 case) or 6 essay (2 case)</span></li>
+          <li><strong>16–30 pages/slides/sheets</strong><span>18 flashcards · 20 MCQ (6 case) or 8 essay (3 case)</span></li>
+          <li><strong>31–60 pages/slides/sheets</strong><span>24 flashcards · 30 MCQ (9 case) or 10 essay (4 case)</span></li>
+          <li><strong>61+ pages/slides/sheets</strong><span>30 flashcards · 40 MCQ (12 case) or 12 essay (5 case)</span></li>
         </ul>}
-        <p className="form-footnote">{mode === "textbook" ? `Faithful to your PDF only: objectives, worked examples from the material, key terms, summary, review questions. Costs ${countLabel(TEXTBOOK_CREDIT_COST, "PDF credit")}.` : "Size scales with your PDF — longer PDFs get more cards and more questions. Costs 1 PDF credit."}</p>
+        <p className="form-footnote">{mode === "textbook" ? `Faithful to your document only: objectives, worked examples from the material, key terms, summary, review questions. Costs ${countLabel(TEXTBOOK_CREDIT_COST, "document credit")}.` : "Size scales with your document — longer documents get more cards and more questions. Costs 1 document credit."}</p>
       </section>
       <details className="pdf-privacy-details">
-        <summary>How your PDF is handled</summary>
-        <div className="pdf-privacy-note"><span><strong>Your PDF is stored in your private Supabase library.</strong> For generation, a temporary copy is sent to Google Gemini; Colosseum requests its deletion after processing. Google automatically deletes uploaded Files API items within 48 hours. Google may retain API prompts for abuse monitoring, and product improvement data use depends on your API project’s free or paid tier. Generated cards and quiz sync to your account after you choose Save.</span><span>Files can be up to 50 MB. This uses your project’s storage and Gemini quota. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
+        <summary>How your document is handled</summary>
+        <div className="pdf-privacy-note"><span><strong>Your document is stored in your private Supabase library</strong> and converted to markdown on Colosseum’s server — no AI provider sees it for conversion. Generation reads that markdown with Google Gemini only; your documents and markdown are never sent to Groq, Qwen or DeepSeek. PowerPoint/Excel originals are never uploaded to any model. Only a PDF whose markdown fails the quality check is sent to Gemini as a temporary file (deletion requested after processing; Google auto-deletes Files API items within 48 hours). Generated cards and quiz sync to your account after you choose Save.</span><span>Files can be up to 50 MB. Macro-enabled Office files (.pptm/.xlsm) are refused and macros never run. Upload material you have permission to use, redact personal details, and review answers before relying on them.</span></div>
       </details>
       {error && <p className="assistant-error" role="alert">{error}</p>}
       {isBatch ? <>
         {batchRunning
           ? <button type="button" className="button button-secondary pdf-generate-button" onClick={() => { cancelBatch.current = true; }}>Cancel remaining files</button>
           : <button type="button" className="button button-primary pdf-generate-button" disabled={!online || storageLoading || Boolean(storageError)} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void runBatch(queue.filter((item) => item.status !== "done" && item.status !== "library-only"))}>
-              <Sparkles size={15}/>{batchOutput === "library" ? `Upload ${countLabel(queue.length, "PDF")} to library · 0 credits` : `Process ${countLabel(queue.length, "PDF")} · ${countLabel(batchCreditTotal(queue.length, batchOutput), "PDF credit")} total`}
+              <Sparkles size={15}/>{batchOutput === "library" ? `Upload ${countLabel(queue.length, "document")} to library · 0 credits` : `Process ${countLabel(queue.length, "document")} · ${countLabel(batchCreditTotal(queue.length, batchOutput), "document credit")} total`}
             </button>}
-      </> : <button className="button button-primary pdf-generate-button" disabled={!online || (!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)} title={!online ? OFFLINE_DISABLED_REASON : undefined}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving PDF and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${countLabel(TEXTBOOK_CREDIT_COST, "credit")}` : selectedPdf ? "Make flashcards and a quiz" : "Save PDF and make flashcards + quiz"}</>}</button>}
+      </> : <button className="button button-primary pdf-generate-button" disabled={!online || (!file && !selectedPdf) || loading || storageLoading || Boolean(storageError)} title={!online ? OFFLINE_DISABLED_REASON : undefined}>{loading?<><LoaderCircle size={15} className="pdf-spinner"/>{mode === "textbook" ? "Writing your textbook chapter — this takes longer…" : "Saving document and creating your study set…"}</>:<><Sparkles size={15}/>{mode === "textbook" ? `Make textbook chapter · ${countLabel(TEXTBOOK_CREDIT_COST, "credit")}` : selectedPdf ? "Make flashcards and a quiz" : "Save document and make flashcards + quiz"}</>}</button>}
     </form> : <div className="pdf-preview">
-      <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => { if (window.confirm("Discard this generated study set? It used a PDF credit and has not been saved yet.")) setGenerated(null); }}>Back to my PDFs</button></div>
+      <div className="pdf-preview-heading"><div><span className="panel-kicker">READY TO REVIEW</span><h3>{generated.title}</h3></div><button type="button" className="subtle-button" onClick={() => { if (window.confirm("Discard this generated study set? It used a document credit and has not been saved yet.")) setGenerated(null); }}>Back to my documents</button></div>
       <div className="pdf-preview-summary">{generated.sizing && <span><FileText size={15}/>{generated.sizing.pagesEstimated ? "About " : ""}{countLabel(generated.sizing.pages, "page")}{generated.sizing.pagesEstimated ? " (estimated)" : ""}</span>}<span><Layers3 size={15}/>{countLabel(generated.flashcards.length, "flashcard")}</span><span><Check size={15}/>{countLabel(generated.quiz.questions.length, "quiz question")}{generated.sizing ? ` (${countLabel(generated.sizing.caseStudies, "case study", "case studies")})` : ""}</span></div>
       <div className="pdf-preview-list"><strong>Flashcards · edit before saving</strong>{generated.flashcards.map((card, index) => <article key={index}><label>Prompt<input maxLength={800} value={card.front} onChange={(event) => editCard(index, "front", event.target.value)}/></label><label>Answer<textarea rows={4} maxLength={2000} value={card.back} onChange={(event) => editCard(index, "back", event.target.value)}/></label>{hasCodeBlock(card.back) && <RichText text={card.back} className="pdf-preview-rendered" />}</article>)}</div>
       <div className="pdf-preview-list"><strong>{generated.quiz.format === "essay" ? "Essay examination" : "Multiple-choice examination"} · edit before saving</strong>{generated.quiz.questions.map((question, index) => <article key={index}><label>Question {index + 1}{question.kind === "case-study" ? " · Case study" : ""}{question.marks ? ` · ${question.marks} marks` : ""}<textarea rows={question.kind === "case-study" ? 4 : 2} maxLength={2400} value={question.prompt} onChange={(event) => editQuestion(index, event.target.value)}/></label>{generated.quiz.format === "essay" ? <label>Model answer / marking guide<textarea rows={7} maxLength={5000} value={question.modelAnswer ?? ""} onChange={(event) => editModelAnswer(index, event.target.value)}/></label> : <><div className="pdf-options-grid">{question.options.map((option, optionIndex) => <label key={optionIndex}>Choice {String.fromCharCode(65 + optionIndex)}<input maxLength={600} value={option} onChange={(event) => editOption(index, optionIndex, event.target.value)}/></label>)}</div><label>Correct answer<select value={question.answer} onChange={(event) => editCorrectAnswer(index, Number(event.target.value))}>{question.options.map((option, optionIndex) => <option key={optionIndex} value={optionIndex}>{String.fromCharCode(65 + optionIndex)} · {option}</option>)}</select></label></>}{hasCodeBlock(generated.quiz.format === "essay" ? (question.modelAnswer ?? "") : question.prompt) && <RichText text={generated.quiz.format === "essay" ? (question.modelAnswer ?? "") : question.prompt} className="pdf-preview-rendered" />}</article>)}</div>
       {error && <p className="assistant-error" role="alert">{error}</p>}
       <button type="button" className="button button-primary pdf-generate-button" onClick={save}><Check size={15}/>Save both to my study tools</button>
-      <p className="form-footnote">These are drafts based on the PDF. Check the answers against your textbook.</p>
+      <p className="form-footnote">These are drafts based on your document. Check the answers against the source.</p>
     </div>}
   </div>;
 }

@@ -17,7 +17,9 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.document-markdown-preview table { display: block; overflow-x: auto; }
+.document-markdown-preview .md-table-wrap { display: block; overflow-x: auto; max-width: 100%; }
+.document-markdown-preview table { width: 100%; }
+.document-markdown-preview th, .document-markdown-preview td { overflow-wrap: anywhere; min-width: 0; }
 .document-markdown-preview pre { overflow-x: auto; }
 .document-markdown-editor textarea {
   width: 100%;

@@ -79,7 +79,7 @@ export default function HelpPage() {
             history — syncs to your account too, so signing in on another device brings it with
             you; a copy also stays on each device so studying keeps working offline, and changes
             made offline sync when you reconnect. Deleting an item deletes it on your other
-            devices as well. The one exception is PDFs you pin for offline reading: those copies
+            devices as well. The one exception is documents you pin for offline reading: those copies
             stay on the device you pinned them on. The <Link href="/privacy">privacy policy</Link>{" "}
             explains this in full.
           </p>
@@ -89,7 +89,7 @@ export default function HelpPage() {
           <h2>AI limits and answers</h2>
           <p>
             Colosseum is free, with hourly fair-use limits on AI features: up to 40 study-assistant
-            credits, 12 textbook-PDF credits (1 per flashcard/quiz study set, 2 per textbook chapter), and 8 transcript extractions per hour. A normal
+            credits, 12 document credits (1 per flashcard/quiz study set, 2 per textbook chapter, from a PDF, PowerPoint or Excel file), and 8 transcript extractions per hour. A normal
             assistant question uses 1 credit; an AI Council question, where Gemini and GPT-OSS answer and
             Qwen judges and compares them, uses 3 credits. If you hit
             a limit, wait for the next hour. Assistant conversations are saved to chat history in your account (up to 50 chats, oldest removed first) and sync between your devices. AI answers, flashcards, and extracted transcript rows
@@ -113,14 +113,19 @@ export default function HelpPage() {
             markdown and asks for a clearer photo instead of guessing.
           </p>
           <p>
-            PDFs in your library also get a canonical markdown version: open Courses, find the
-            document and choose <strong>Markdown</strong> to view, edit or correct it, or convert
-            it. Conversion runs on Colosseum’s server and uses no AI credits. Flashcards, quizzes
-            and textbook chapters read the markdown when it is good enough — cheaper and
-            correctable — and fall back to the original PDF when it is not (for example scanned
-            PDFs). The original PDF always stays in your library. Saved markdown syncs between
-            your devices and reads/edits offline; converting and photo questions need a
-            connection.
+            Documents in your library — PDF, PowerPoint (PPTX) and Excel (XLSX), up to 50 MB
+            each, types can mix in one batch — also get a canonical markdown version: open
+            Courses, find the document and choose <strong>Markdown</strong> to view, edit or
+            correct it, or convert it. Slides become slide headings with bullets, tables and
+            speaker notes; sheets become tables with formulas shown beside their cached values.
+            Conversion runs on Colosseum’s server and uses no AI credits; macro-enabled files
+            (.pptm/.xlsm) are refused and macros never run. Flashcards, quizzes and textbook
+            chapters read the markdown when it is good enough — cheaper and correctable. A PDF
+            falls back to the original file when its markdown is weak (for example scanned
+            PDFs); a PowerPoint/Excel original is never uploaded to a model, so weak markdown
+            pauses generation with no charge until you correct it. The original always stays in
+            your library, downloadable unchanged. Saved markdown syncs between your devices and
+            reads/edits offline; converting and photo questions need a connection.
           </p>
         </section>
 
@@ -130,7 +135,7 @@ export default function HelpPage() {
             Go to <Link href="/settings">Settings</Link> and use{" "}
             <strong>Export or delete your account</strong>. The export downloads a JSON file with
             your account details, synced study workspace, saved academic records, stored-file list
-            and group memberships (download PDFs you want to keep from your library too — the export
+            and group memberships (download documents you want to keep from your library too — the export
             lists files, it does not embed them). Deleting your account is permanent, needs a
             sign-in from the last 30 minutes, and removes your profile, workspace, academic
             records, stored files, group messages and uploads, and decks and quizzes you own. A
@@ -156,10 +161,12 @@ export default function HelpPage() {
             After you have opened Colosseum online once on a device, your flashcard decks, quizzes,
             textbook chapters and course shelves keep working without a connection, and progress you
             make offline is saved on that device and syncs to your account when you reconnect. On a course shelf,{" "}
-            <strong>Make available offline</strong> pins a PDF to the device so it reads offline;
-            recently opened PDFs (up to 25 MB) are kept automatically, within a 200 MB offline
+            <strong>Make available offline</strong> pins a document to the device: PDFs read
+            offline as PDFs, PowerPoint/Excel files read offline as their markdown with the
+            pinned original available to download. Recently opened PDFs (up to 25 MB) are kept
+            automatically, within a 200 MB offline
             budget. Offline copies belong to your account on that device and are removed when you
-            sign out. Generation, uploads, photo questions, PDF-to-markdown conversion, the study assistant, AI Council and study groups need a
+            sign out. Generation, uploads, photo questions, document-to-markdown conversion, the study assistant, AI Council and study groups need a
             connection. Browsers can still clear site storage under storage pressure, so keep
             anything irreplaceable in your private library online as well.
           </p>

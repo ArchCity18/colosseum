@@ -75,7 +75,7 @@ test("migration 0017: 12/hour, peek is own-row only and never writes", () => {
 test("public quota copy says 12, nowhere 5", () => {
   for (const file of ["../app/help/page.tsx", "../app/terms/page.tsx", "../app/welcome/page.tsx"]) {
     const copy = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.match(copy, /12 textbook-PDF credits/, file);
-    assert.doesNotMatch(copy, /5 textbook-PDF/, file);
+    assert.match(copy, /12 document credits/, file);
+    assert.doesNotMatch(copy, /5 (textbook-PDF|document) credits/, file);
   }
 });

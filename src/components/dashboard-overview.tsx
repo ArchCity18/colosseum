@@ -378,7 +378,7 @@ export function DashboardOverview(props: DashboardProps) {
                     <span className="learning-tile-icon"><BookOpenText size={17} /></span>
                     <strong>{local.textbooks?.length ?? 0}</strong>
                     <span>Textbook {(local.textbooks?.length ?? 0) === 1 ? "chapter" : "chapters"}</span>
-                    <small>Drop a PDF, get a chapter</small>
+                    <small>Drop a PDF, PPTX or XLSX, get a chapter</small>
                   </Link>
                   <Link className="learning-tile" href="/resources">
                     <span className="learning-tile-icon"><Upload size={17} /></span>
@@ -420,7 +420,7 @@ export function DashboardOverview(props: DashboardProps) {
                 </p>
                 <div className="learning-empty-actions">
                   <Link className="button button-primary" href="/flashcards">
-                    <Upload size={14} /> Upload a chapter PDF
+                    <Upload size={14} /> Upload a document
                   </Link>
                   <Link className="button button-secondary" href="/resources">
                     Browse starter library

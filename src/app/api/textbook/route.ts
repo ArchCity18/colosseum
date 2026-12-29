@@ -5,7 +5,8 @@ import { z } from "zod";
 import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { logServerEvent, reportServerError } from "@/lib/observability";
-import { markdownQuality, MAX_DOCUMENT_MARKDOWN_CHARS } from "@/lib/document-markdown";
+import { MAX_DOCUMENT_MARKDOWN_CHARS } from "@/lib/document-markdown";
+import { documentSizeError, generationSource, parseStoredDocumentPath } from "@/lib/document-generation-server";
 import { withModelFallback } from "@/lib/gemini";
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 import {
@@ -13,6 +14,7 @@ import {
   chapterWordCount,
   fitsTextbookStorage,
   resolveTextbookPlan,
+  textbookPlanForPages,
   TEXTBOOK_CREDIT_COST,
   textbookOutputSchema,
   textbookSchemaFor,
@@ -22,7 +24,6 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 const bucket = "colosseum-textbooks";
-const maxPdfBytes = 50 * 1024 * 1024;
 const timeoutMs = 120_000;
 
 const requestSchema = z.object({
@@ -76,44 +77,49 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "The saved PDF couldn’t be found. Choose it again and retry." }, { status: 400 });
+    return NextResponse.json({ error: "The saved document couldn’t be found. Choose it again and retry." }, { status: 400 });
   }
   const parsedRequest = requestSchema.safeParse(body);
-  if (!parsedRequest.success) return NextResponse.json({ error: "Choose a saved textbook PDF to continue." }, { status: 400 });
+  if (!parsedRequest.success) return NextResponse.json({ error: "Choose a saved document (PDF, PPTX or XLSX) to continue." }, { status: 400 });
 
   const storagePath = parsedRequest.data.storagePath;
   const programme: ProgrammeSelection | null = parsedRequest.data.programme
     ? { id: parsedRequest.data.programme.id as ProgrammeSelection["id"], customLabel: parsedRequest.data.programme.customLabel }
     : null;
-  const userFolder = `${authData.user.id}/`;
-  const storedName = storagePath.startsWith(userFolder) ? storagePath.slice(userFolder.length) : "";
-  if (!storedName || storedName.includes("/") || !/^[A-Za-z0-9._-]+\.pdf$/i.test(storedName)) {
-    return NextResponse.json({ error: "That PDF isn’t in your private library." }, { status: 403 });
+  const stored = parseStoredDocumentPath(storagePath, authData.user.id);
+  if (!stored) {
+    return NextResponse.json({ error: "That document isn’t in your private library." }, { status: 403 });
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "The study assistant is not configured yet." }, { status: 503 });
 
-  const { data: pdf, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
-  if (downloadError || !pdf) {
+  const { data: file, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
+  if (downloadError || !file) {
     void reportServerError("textbook.download_failed", downloadError, { route: "/api/textbook" });
-    return NextResponse.json({ error: "Couldn’t read that saved PDF. Check that it still exists, then try again." }, { status: 404 });
+    return NextResponse.json({ error: "Couldn’t read that saved document. Check that it still exists, then try again." }, { status: 404 });
   }
-  if (pdf.size === 0 || pdf.size > maxPdfBytes) {
-    return NextResponse.json({ error: "That saved PDF is empty or over the 50 MB limit." }, { status: 413 });
-  }
-  const pdfBuffer = await pdf.arrayBuffer();
-  const pdfBytes = new Uint8Array(pdfBuffer);
-  if (new TextDecoder().decode(pdfBytes.subarray(0, 5)) !== "%PDF-") {
-    return NextResponse.json({ error: "That saved file doesn’t look like a valid PDF." }, { status: 400 });
-  }
+  const sizeError = documentSizeError(file.size, stored.kind);
+  if (sizeError) return NextResponse.json({ error: sizeError }, { status: 413 });
+  const fileBuffer = await file.arrayBuffer();
+  const fileBytes = new Uint8Array(fileBuffer);
+  const pdfPlan = stored.kind === "pdf" ? resolveTextbookPlan(fileBytes) : null;
+  const source = generationSource({
+    kind: stored.kind,
+    bytes: fileBytes,
+    clientMarkdown: parsedRequest.data.markdown,
+    clientConfidence: parsedRequest.data.markdownConfidence,
+    pdfUnits: pdfPlan?.pages,
+    pdfUnitsEstimated: pdfPlan?.pagesEstimated,
+  });
+  if (!source.ok) return NextResponse.json({ error: source.error }, { status: source.status });
+  const plan = stored.kind === "pdf" && pdfPlan ? pdfPlan : textbookPlanForPages(source.units, source.unitsEstimated);
 
-  const plan = resolveTextbookPlan(pdfBytes);
-
-  // Atomic charge, only after the PDF is known valid.
+  // Atomic charge, only after the document is known valid and (for
+  // Office files) its markdown passed the quality gate.
   const charge = await consumeAiRequestUnits(supabase, "textbook_pdf", TEXTBOOK_CREDIT_COST);
-  if (charge.result === "unavailable") return NextResponse.json({ error: "PDF study tools are temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (charge.result === "limited") return NextResponse.json({ error: "You’ve reached the PDF study tool’s hourly limit. Please try again later." }, { status: 429 });
+  if (charge.result === "unavailable") return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 });
+  if (charge.result === "limited") return NextResponse.json({ error: "You’ve reached the document study tool’s hourly limit. Please try again later." }, { status: 429 });
   let creditsCharged = charge.charged;
   // Every failure path below refunds down to the 1-credit gate price
   // and reports only what actually landed.
@@ -127,10 +133,8 @@ export async function POST(request: NextRequest) {
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
   let remoteFileName: string | undefined;
-  const markdownInput = parsedRequest.data.markdown?.trim() ?? "";
-  const useMarkdown = markdownInput
-    ? markdownQuality(markdownInput, parsedRequest.data.markdownConfidence ?? 0).ok
-    : false;
+  const markdownInput = source.markdown ?? "";
+  const useMarkdown = Boolean(source.markdown);
   try {
     if (useMarkdown) {
       logServerEvent("info", "textbook.from_markdown", { route: "/api/textbook", chars: markdownInput.length });
@@ -141,7 +145,7 @@ export async function POST(request: NextRequest) {
         generation_config: { max_output_tokens: plan.maxOutputTokens },
         response_format: { type: "text", mime_type: "application/json", schema: textbookOutputSchema },
         input: [
-          { type: "text", text: `Rewrite this canonical markdown of the student's saved textbook PDF as a structured textbook chapter. Use a clear title based on the document and do not assume a school or grading scheme.\n\n${markdownInput}` },
+          { type: "text", text: `Rewrite this canonical markdown of the student's saved document as a structured textbook chapter. Use a clear title based on the document and do not assume a school or grading scheme.\n\n${markdownInput}` },
         ],
       }, { timeout: timeoutMs, maxRetries: 0 }));
       let output: unknown;
@@ -168,6 +172,9 @@ export async function POST(request: NextRequest) {
         {
           chapter,
           generatedFrom: "markdown",
+          documentKind: stored.kind,
+          unitKind: source.unitKind,
+          warnings: source.warnings,
           sizing: {
             pages: plan.pages,
             pagesEstimated: plan.pagesEstimated,
@@ -181,7 +188,7 @@ export async function POST(request: NextRequest) {
       );
     }
     let remoteFile = await ai.files.upload({
-      file: new Blob([pdfBuffer], { type: "application/pdf" }),
+      file: new Blob([fileBuffer], { type: "application/pdf" }),
       config: { mimeType: "application/pdf", displayName: "Colosseum textbook PDF" },
     });
     remoteFileName = remoteFile.name;
@@ -203,7 +210,7 @@ export async function POST(request: NextRequest) {
       generation_config: { max_output_tokens: plan.maxOutputTokens },
       response_format: { type: "text", mime_type: "application/json", schema: textbookOutputSchema },
       input: [
-        { type: "text", text: "Rewrite this saved textbook PDF as a structured textbook chapter. Use a clear title based on the document and do not assume a school or grading scheme." },
+        { type: "text", text: "Rewrite this saved document as a structured textbook chapter. Use a clear title based on the document and do not assume a school or grading scheme." },
         { type: "document", uri: remoteFile.uri, mime_type: "application/pdf" },
       ],
     }, { timeout: timeoutMs, maxRetries: 0 }));
@@ -241,6 +248,8 @@ export async function POST(request: NextRequest) {
       {
         chapter,
         generatedFrom: "pdf",
+        documentKind: stored.kind,
+        unitKind: source.unitKind,
         sizing: {
           pages: plan.pages,
           pagesEstimated: plan.pagesEstimated,

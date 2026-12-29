@@ -1,7 +1,10 @@
+import { MAX_DOCUMENT_BYTES, validateDocumentCandidate } from "./document-types";
+
 export type BatchOutput = "textbook" | "study-set" | "library";
 export type BatchStatus = "waiting" | "uploading" | "generating" | "done" | "failed" | "cancelled" | "library-only";
 
-export const MAX_PDF_BYTES = 50 * 1024 * 1024;
+/** Kept name for existing imports; the cap is now per document type. */
+export const MAX_PDF_BYTES = MAX_DOCUMENT_BYTES;
 import { PDF_CREDITS_PER_HOUR } from "./ai-credits";
 
 export { PDF_CREDITS_PER_HOUR };
@@ -11,27 +14,37 @@ export const BATCH_CREDIT_COST: Record<BatchOutput, number> = {
   library: 0,
 };
 
-export type BatchCandidate = { name: string; size: number; type?: string };
+export type BatchCandidate = { name: string; size: number; type?: string; contentHash?: string };
 
+/**
+ * Validate a mixed PDF/PPTX/XLSX batch. Duplicates are caught two
+ * ways: same file name (any type), and same content hash across
+ * types — so the same deck dropped as lecture.pptx and again renamed
+ * lecture-copy.pptx (or a PDF export with identical bytes) is only
+ * queued once. A PDF and PPTX of the same lecture have different
+ * bytes, so both may queue; that is the student's choice.
+ */
 export function validateBatchFiles<T extends BatchCandidate>(
   incoming: T[],
   existingNames: string[] = [],
+  existingHashes: string[] = [],
 ): { accepted: T[]; rejected: { file: T; reason: string }[] } {
-  const seen = new Set(existingNames.map((name) => name.trim().toLowerCase()));
+  const seenNames = new Set(existingNames.map((name) => name.trim().toLowerCase()));
+  const seenHashes = new Set(existingHashes.filter(Boolean));
   const accepted: T[] = [];
   const rejected: { file: T; reason: string }[] = [];
   for (const file of incoming) {
     const key = file.name.trim().toLowerCase();
-    if (!file.name.toLowerCase().endsWith(".pdf") || (file.type && file.type !== "application/pdf")) {
-      rejected.push({ file, reason: "Not a PDF file." });
-    } else if (file.size <= 0) {
-      rejected.push({ file, reason: "That file is empty." });
-    } else if (file.size > MAX_PDF_BYTES) {
-      rejected.push({ file, reason: "Larger than 50 MB." });
-    } else if (seen.has(key)) {
+    const problem = validateDocumentCandidate(file);
+    if (problem) {
+      rejected.push({ file, reason: problem });
+    } else if (seenNames.has(key)) {
       rejected.push({ file, reason: "Already in the queue (same file name)." });
+    } else if (file.contentHash && seenHashes.has(file.contentHash)) {
+      rejected.push({ file, reason: "Already in the queue (same file contents, even under a different name or type)." });
     } else {
-      seen.add(key);
+      seenNames.add(key);
+      if (file.contentHash) seenHashes.add(file.contentHash);
       accepted.push(file);
     }
   }
