@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Check, GraduationCap, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
-import { EddyOrb } from "@/components/eddy-orb";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowRight, BookOpen, Check, Crosshair, GraduationCap, HeartHandshake,
+  Minus, Plus, Search, Send, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, WifiOff, X,
+} from "lucide-react";
+import { EddyOrb, type EddyState } from "@/components/eddy-orb";
 import { RichText } from "@/components/rich-text";
 import {
   activeWorkspaceUserId, newId, readWorkspace, writeWorkspace, WORKSPACE_EVENT,
@@ -15,7 +18,19 @@ import {
   forgetMemoryItem, recordFailurePattern, recordFeedback, recordGap, recordPlanAdherence,
   type AgentMemory,
 } from "@/lib/agent-memory";
+import { countLabel } from "@/lib/plural";
 import type { ProgrammeSelection } from "@/lib/programme";
+
+const PHASE_LABEL: Record<string, string> = {
+  plan: "Planned", act: "Looked", observe: "Saw", reflect: "Checked",
+};
+const PROPOSAL_LABEL: Record<AgentProposal["kind"], string> = {
+  "create-tasks": "Add revision tasks to your planner",
+  "generate-study-set": "Generate a study set",
+  "generate-textbook": "Generate a textbook chapter",
+  "council-explain": "Ask the AI Council to explain",
+  memory: "Remember this about how you study",
+};
 
 /**
  * Eddy panel: named entry in the assistant and top bar, exam-prep flagship,
@@ -23,11 +38,14 @@ import type { ProgrammeSelection } from "@/lib/programme";
  * "What Eddy has learned" panel with consent + forget controls.
  * Honest copy throughout: no fine-tuning claim — knowledge pack +
  * tools + harness, and self-learning = your patterns, not your documents.
+ * UI only: run/approve/decline/consent behaviour and costs are unchanged.
  */
-export function AgentPanel({ online, programme, onCreditsChanged }: {
+export function AgentPanel({ online, programme, onCreditsChanged, onStateChange, inDrawer = false }: {
   online: boolean;
   programme: ProgrammeSelection | null;
   onCreditsChanged: () => void;
+  onStateChange?: (state: EddyState) => void;
+  inDrawer?: boolean;
 }) {
   const [workspace, setWorkspace] = useState<WorkspaceData>(() => readWorkspace());
   const [goal, setGoal] = useState("");
@@ -38,7 +56,11 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
   const [error, setError] = useState("");
   const [result, setResult] = useState<AgentRunResult | null>(null);
   const [decided, setDecided] = useState<Record<string, string>>({});
+  const [busyProposal, setBusyProposal] = useState("");
+  const [feedbackGiven, setFeedbackGiven] = useState<"" | "up" | "down">("");
   const [showLearned, setShowLearned] = useState(false);
+  const courseRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     const sync = () => setWorkspace(readWorkspace());
@@ -47,8 +69,19 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
     return () => window.removeEventListener(WORKSPACE_EVENT, sync);
   }, []);
 
+  const eddyState: EddyState = running
+    ? "thinking"
+    : result?.escalation
+      ? "escalation"
+      : result
+        ? "done"
+        : "idle";
+  useEffect(() => { onStateChange?.(eddyState); }, [eddyState, onStateChange]);
+
   const memory: AgentMemory = workspace.agentMemory ?? EMPTY_AGENT_MEMORY;
   const audit = workspace.agentAudit ?? [];
+  const baseCost = AGENT_PRICING.baseRunAssistantCredits;
+  const budgetTooLow = budget < baseCost;
 
   function save(next: WorkspaceData) {
     if (!writeWorkspace(next)) setError("This browser's storage is full — the change could not be saved here.");
@@ -64,7 +97,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
     const ownerId = activeWorkspaceUserId();
     if (!ownerId) { setError("Sign in again to ask Eddy."); return; }
     if (!runGoal.trim() || running) return;
-    setRunning(true); setError(""); setResult(null); setDecided({});
+    setRunning(true); setError(""); setResult(null); setDecided({}); setFeedbackGiven("");
     try {
       const ws = readWorkspace();
       const response = await fetch("/api/agent", {
@@ -88,7 +121,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
       }
       if (outcome.status === "failed" && wsAfter.agentMemory?.consent) {
         saveMemory(recordFailurePattern(wsAfter.agentMemory,
-          { id: newId(), pattern: `run failed after ${outcome.steps} steps` }));
+          { id: newId(), pattern: `run failed after ${countLabel(outcome.steps, "step")}` }));
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Eddy couldn't run. Please try again.");
@@ -107,6 +140,8 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
   }
 
   async function approve(proposal: AgentProposal) {
+    if (busyProposal) return;
+    setBusyProposal(proposal.id);
     setError("");
     try {
       const ws = readWorkspace();
@@ -121,7 +156,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
             { planned: tasks.length, completed: 0, source: "approved-proposal" }) };
         }
         save(next);
-        setDecided((d) => ({ ...d, [proposal.id]: `Done — ${tasks.length} tasks added to your planner.` }));
+        setDecided((d) => ({ ...d, [proposal.id]: `Done — ${countLabel(tasks.length, "task")} added to your planner. You've got this.` }));
       } else if (proposal.kind === "memory") {
         if (!ws.agentMemory?.consent) {
           setDecided((d) => ({ ...d, [proposal.id]: "Turn on self-learning below first — nothing was remembered." }));
@@ -150,7 +185,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
             quizzes: [...fresh.quizzes, { id: newId(), title: body.quiz.title, course: proposal.course,
               format: body.quiz.format, questions: body.quiz.questions, createdAt }],
           });
-          setDecided((d) => ({ ...d, [proposal.id]: `Done — deck + quiz saved: “${body.title}”.` }));
+          setDecided((d) => ({ ...d, [proposal.id]: `Done — deck and quiz saved: “${body.title}”.` }));
         } else {
           save({ ...fresh, textbooks: [...fresh.textbooks,
             { id: newId(), title: body.chapter.title, course: proposal.course, chapter: body.chapter, createdAt }] });
@@ -177,6 +212,7 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "That action failed. Nothing else was changed.");
     } finally {
+      setBusyProposal("");
       onCreditsChanged();
     }
   }
@@ -192,187 +228,365 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
   function feedback(rating: "up" | "down") {
     if (!memory.consent) { setError("Turn on self-learning below so feedback can be remembered."); return; }
     saveMemory(recordFeedback(memory, { id: newId(), rating }));
+    setFeedbackGiven(rating);
     setError("");
   }
 
+  const statusLine = !online
+    ? "Offline just now — your materials and learned panel stay readable."
+    : running
+      ? "Eddy is reading your materials and checking your weak spots…"
+      : result?.escalation
+        ? "Eddy needs your call before going further."
+        : result
+          ? "Done — here's what Eddy found."
+          : "Tell Eddy your goal. It inspects first, proposes a plan, and acts only after your approval.";
+
   return (
-    <div className="agent-panel" aria-label="Ask Eddy">
-      <div className="agent-panel-head">
-        <span><EddyOrb size={26} /> Eddy</span>
-        <span className="agent-price">
-          {AGENT_PRICING.baseRunAssistantCredits} assistant credits per run, read tools + plan included ·
-          max {AGENT_PRICING.maxSteps} steps · write/spend only after your approval
-        </span>
+    <div className={`agent-panel${inDrawer ? " in-drawer" : ""}`} aria-label="Ask Eddy">
+      <p className="agent-sr-status" role="status" aria-live="polite">{statusLine}</p>
+
+      {!inDrawer && (
+        <div className="agent-panel-head">
+          <span className="agent-panel-name"><EddyOrb size={34} state={eddyState} /> Eddy</span>
+          <span className="agent-price-pill">{baseCost} assistant credits per run</span>
+        </div>
+      )}
+
+      <p className="agent-intro">{statusLine}</p>
+
+      <div className="agent-chips" role="group" aria-label="Starters">
+        <button type="button" className="agent-chip" disabled={running}
+          onClick={() => { courseRef.current?.focus(); courseRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>
+          <GraduationCap size={16} aria-hidden="true" /> Exam prep
+        </button>
+        <button type="button" className="agent-chip" disabled={running || !online}
+          onClick={() => void run("Find my weakest topics from my due cards, lapses and quiz results, and tell me what to drill first today.")}>
+          <Crosshair size={16} aria-hidden="true" /> My weakest topics
+        </button>
+        <button type="button" className="agent-chip" disabled={running}
+          onClick={() => {
+            setGoal((g) => g.trim() ? g : "Find where … is explained in my materials, and quote the section.");
+            composerRef.current?.focus();
+          }}>
+          <Search size={16} aria-hidden="true" /> Find in my materials
+        </button>
       </div>
-      <p className="agent-honest">
-        Not fine-tuned: a knowledge pack about Colosseum, tools over your own materials, and a
-        checked harness. It learns your patterns only if you turn that on below — never trained
-        on your documents, and documents stay Gemini-only.
-      </p>
-      <div className="agent-exam-row">
+
+      <section className="agent-exam-card" aria-label="Exam preparation">
+        <div className="agent-exam-fields">
+          <label>Course
+            <input ref={courseRef} value={course} onChange={(e) => setCourse(e.target.value)} placeholder="e.g. DBMS" maxLength={120} />
+          </label>
+          <label>Exam date
+            <input type="date" value={examDate} onChange={(e) => setExamDate(e.target.value)} />
+          </label>
+        </div>
+        <div className="agent-budget">
+          <span className="agent-budget-label" id="agent-budget-label">Budget for this run</span>
+          <div className="agent-budget-stepper" role="group" aria-labelledby="agent-budget-label">
+            <button type="button" aria-label="Lower budget" disabled={budget <= 0}
+              onClick={() => setBudget((b) => Math.max(0, b - 1))}><Minus size={16} aria-hidden="true" /></button>
+            <input type="number" min={0} max={40} value={budget} aria-label="Budget in assistant credits"
+              onChange={(e) => setBudget(Math.max(0, Math.min(40, Number(e.target.value) || 0)))} />
+            <button type="button" aria-label="Raise budget" disabled={budget >= 40}
+              onClick={() => setBudget((b) => Math.min(40, b + 1))}><Plus size={16} aria-hidden="true" /></button>
+            <span className="agent-budget-unit">assistant credits</span>
+          </div>
+          <div className="agent-budget-meter" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, budget === 0 ? 0 : (baseCost / Math.max(budget, baseCost)) * 100)}%` }} />
+          </div>
+          <p className="agent-note">
+            {budgetTooLow
+              ? `A run costs ${baseCost} credits, so Eddy will refuse this budget before spending anything. Raise it to at least ${baseCost}.`
+              : `The run itself is ${baseCost} credits (reading + plan included, up to ${AGENT_PRICING.maxSteps} steps). Anything extra is proposed first and only charged if you approve.`}
+          </p>
+        </div>
         <button type="button" className="agent-exam-button" disabled={running || !online}
           onClick={() => void run(examGoal())}>
-          <GraduationCap size={15} aria-hidden="true" /> Prepare me for my exam
+          <GraduationCap size={17} aria-hidden="true" />
+          {running ? "Eddy is working…" : "Prepare me for my exam"}
         </button>
-        <label>Course
-          <input value={course} onChange={(e) => setCourse(e.target.value)} placeholder="e.g. DBMS" maxLength={120} />
-        </label>
-        <label>Exam date
-          <input type="date" value={examDate} onChange={(e) => setExamDate(e.target.value)} />
-        </label>
-        <label>Budget (assistant credits)
-          <input type="number" min={0} max={40} value={budget}
-            onChange={(e) => setBudget(Math.max(0, Math.min(40, Number(e.target.value) || 0)))} />
-        </label>
-      </div>
-      <div className="agent-goal-row">
-        <input value={goal} onChange={(e) => setGoal(e.target.value)} maxLength={3000}
-          placeholder="Or give Eddy a goal — e.g. find where triggers are explained in my slides and drill my weakest topic"
-          aria-label="Goal for Eddy" />
-        <button type="button" disabled={running || !online || !goal.trim()} onClick={() => void run(goal)}>
-          {running ? "Eddy is working…" : "Ask Eddy"}
-        </button>
-      </div>
-      {!online && <p className="agent-note">Eddy needs a connection. Your materials and learned panel stay readable offline.</p>}
-      {error && <p className="assistant-error" role="alert">{error}</p>}
+      </section>
 
-      {result && (
+      <div className="agent-composer">
+        <label className="agent-composer-label" htmlFor="agent-goal">Or give Eddy any goal</label>
+        <div className="agent-composer-box">
+          <textarea
+            id="agent-goal"
+            ref={composerRef}
+            className="agent-composer-input"
+            value={goal}
+            onChange={(e) => setGoal(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                if (!running && online && goal.trim()) void run(goal);
+              }
+            }}
+            maxLength={3000}
+            rows={2}
+            placeholder="e.g. Drill my weakest topic from my slides"
+          />
+          <button type="button" className="agent-send" disabled={running || !online || !goal.trim()}
+            aria-label="Ask Eddy" onClick={() => void run(goal)}>
+            <Send size={17} aria-hidden="true" />
+          </button>
+        </div>
+        <p className="agent-note agent-composer-hint">
+          Enter to ask · Shift + Enter for a new line
+          {goal.length > 2600 && <> · {countLabel(3000 - goal.length, "character")} left</>}
+        </p>
+      </div>
+
+      {!online && (
+        <p className="agent-offline" role="status">
+          <WifiOff size={16} aria-hidden="true" />
+          Eddy needs a connection to run. Your materials and the learned panel below stay readable offline.
+        </p>
+      )}
+      {error && (
+        <p className="agent-error" role="alert">
+          <TriangleAlert size={16} aria-hidden="true" /> {error}
+        </p>
+      )}
+
+      {running && (
+        <div className="agent-thinking" aria-hidden="true">
+          <EddyOrb size={40} state="thinking" />
+          <div className="agent-skeleton">
+            <span style={{ width: "72%" }} />
+            <span style={{ width: "92%" }} />
+            <span style={{ width: "54%" }} />
+          </div>
+        </div>
+      )}
+
+      {result && !running && (
         <div className="agent-result">
-          <RichText text={result.answer} className="assistant-rich-text" />
-          <p className="agent-note">
-            {result.steps} step{result.steps === 1 ? "" : "s"} · base {result.credits.baseAssistant} assistant credits
-            {result.proposals.length > 0 &&
-              ` · proposed ${result.credits.proposedAssistant} assistant + ${result.credits.proposedDocument} document credits (only if you approve)`}
-          </p>
-          {result.citations.length > 0 && (
-            <p className="agent-note">
-              Evidence ({result.confidence} confidence): {result.citations.map((c) => c.citation).join(" ")}
-              {" "}· retrieval is BM25 keyword + heading hybrid over your markdown, not vector search.
-            </p>
-          )}
+          <div className="agent-message">
+            <div className="agent-message-head">
+              <EddyOrb size={26} state={eddyState} />
+              <strong>Eddy</strong>
+              <span className={`agent-confidence is-${result.confidence}`}>{result.confidence} confidence</span>
+            </div>
+            <RichText text={result.answer} className="assistant-rich-text agent-answer" />
+            <div className="agent-meta-chips">
+              <span>{countLabel(result.steps, "step")}</span>
+              <span>{countLabel(result.credits.baseAssistant, "assistant credit")} used</span>
+              {result.proposals.length > 0 && (
+                <span>
+                  Proposed: {result.credits.proposedAssistant} assistant + {result.credits.proposedDocument} document credits, only if you approve
+                </span>
+              )}
+            </div>
+            {result.citations.length > 0 && (
+              <div className="agent-citations">
+                <span className="agent-citations-label">From your materials</span>
+                <div className="agent-citation-chips">
+                  {result.citations.map((c, i) => (
+                    <span className="agent-citation-chip" key={`${c.citation}-${i}`} title={c.citation}>
+                      <BookOpen size={13} aria-hidden="true" /> {c.document} — {c.section}
+                    </span>
+                  ))}
+                </div>
+                <p className="agent-note">Found by keyword + heading search over your own markdown — not vector search, and never another student&rsquo;s files.</p>
+              </div>
+            )}
+          </div>
+
           {result.loop.length > 0 && (
-            <ol className="agent-loop" aria-label="Eddy progress">
-              {result.loop.map((entry, i) => (
-                <li key={i}><strong>{entry.phase}</strong> · step {entry.iteration} — {entry.detail}</li>
-              ))}
-            </ol>
+            <details className="agent-loop-wrap" open={result.loop.length <= 6}>
+              <summary>How Eddy got there ({countLabel(result.loop.length, "step")})</summary>
+              <ol className="agent-loop" aria-label="Eddy progress">
+                {result.loop.map((entry, i) => (
+                  <li key={i} className={`is-${entry.phase}`}>
+                    <span className="agent-loop-dot" aria-hidden="true" />
+                    <span className="agent-loop-text">
+                      <strong>{PHASE_LABEL[entry.phase] ?? entry.phase}</strong>
+                      <span className="agent-loop-step">step {entry.iteration}</span>
+                      {entry.detail}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </details>
           )}
+
           {result.escalation && (
-            <div className="agent-approval">
-              <strong>Your call needed</strong>
+            <div className="agent-escalation" role="group" aria-label="Your call needed">
+              <strong><HeartHandshake size={17} aria-hidden="true" /> Your call needed</strong>
+              <p className="agent-escalation-question">{result.escalation.question}</p>
               <p>{result.escalation.evidence}</p>
               <div className="agent-approval-actions">
                 {result.escalation.options.map((option) => (
-                  <button key={option} type="button" disabled={running || !online}
+                  <button key={option} type="button" className="agent-option" disabled={running || !online}
                     onClick={() => { setGoal(option); void run(`${option}. Exam date: ${examDate || "ask me"}.`); }}>
-                    {option}
+                    {option} <ArrowRight size={15} aria-hidden="true" />
                   </button>
                 ))}
               </div>
-              <p className="agent-note">Add the exam date above, then pick — Eddy prepares, you decide.</p>
+              <p className="agent-note">Add the exam date above, then pick — Eddy prepares, you decide. Picking starts a new run ({baseCost} credits).</p>
             </div>
           )}
-          {result.deepLinks.map((link) => (
-            <a key={link.href} className="agent-deep-link" href={link.href}>{link.label}</a>
-          ))}
+
+          {result.deepLinks.length > 0 && (
+            <div className="agent-deep-links">
+              {result.deepLinks.map((link) => (
+                <a key={link.href} className="agent-deep-link" href={link.href}>
+                  {link.label} <ArrowRight size={14} aria-hidden="true" />
+                </a>
+              ))}
+            </div>
+          )}
+
           {result.proposals.map((proposal) => (
-            <div className="agent-approval" key={proposal.id}>
-              <strong>Approval needed</strong>
+            <div className="agent-approval" key={proposal.id} role="group" aria-label={`Approval needed: ${PROPOSAL_LABEL[proposal.kind]}`}>
+              <span className="agent-approval-eyebrow">Approval needed — nothing runs until you say so</span>
+              <strong>{PROPOSAL_LABEL[proposal.kind]}</strong>
               <p>{proposal.label}</p>
-              <p className="agent-note">
-                Cost: {proposal.costAssistant} assistant + {proposal.costDocument} document credits.
-                Nothing runs or is charged until you approve.
-              </p>
               {proposal.kind === "create-tasks" && (
                 <ul className="agent-task-preview">
                   {proposal.tasks.slice(0, 6).map((t, i) => (
-                    <li key={i}>{new Date(t.dueAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })} — {t.title}</li>
+                    <li key={i}>
+                      <span>{new Date(t.dueAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
+                      {t.title}
+                    </li>
                   ))}
-                  {proposal.tasks.length > 6 && <li>…and {proposal.tasks.length - 6} more</li>}
+                  {proposal.tasks.length > 6 && <li className="agent-task-more">…and {countLabel(proposal.tasks.length - 6, "more task")}</li>}
                 </ul>
               )}
+              <dl className="agent-cost-rows">
+                <div><dt>Assistant credits</dt><dd>{proposal.costAssistant}</dd></div>
+                <div><dt>Document credits</dt><dd>{proposal.costDocument}</dd></div>
+              </dl>
+              <p className="agent-note">Charged only if you approve. Declining costs nothing.</p>
               {decided[proposal.id] ? (
-                <div className="agent-decided"><RichText text={decided[proposal.id]} className="assistant-rich-text" /></div>
+                <div className="agent-decided">
+                  <Check size={16} aria-hidden="true" />
+                  <RichText text={decided[proposal.id]} className="assistant-rich-text" />
+                </div>
               ) : (
                 <div className="agent-approval-actions">
-                  <button type="button" className="agent-approve" onClick={() => void approve(proposal)}>
-                    <Check size={14} aria-hidden="true" /> Approve
+                  <button type="button" className="agent-approve" disabled={busyProposal === proposal.id}
+                    onClick={() => void approve(proposal)}>
+                    <Check size={16} aria-hidden="true" />
+                    {busyProposal === proposal.id ? "Working…" : "Approve"}
                   </button>
-                  <button type="button" onClick={() => decline(proposal)}>
-                    <X size={14} aria-hidden="true" /> Decline
+                  <button type="button" className="agent-decline" disabled={busyProposal === proposal.id}
+                    onClick={() => decline(proposal)}>
+                    <X size={16} aria-hidden="true" /> Decline
                   </button>
                 </div>
               )}
             </div>
           ))}
+
           <div className="agent-feedback">
-            <span>Was this useful?</span>
-            <button type="button" aria-label="Thumbs up" onClick={() => feedback("up")}><ThumbsUp size={13} /></button>
-            <button type="button" aria-label="Thumbs down" onClick={() => feedback("down")}><ThumbsDown size={13} /></button>
+            <span>{feedbackGiven ? "Thanks — noted." : "Was this useful?"}</span>
+            <button type="button" aria-label="Thumbs up" aria-pressed={feedbackGiven === "up"}
+              className={feedbackGiven === "up" ? "is-on" : ""} onClick={() => feedback("up")}>
+              <ThumbsUp size={16} aria-hidden="true" />
+            </button>
+            <button type="button" aria-label="Thumbs down" aria-pressed={feedbackGiven === "down"}
+              className={feedbackGiven === "down" ? "is-on" : ""} onClick={() => feedback("down")}>
+              <ThumbsDown size={16} aria-hidden="true" />
+            </button>
           </div>
         </div>
+      )}
+
+      {!result && !running && !error && (
+        <details className="agent-how">
+          <summary>How Eddy works, honestly</summary>
+          <p>
+            Not fine-tuned: a knowledge pack about Colosseum, tools over your own materials, and a
+            checked harness. It learns your patterns only if you turn that on below — never trained
+            on your documents, and documents stay Gemini-only. Every write or spend waits for your
+            approval, and every action lands in the audit log.
+          </p>
+        </details>
       )}
 
       <div className="agent-learned">
         <button type="button" className="agent-learned-toggle" aria-expanded={showLearned}
           onClick={() => setShowLearned((v) => !v)}>
-          What Eddy has learned {showLearned ? "▾" : "▸"}
+          <span>What Eddy has learned</span>
+          <span className="agent-learned-state">{memory.consent ? "On" : "Off"}</span>
+          <span aria-hidden="true">{showLearned ? "▾" : "▸"}</span>
         </button>
         {showLearned && (
           <div className="agent-learned-body">
             <label className="agent-consent">
               <input type="checkbox" checked={memory.consent}
                 onChange={(e) => saveMemory({ ...memory, consent: e.target.checked, updatedAt: new Date().toISOString() })} />
-              <span>
-                Let Eddy learn my patterns (style, topic mastery from my quiz/flashcard results,
-                exam dates, plan pacing, corrections). Stored in my synced workspace, included in
-                account export, deleted with my account. Not trained on my documents; never shared
-                across students. Off = no learning and no memory read.
+              <span className="agent-switch" aria-hidden="true"><span /></span>
+              <span className="agent-consent-text">
+                <strong>Let Eddy learn my patterns</strong>
+                Style, topic mastery from your quiz and flashcard results, exam dates, plan pacing
+                and corrections. Stored in your synced workspace, included in account export,
+                deleted with your account. Not trained on your documents; never shared across
+                students. Off means no learning and no memory read.
               </span>
             </label>
             {memory.consent ? (
               <>
                 <p className="agent-note">
-                  Pacing factor {memory.pacing.factor} ({memory.pacing.completed}/{memory.pacing.planned} planned tasks completed) ·
-                  mastery fades toward unknown over ~45 days so stale topics stop steering plans.
+                  Pacing factor {memory.pacing.factor} ({memory.pacing.completed} of {countLabel(memory.pacing.planned, "planned task")} completed) ·
+                  mastery fades toward unknown over about 45 days so stale topics stop steering plans.
                 </p>
                 {memory.style && (
-                  <p>Explanation style: {memory.style}{" "}
-                    <button type="button" onClick={() => saveMemory(forgetMemoryItem(memory, "style", ""))}>Forget</button></p>
+                  <div className="agent-learned-row">
+                    <span>Explanation style: {memory.style}</span>
+                    <button type="button" onClick={() => saveMemory(forgetMemoryItem(memory, "style", ""))}>Forget</button>
+                  </div>
                 )}
                 {memory.topics.length > 0 && (
                   <ul className="agent-learned-list">
-                    {[...memory.topics].sort((a, b) => effectiveMastery(a) - effectiveMastery(b)).map((t) => (
-                      <li key={t.topic}>
-                        {t.topic} — {Math.round(effectiveMastery(t) * 100)}% mastery ({t.correct}/{t.attempts})
-                        <button type="button" aria-label={`Forget ${t.topic}`}
-                          onClick={() => saveMemory(forgetMemoryItem(memory, "topic", t.topic))}><Trash2 size={12} /></button>
-                      </li>
-                    ))}
+                    {[...memory.topics].sort((a, b) => effectiveMastery(a) - effectiveMastery(b)).map((t) => {
+                      const pct = Math.round(effectiveMastery(t) * 100);
+                      return (
+                        <li key={t.topic}>
+                          <span className="agent-mastery-text">
+                            <span>{t.topic}</span>
+                            <span className="agent-note">{pct}% mastery · {t.correct} of {countLabel(t.attempts, "attempt")}</span>
+                            <span className="agent-mastery-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>
+                          </span>
+                          <button type="button" aria-label={`Forget ${t.topic}`}
+                            onClick={() => saveMemory(forgetMemoryItem(memory, "topic", t.topic))}>
+                            <Trash2 size={15} aria-hidden="true" />
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
                 {memory.exams.map((exam) => (
-                  <p key={exam.id}>Exam: {exam.course} on {exam.date}{" "}
-                    <button type="button" onClick={() => saveMemory(forgetMemoryItem(memory, "exam", exam.id))}>Forget</button></p>
+                  <div className="agent-learned-row" key={exam.id}>
+                    <span>Exam: {exam.course} on {exam.date}</span>
+                    <button type="button" onClick={() => saveMemory(forgetMemoryItem(memory, "exam", exam.id))}>Forget</button>
+                  </div>
                 ))}
                 {memory.corrections.map((c) => (
-                  <p key={c.id}>Correction: {c.text}{" "}
-                    <button type="button" onClick={() => saveMemory(forgetMemoryItem(memory, "correction", c.id))}>Forget</button></p>
+                  <div className="agent-learned-row" key={c.id}>
+                    <span>Correction: {c.text}</span>
+                    <button type="button" onClick={() => saveMemory(forgetMemoryItem(memory, "correction", c.id))}>Forget</button>
+                  </div>
                 ))}
                 {memory.gaps.length > 0 && (
-                  <p className="agent-note">Knowledge gaps logged (Eddy said don’t-know): {memory.gaps.map((g) => g.topic).join("; ")}</p>
+                  <p className="agent-note">Knowledge gaps logged (Eddy said don&rsquo;t-know): {memory.gaps.map((g) => g.topic).join("; ")}</p>
                 )}
                 {memory.failures.length > 0 && (
                   <p className="agent-note">Failure patterns for eval review (no document content): {memory.failures.map((f) => f.pattern).join("; ")}</p>
                 )}
-                <p className="agent-note">{memory.feedback.length} feedback rating{memory.feedback.length === 1 ? "" : "s"} remembered.</p>
+                <p className="agent-note">{countLabel(memory.feedback.length, "feedback rating")} remembered.</p>
                 <button type="button" className="agent-forget-all"
                   onClick={() => saveMemory(forgetAllMemory())}>
                   Forget everything Eddy has learned
                 </button>
               </>
             ) : (
-              <p className="agent-note">Self-learning is off. Eddy still works — it just starts fresh every run.</p>
+              <p className="agent-note">Self-learning is off. Eddy still works — it just starts fresh every run, like a tutor meeting you for the first time.</p>
             )}
           </div>
         )}
@@ -380,15 +594,21 @@ export function AgentPanel({ online, programme, onCreditsChanged }: {
 
       {audit.length > 0 && (
         <details className="agent-audit">
-          <summary>Eddy audit log ({audit.length}) — actions, costs, approvals; no document content</summary>
+          <summary>Eddy audit log ({countLabel(audit.length, "entry", "entries")}) — actions, costs, approvals; no document content</summary>
           <ul>
             {[...audit].slice(-12).reverse().map((entry) => (
               <li key={entry.id}>
-                {new Date(entry.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-                {" · "}{entry.action} · {entry.detail}
-                {(entry.costAssistant > 0 || entry.costDocument > 0) &&
-                  ` · ${entry.costAssistant} assistant + ${entry.costDocument} document credits`}
-                {entry.approval !== "not-needed" && ` · ${entry.approval}`}
+                <span className="agent-audit-when">
+                  {new Date(entry.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                </span>
+                <span className="agent-audit-what">
+                  <strong>{entry.action}</strong> · {entry.detail}
+                  {(entry.costAssistant > 0 || entry.costDocument > 0) &&
+                    <> · {entry.costAssistant} assistant + {entry.costDocument} document credits</>}
+                </span>
+                {entry.approval !== "not-needed" && (
+                  <span className={`agent-audit-chip is-${entry.approval}`}>{entry.approval}</span>
+                )}
               </li>
             ))}
           </ul>
