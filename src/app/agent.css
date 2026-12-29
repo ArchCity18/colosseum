@@ -1,0 +1,74 @@
+/* Agent mode panel: theme tokens only, readable in light + dark. */
+.agent-panel {
+  margin: 12px clamp(12px, 3vw, 28px) 0;
+  padding: 16px;
+  border: 1px solid var(--green-border);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--ink);
+  display: grid;
+  gap: 12px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.agent-panel-head {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline;
+  justify-content: space-between; font-weight: 700;
+}
+.agent-panel-head span:first-child { display: inline-flex; gap: 7px; align-items: center; color: var(--green); }
+.agent-price, .agent-note, .agent-honest { color: var(--muted); font-size: 13px; line-height: 1.55; font-weight: 400; }
+.agent-honest { margin: 0; }
+.agent-exam-row, .agent-goal-row {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: end;
+}
+.agent-exam-row label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.agent-panel input[type="text"], .agent-panel input:not([type]) ,
+.agent-exam-row input, .agent-goal-row input {
+  min-height: 38px; padding: 8px 11px; border-radius: 10px;
+  border: 1px solid var(--line-strong); background: var(--surface-subtle);
+  color: var(--ink); font: inherit; font-size: 14px; box-sizing: border-box;
+}
+.agent-goal-row input { flex: 1 1 260px; min-width: 0; }
+.agent-exam-button, .agent-goal-row button, .agent-approve {
+  min-height: 40px; padding: 9px 16px; border-radius: 11px; cursor: pointer;
+  border: 1px solid var(--green); background: var(--green); color: var(--on-accent);
+  font: inherit; font-weight: 650; display: inline-flex; gap: 7px; align-items: center;
+}
+.agent-panel button:disabled { opacity: .55; cursor: not-allowed; }
+.agent-result { display: grid; gap: 10px; }
+.agent-approval {
+  border: 1.5px solid var(--green-border); background: var(--green-soft);
+  border-radius: 14px; padding: 14px; display: grid; gap: 7px; color: var(--ink);
+}
+.agent-approval p { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.agent-task-preview { margin: 0; padding-left: 18px; line-height: 1.6; font-size: 13.5px; }
+.agent-approval-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+.agent-approval-actions button:not(.agent-approve),
+.agent-learned button, .agent-feedback button {
+  min-height: 36px; padding: 7px 13px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink);
+  font: inherit; display: inline-flex; gap: 6px; align-items: center;
+}
+.agent-deep-link { color: var(--green); font-weight: 650; }
+.agent-feedback { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+.agent-learned { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 10px; }
+.agent-learned-toggle { justify-self: start; font-weight: 700; }
+.agent-learned-body { display: grid; gap: 9px; font-size: 14px; line-height: 1.55; }
+.agent-learned-body p { margin: 0; overflow-wrap: anywhere; }
+.agent-consent { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.agent-consent input { margin-top: 3px; flex: none; }
+.agent-learned-list { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.agent-learned-list li button, .agent-learned-body p button { margin-left: 8px; min-height: 28px; padding: 3px 9px; }
+.agent-forget-all { justify-self: start; color: var(--danger); border-color: var(--danger-border); }
+.agent-audit { font-size: 13px; color: var(--muted); }
+.agent-audit summary { cursor: pointer; font-weight: 650; color: var(--ink-secondary); }
+.agent-audit ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; line-height: 1.5; }
+@media (max-width: 640px) {
+  .agent-panel { margin-inline: 10px; padding: 13px; }
+  .agent-exam-row label, .agent-exam-button { flex: 1 1 100%; }
+  .agent-exam-row input { width: 100%; }
+  .agent-goal-row button { flex: 1 1 100%; justify-content: center; }
+}
+
+.agent-loop { margin: 0; padding-left: 20px; display: grid; gap: 3px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.agent-loop strong { color: var(--green); text-transform: capitalize; }

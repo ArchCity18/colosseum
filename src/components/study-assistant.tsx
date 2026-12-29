@@ -1,7 +1,8 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, Camera, Check, CloudOff, Copy, ImagePlus, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowUp, Bot, Camera, Check, CloudOff, Copy, ImagePlus, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
+import { AgentPanel } from "@/components/agent-panel";
 import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
 import { useOnline } from "@/components/offline-provider";
 import { RichText } from "@/components/rich-text";
@@ -31,6 +32,7 @@ import type { ChatPhotoAttachment } from "@/lib/chat-history";
 export type AssistantMessage = { role: "user" | "model"; content: string; council?: CouncilInfo; attachment?: ChatPhotoAttachment };
 
 const starters = [
+  "Prepare me for my exam",
   "Explain triggers in DBMS",
   "Quiz me on a topic I choose",
   "Help me make a study plan",
@@ -77,6 +79,7 @@ export function StudyAssistant({
   const [programme] = useProgramme();
   const online = useOnline();
   const [councilOn, setCouncilOn] = useState(false);
+  const [agentOn, setAgentOn] = useState(false);
   const [studyMode, setStudyMode] = useState<AssistantStudyMode>("normal");
   const [loadingSeconds, setLoadingSeconds] = useState(0);
   const [chats, setChats] = useState<LocalChat[]>(initialChats);
@@ -523,6 +526,7 @@ export function StudyAssistant({
         <span className="assistant-chat-title">
           <Sparkles size={14} aria-hidden="true" /> Study assistant
           {councilOn && <span className="assistant-chat-mode">AI Council on</span>}
+          {agentOn && <span className="assistant-chat-mode">Agent mode on</span>}
         </span>
         <button className="chat-clear" type="button" onClick={startNewChat}>
           <Plus size={13} /> New chat
@@ -540,7 +544,10 @@ export function StudyAssistant({
                 <button
                   type="button"
                   key={starter}
-                  onClick={() => { setDraft(starter); inputRef.current?.focus(); }}
+                  onClick={() => {
+                    if (starter === "Prepare me for my exam") { setAgentOn(true); return; }
+                    setDraft(starter); inputRef.current?.focus();
+                  }}
                 >
                   {starter}
                 </button>
@@ -608,6 +615,10 @@ export function StudyAssistant({
         )}
       </div>
 
+      {agentOn && (
+        <AgentPanel online={online} programme={programme ?? null}
+          onCreditsChanged={() => void refreshCredits()} />
+      )}
       <div className="assistant-controls">
         <ProgrammeSelect compact showWhenSet={false} />
         {!online && <p className="offline-note" role="status"><CloudOff size={15}/><span><strong>The assistant and AI Council need a connection.</strong> Your chat history on this device is still readable; sending resumes when you&rsquo;re back online.</span></p>}
@@ -683,6 +694,16 @@ export function StudyAssistant({
               onClick={() => cameraInputRef.current?.click()}
             >
               <Camera size={13} /> Camera
+            </button>
+            <button
+              type="button"
+              className={agentOn ? "council-chip active" : "council-chip"}
+              aria-pressed={agentOn}
+              aria-label="Toggle Agent mode"
+              onClick={() => setAgentOn((value) => !value)}
+              title="Agent mode: inspects your materials, proposes a plan, acts only after your approval (2 assistant credits per run)"
+            >
+              <Bot size={13} /> Agent mode
             </button>
             <button
               type="button"

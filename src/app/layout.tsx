@@ -21,6 +21,7 @@ import "./workspace-sync.css";
 // Study surfaces polish (textbook/flashcards/quizzes/PDF/courses).
 // Loaded late, but before the responsive layer below so phone
 // tap-target and overflow guards still win.
+import "./agent.css";
 import "./study-ui.css";
 import "./document-markdown.css";
 // Responsive finishing layer loads last so its media queries win over

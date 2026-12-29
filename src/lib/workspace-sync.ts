@@ -79,6 +79,8 @@ export const WORKSPACE_SECTIONS = [
   "assistantStudyMode",
   "documentMeta",
   "confidenceLog",
+  "agentMemory",
+  "agentAudit",
 ] as const;
 
 export type WorkspaceSection = (typeof WORKSPACE_SECTIONS)[number];
@@ -96,6 +98,7 @@ export const ARRAY_SECTIONS: readonly WorkspaceSection[] = [
   "results",
   "documentMeta",
   "confidenceLog",
+  "agentAudit",
 ];
 
 /** Sections whose payload is one settings value, merged by LWW. */
@@ -104,6 +107,7 @@ export const VALUE_SECTIONS: readonly WorkspaceSection[] = [
   "programme",
   "assistantHistoryCollapsed",
   "assistantStudyMode",
+  "agentMemory",
 ];
 
 export function isWorkspaceSection(value: unknown): value is WorkspaceSection {
@@ -129,7 +133,14 @@ export function isArraySection(section: WorkspaceSection): boolean {
  * read-only (migration 0022 already refuses downgrades server-side;
  * no new migration is needed for v2).
  */
-export const CURRENT_SYNC_SCHEMA_VERSION = 3;
+/**
+ * v4: agentMemory (value) + agentAudit (list) sections. Older clients
+ * do not know these sections; the bump keeps them from merging or
+ * pushing payloads whose shape they would strip. Migration 0025
+ * teaches the section allow-list; without it those two sections stay
+ * local and sync reports honestly, other sections unaffected.
+ */
+export const CURRENT_SYNC_SCHEMA_VERSION = 4;
 
 /** Version of payloads written before versioning existed. */
 export const LEGACY_SYNC_SCHEMA_VERSION = 1;

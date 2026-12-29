@@ -212,10 +212,15 @@ test("migration 0018 guards: own-row RLS, cascade, size check, CAS function", ()
   );
   assert.match(sql, /revoke all on table public\.workspace_sections from public, anon/);
   assert.match(sql, /grant select, insert, update, delete on table public\.workspace_sections to authenticated/);
-  // Every client section is in the SQL check constraint, and vice versa.
+  // Every client section is allowed by SQL: 0018 originally, agent
+  // sections added by 0025 (checked together so neither drifts).
+  const sql0025 = readFileSync(
+    new URL("../../supabase/migrations/0025_agent_sections.sql", import.meta.url), "utf8");
   for (const section of WORKSPACE_SECTIONS) {
-    assert.ok(sql.includes(`'${section}'`), `section ${section} allowed by SQL`);
+    assert.ok(sql.includes(`'${section}'`) || sql0025.includes(`'${section}'`),
+      `section ${section} allowed by SQL`);
   }
+  assert.match(sql0025, /'agentMemory', 'agentAudit'/);
   assert.match(sql, /create or replace function public\.push_workspace_section/);
   assert.match(sql, /security invoker/, "CAS runs under the caller's RLS, not definer rights");
   assert.match(sql, /on conflict \(user_id, section\) do nothing/, "insert path is create-only");
@@ -407,7 +412,7 @@ test("public copy describes synced workspace, pinned PDFs stay per-device", () =
 
 test("sync schema version: legacy payloads are v1, malformed versions fall back", () => {
   // v2: documentMeta canonical markdown + chat photo attachments.
-  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 3);
+  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 4); // v4: agentMemory/agentAudit sections
   assert.equal(syncVersionOf({ items: [] }), 1, "pre-versioning payload");
   assert.equal(syncVersionOf({ schemaVersion: 3 }), 3);
   assert.equal(syncVersionOf({ schemaVersion: 0 }), 1);
@@ -415,7 +420,7 @@ test("sync schema version: legacy payloads are v1, malformed versions fall back"
   assert.equal(syncVersionOf({ schemaVersion: "2" }), 1);
   assert.equal(syncVersionOf(null), 1);
   assert.equal(syncVersionOf(2), 2, "bare column value");
-  assert.equal(isNewerSyncVersion(4), true);
+  assert.equal(isNewerSyncVersion(5), true);
   assert.equal(isNewerSyncVersion(1), false);
 });
 
