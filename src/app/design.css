@@ -5,7 +5,7 @@
 :root {
   --gold: #b07d2b;
   --gold-soft: #f5ead3;
-  --radius-xl: 18px;
+  /* radius scale: globals.css :root */
 }
 :root[data-theme="dark"] {
   --gold: #d3a24f;
@@ -23,7 +23,7 @@ body {
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb {
   background: var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 3px solid transparent;
   background-clip: content-box;
 }
@@ -58,11 +58,11 @@ body {
   top: 20%;
   height: 60%;
   width: 3px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--gold);
 }
 .sidebar-create {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   box-shadow: var(--shadow-md);
   transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
@@ -72,7 +72,7 @@ body {
   color: #fff;
   font-weight: 700;
 }
-.profile-button { border-radius: 12px; }
+.profile-button { border-radius: var(--radius-md); }
 
 .topbar {
   backdrop-filter: blur(14px);
@@ -80,14 +80,14 @@ body {
   border-bottom: 1px solid var(--line);
 }
 .topbar-search {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .topbar-search:focus-within {
   border-color: var(--green-border);
   box-shadow: 0 0 0 3px var(--green-soft);
 }
-.icon-button { border-radius: 999px; transition: background-color 0.15s ease, transform 0.15s ease; }
+.icon-button { border-radius: var(--radius-pill); transition: background-color 0.15s ease, transform 0.15s ease; }
 .icon-button:hover { transform: translateY(-1px); }
 
 .page-content { max-width: 1240px; margin: 0 auto; width: 100%; }
@@ -113,10 +113,10 @@ body {
 .dashboard-date { color: var(--muted); }
 
 /* ---------- Buttons & inputs ---------- */
-.button { border-radius: 999px; height: 38px; padding: 0 18px; font-weight: 550; }
+.button { border-radius: var(--radius-pill); height: 38px; padding: 0 18px; font-weight: 550; }
 .button-primary { box-shadow: var(--shadow-sm); }
 .button-primary:hover { box-shadow: var(--shadow-md); }
-.subtle-button { border-radius: 999px; }
+.subtle-button { border-radius: var(--radius-pill); }
 
 input, textarea, select {
   border-radius: 10px;
@@ -127,7 +127,7 @@ input:focus, textarea:focus, select:focus {
   box-shadow: 0 0 0 3px var(--green-soft);
   outline: none;
 }
-.pill { border-radius: 999px; }
+.pill { border-radius: var(--radius-pill); }
 
 /* ---------- Cards & panels ---------- */
 .panel, .ai-panel, .admin-panel {
@@ -166,12 +166,12 @@ input:focus, textarea:focus, select:focus {
 .stat-label { letter-spacing: 0.04em; text-transform: uppercase; font-size: 11px; color: var(--muted); }
 
 .quick-action-chip {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .quick-action-chip:hover { transform: translateY(-2px); box-shadow: var(--shadow-sm); }
 .quick-action-menu, .popover, .sidebar-profile-menu, .top-search-results {
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
 }
 .quick-action-menu a, .sidebar-profile-menu a, .sidebar-profile-menu button { border-radius: 10px; }
@@ -208,13 +208,13 @@ tbody tr:hover { background: var(--surface-subtle); }
     var(--bg);
 }
 .auth-card-premium {
-  border-radius: 22px;
+  border-radius: var(--radius-2xl);
   box-shadow: var(--shadow-lg);
   border: 1px solid var(--line);
 }
-.auth-mode-switch { border-radius: 999px; }
-.auth-mode-switch button { border-radius: 999px; }
-.google-auth-button { border-radius: 999px; transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.auth-mode-switch { border-radius: var(--radius-pill); }
+.auth-mode-switch button { border-radius: var(--radius-pill); }
+.google-auth-button { border-radius: var(--radius-pill); transition: transform 0.15s ease, box-shadow 0.15s ease; }
 .google-auth-button:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); }
 .auth-submit { height: 46px; font-size: 15px; }
 
@@ -253,7 +253,7 @@ tbody tr:hover { background: var(--surface-subtle); }
   gap: 2px;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-subtle);
   color: var(--ink);
   text-decoration: none;
@@ -299,7 +299,7 @@ tbody tr:hover { background: var(--surface-subtle); }
 .learning-review-bar {
   height: 9px;
   margin: 8px 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-subtle);
   border: 1px solid var(--line);
   overflow: hidden;
@@ -307,7 +307,7 @@ tbody tr:hover { background: var(--surface-subtle); }
 .learning-review-bar span {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--green), var(--gold));
   transition: width 0.5s ease;
 }
@@ -427,7 +427,7 @@ tbody tr:hover { background: var(--surface-subtle); }
   margin-top: 22px;
   background: rgba(17, 23, 19, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 22px;
+  border-radius: var(--radius-2xl);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.03), 0 40px 100px rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(12px);
   animation: welcome-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -446,7 +446,7 @@ tbody tr:hover { background: var(--surface-subtle); }
 .auth-mode-switch {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.1);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 10px 16px;
 }
 .auth-mode-switch button { color: var(--green); }
@@ -484,7 +484,7 @@ tbody tr:hover { background: var(--surface-subtle); }
 .mfa-challenge-card {
   background: rgba(17, 23, 19, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 22px;
+  border-radius: var(--radius-2xl);
   box-shadow: 0 40px 100px rgba(0, 0, 0, 0.6);
   color: var(--ink);
 }
@@ -769,7 +769,7 @@ h1, h2, h3, .panel-heading h2 { color: var(--ink); }
 .exam-paper-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .exam-total-marks { font-weight: 700; color: var(--gold); }
 .exam-instructions { color: var(--muted); font-style: italic; }
-.exam-progress { height: 6px; border-radius: 999px; background: var(--surface-subtle); overflow: hidden; margin: 14px 0; }
+.exam-progress { height: 6px; border-radius: var(--radius-pill); background: var(--surface-subtle); overflow: hidden; margin: 14px 0; }
 .exam-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--green), var(--gold)); transition: width 300ms ease; }
 .exam-question-marks { float: right; font-weight: 700; color: var(--gold); }
 .exam-option-letter {
@@ -789,7 +789,7 @@ h1, h2, h3, .panel-heading h2 { color: var(--ink); }
 .exam-self-mark-label { font-weight: 650; }
 .exam-self-mark { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0 16px; }
 .exam-self-mark button {
-  padding: 10px 18px; border-radius: 999px; cursor: pointer;
+  padding: 10px 18px; border-radius: var(--radius-pill); cursor: pointer;
   border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); font-weight: 600;
 }
 .exam-self-mark button.is-active { background: var(--green); border-color: var(--green); color: #fff; }
@@ -801,14 +801,185 @@ h1, h2, h3, .panel-heading h2 { color: var(--ink); }
 @media (max-width: 560px) { .exam-format-switch { grid-template-columns: 1fr; } }
 
 /* Academic Intelligence polish */
-.ai-cgpa-progress { height: 8px; border-radius: 999px; background: var(--surface-subtle); overflow: hidden; margin-top: 10px; }
+.ai-cgpa-progress { height: 8px; border-radius: var(--radius-pill); background: var(--surface-subtle); overflow: hidden; margin-top: 10px; }
 .ai-cgpa-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--green), var(--gold)); }
 .ai-grade-distribution { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .ai-grade-distribution span {
-  padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 650;
+  padding: 6px 12px; border-radius: var(--radius-pill); font-size: 12.5px; font-weight: 650;
   border: 1px solid var(--line); background: var(--panel); color: var(--ink-secondary);
 }
 .ai-results-tools { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .ai-results-tools input { flex: 1 1 220px; }
 .ai-privacy-note summary { cursor: pointer; font-weight: 650; display: flex; gap: 8px; align-items: center; }
 .ai-privacy-note span { display: block; margin-top: 8px; }
+
+/* ============================================================
+   Public light theme for auth / MFA / loading (UI audit
+   2026-12-30 P1-1). The dark-canvas auth above is the dark
+   theme; light/system-light students get cream + deep green,
+   matching the app. The story panel stays deep green in both
+   themes (brand panel, light text is AA on it).
+   ============================================================ */
+:root:not([data-theme="dark"]) .auth-app-shell:has(.auth-page-premium),
+:root:not([data-theme="dark"]) .auth-app-shell:has(.mfa-page) {
+  background: var(--bg);
+}
+:root:not([data-theme="dark"]) .auth-page-premium,
+:root:not([data-theme="dark"]) .mfa-page {
+  --bg: #f6f5f0;
+  --panel: #fffefa;
+  --surface-subtle: #efede1;
+  --ink: #17201a;
+  --ink-secondary: #3f4c43;
+  --muted: #4c5a4f;
+  --line: #ddd9c8;
+  --line-strong: #b3ae97;
+  --green: #1c4631;
+  --green-dark: #143626;
+  --green-soft: #e7efe4;
+  --green-border: #a9c2a8;
+  --danger: #96332c;
+  --danger-soft: #fbeae8;
+  --danger-border: #dfa49e;
+  color-scheme: light;
+  color: var(--ink);
+}
+:root:not([data-theme="dark"]) .auth-page-premium {
+  background:
+    radial-gradient(1000px 540px at 50% -12%, rgba(64, 145, 92, 0.16), transparent 62%),
+    radial-gradient(760px 420px at 90% 8%, rgba(176, 125, 43, 0.14), transparent 60%),
+    var(--bg);
+}
+:root:not([data-theme="dark"]) .auth-page-premium::before {
+  background:
+    linear-gradient(rgba(28, 70, 49, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(28, 70, 49, 0.06) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+:root:not([data-theme="dark"]) .auth-layout {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: var(--shadow-lg);
+}
+:root:not([data-theme="dark"]) .auth-mode-switch {
+  background: var(--surface-subtle);
+  border-color: var(--line);
+}
+:root:not([data-theme="dark"]) .google-auth-button {
+  background: var(--panel);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+:root:not([data-theme="dark"]) .google-auth-button:hover:not(:disabled) {
+  background: var(--surface-subtle);
+}
+:root:not([data-theme="dark"]) .auth-page-premium input,
+:root:not([data-theme="dark"]) .mfa-page input {
+  background: var(--panel);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+:root:not([data-theme="dark"]) .auth-page-premium .auth-submit,
+:root:not([data-theme="dark"]) .mfa-page .button-primary {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+:root:not([data-theme="dark"]) .auth-page-premium .auth-submit:hover:not(:disabled),
+:root:not([data-theme="dark"]) .mfa-page .button-primary:hover:not(:disabled) {
+  background: var(--green-dark);
+  border-color: var(--green-dark);
+}
+:root:not([data-theme="dark"]) .mfa-page {
+  background:
+    radial-gradient(900px 500px at 50% -12%, rgba(64, 145, 92, 0.16), transparent 62%),
+    var(--bg);
+}
+:root:not([data-theme="dark"]) .mfa-challenge-card {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: var(--shadow-lg);
+  color: var(--ink);
+}
+
+/* Auth hit areas (both themes): inputs and every link/button 44px */
+.auth-card-premium .auth-input-wrap input { height: 44px; }
+.auth-back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  margin-left: calc(-1 * var(--space-2));
+}
+.auth-mode-switch button {
+  min-height: 44px;
+  padding: 0 var(--space-2);
+}
+.auth-forgot-link,
+.auth-return-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+}
+.auth-card-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-1);
+}
+.password-visibility { width: 44px; height: 44px; right: 0; }
+
+/* Branded loading shell: theme-aware, skeleton instead of a
+   bare line of text, so a slow wake reads as loading. */
+.app-loading {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  background: var(--bg);
+  color: var(--ink-secondary);
+}
+.app-loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  width: min(100%, 320px);
+  text-align: center;
+}
+.app-loading-mark { font-size: 34px; line-height: 1; color: var(--gold); }
+.app-loading-name {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.app-loading-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-2);
+}
+.app-loading-skeleton span {
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--surface-subtle), var(--green-soft), var(--surface-subtle));
+  background-size: 200% 100%;
+  animation: app-loading-shimmer 1.4s ease-in-out infinite;
+}
+.app-loading-skeleton span:nth-child(2) { width: 78%; align-self: center; }
+.app-loading-skeleton span:nth-child(3) { width: 56%; align-self: center; }
+.app-loading-note { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+@keyframes app-loading-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-loading-skeleton span { animation: none; }
+}
+/* Story panel is deep green in both themes, so its heading must not
+   take the theme ink colour (dark-on-dark in light mode). */
+.auth-story-copy h2 { color: #f1f5f1; }

@@ -34,7 +34,12 @@ export const viewport = {
   // Let the layout use the full screen on notched phones; the CSS
   // pays it back with env(safe-area-inset-*) padding where it matters.
   viewportFit: "cover" as const,
-  themeColor: "#0a0f0c",
+  // Browser chrome matches the theme the student actually gets:
+  // cream in light mode, near-black green in dark mode.
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f6f5f0" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a0f0c" },
+  ],
 };
 
 export const metadata: Metadata = {
@@ -66,7 +71,21 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${fraunces.variable}`}>
+    <html lang="en" className={`${inter.variable} ${fraunces.variable}`} suppressHydrationWarning>
+      <head>
+        {/* Resolve the theme before first paint: the student's saved
+            choice wins, otherwise their system preference. Without this
+            the public pages painted dark (or flashed) before AppShell's
+            effect ran, so light-mode students met a dark front door. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{var t=localStorage.getItem('colosseum.theme');" +
+              "if(t!=='dark'&&t!=='light'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}" +
+              "document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='light'}",
+          }}
+        />
+      </head>
       <body>
         <OfflineProvider><WorkspaceSyncProvider><AppShell>{children}</AppShell></WorkspaceSyncProvider></OfflineProvider>
       </body>

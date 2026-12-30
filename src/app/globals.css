@@ -21,9 +21,34 @@
   --shadow-sm: 0 1px 2px rgba(20, 32, 24, 0.04);
   --shadow-md: 0 8px 24px rgba(20, 32, 24, 0.08);
   --shadow-lg: 0 20px 48px rgba(16, 26, 19, 0.14);
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  /* Design-token scale (UI audit 2026-12-30). New CSS uses these names,
+     never raw values: radius xs chips/inputs-sm, sm controls, md cards-sm,
+     lg cards, xl panels, 2xl sheets/auth, pill buttons/badges. Spacing is a 4px grid.
+     Type: xs microcopy floor (nothing readable below 12px), sm secondary,
+     md body-sm, base body, lg lead, xl subhead. Colour/shadow values are
+     re-tuned per theme in modern.css; radius/space/type are theme-free.
+     Pinned by src/lib/design-tokens.test.ts. */
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 18px;
+  --radius-2xl: 22px;
+  --radius-pill: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-base: 15px;
+  --text-lg: 16px;
+  --text-xl: 18px;
   color-scheme: light;
 }
 

@@ -210,10 +210,11 @@ export function LoginForm() {
             <Image src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
           </Link>
           <div className="auth-story-copy">
-            <h2>Study groups, coursework, and grades in one workspace.</h2>
+            <h2>Eddy helps you prepare. Your grades stay yours.</h2>
             <p>
-              Collaborate with classmates in shared rooms while keeping your academic record private
-              to your account.
+              Bring a PDF, lecture slides, a spreadsheet or a photo, and Eddy helps turn it into
+              flashcards, quizzes and an exam plan — nothing runs or spends without your approval.
+              Study groups are shared; your academic record stays private to your account.
             </p>
           </div>
           <div className="auth-story-footer">

@@ -20,3 +20,14 @@
 .not-found p{color:var(--ink-secondary);font-size:15px;line-height:1.75}
 .not-found a{color:var(--green);text-underline-offset:3px}
 .not-found .privacy-actions{margin-top:28px}
+
+/* Hit areas + type floor (UI audit 2026-12-30 P1-5/6): inline links in
+   help/terms/privacy prose get a 44px-tall hit area via padding that is
+   pulled back with negative margin, so line rhythm does not move. */
+.privacy-back{min-height:44px;padding:0 8px;margin-left:-8px;font-size:var(--text-sm)}
+.privacy-eyebrow{font-size:var(--text-xs)}
+.privacy-lede{font-size:var(--text-base)}
+.privacy-content section p{font-size:var(--text-md)}
+.privacy-content section a,.privacy-lede a{display:inline-block;padding:12px 2px;margin:-12px -2px}
+.privacy-actions a{display:inline-flex;align-items:center;min-height:44px;padding:0 4px;font-size:var(--text-sm)}
+@media(max-width:560px){.privacy-lede{font-size:var(--text-md)}.privacy-content section p{font-size:var(--text-md)}}

@@ -6,7 +6,7 @@
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line, #d8ded8);
   background: var(--surface-subtle, #f2f5f2);
   color: var(--muted, #5a6a60);

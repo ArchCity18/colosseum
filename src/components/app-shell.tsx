@@ -99,10 +99,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
+    // The inline script in layout.tsx already resolved saved choice ->
+    // system preference before first paint; adopt that result instead of
+    // re-deciding (which used to force light and flash). Students who
+    // never toggled keep following their system preference live.
+    const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
     const storedTheme = window.localStorage.getItem("colosseum.theme");
-    const initialTheme = storedTheme === "dark" ? "dark" : "light";
+    const initialTheme =
+      storedTheme === "dark" || storedTheme === "light"
+        ? storedTheme
+        : systemTheme.matches
+          ? "dark"
+          : "light";
     document.documentElement.dataset.theme = initialTheme;
     if (initialTheme === "dark") window.setTimeout(() => setTheme("dark"), 0);
+    const onSystemTheme = (event: MediaQueryListEvent) => {
+      if (window.localStorage.getItem("colosseum.theme")) return;
+      const next = event.matches ? "dark" : "light";
+      document.documentElement.dataset.theme = next;
+      setTheme(next);
+    };
+    systemTheme.addEventListener("change", onSystemTheme);
 
     const supabase = createClient();
     if (supabase) {
@@ -172,8 +189,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return () => {
         mounted = false;
         subscription.unsubscribe();
+        systemTheme.removeEventListener("change", onSystemTheme);
       };
     }
+    return () => systemTheme.removeEventListener("change", onSystemTheme);
   }, []);
 
   useEffect(() => {
