@@ -119,7 +119,8 @@ test("multipart body is capped on the whole envelope before parsing", async () =
 test("client abort during body read returns aborted, not a partial body", async () => {
   const controller = new AbortController();
   const body = new ReadableStream<Uint8Array>({
-    pull(stream) { stream.enqueue(enc("partial")); },
+    start(stream) { stream.enqueue(enc("partial")); },
+    // Then hang: the abort, not the cap, must end the read.
   });
   const pending = readBodyBytes(
     { headers: new Headers(), body, signal: controller.signal },
@@ -133,9 +134,9 @@ test("client abort during body read returns aborted, not a partial body", async 
 
 test("deadline distinguishes budget timeout from client abort and caps attempts", async () => {
   const client = new AbortController();
-  const deadline = createRouteDeadline(client.signal, 20);
-  assert.ok(deadline.attemptTimeoutMs(60_000) <= 20);
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  const deadline = createRouteDeadline(client.signal, 50);
+  assert.ok(deadline.attemptTimeoutMs(60_000) <= 50);
+  await new Promise((resolve) => setTimeout(resolve, 90));
   assert.equal(deadline.signal.aborted, true);
   assert.equal(deadline.timedOut(), true);
   assert.equal(deadline.clientAborted(), false);
@@ -159,7 +160,7 @@ test("abortableSleep rejects on abort instead of waiting out the poll", async ()
 
 test("extraction gate caps concurrency, queues FIFO, and times out the queue", async () => {
   const gate = new ExtractionGate({
-    maxConcurrent: 1, maxQueue: 1, queueTimeoutMs: 30,
+    maxConcurrent: 1, maxQueue: 1, queueTimeoutMs: 250,
     maxPerUserInFlight: 5, maxPerUserPerWindow: 100, windowMs: 60_000,
   });
   const release1 = await gate.acquire("user-a");

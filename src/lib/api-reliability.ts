@@ -164,7 +164,10 @@ export async function readBodyBytes(
     source.signal?.removeEventListener("abort", onAbort);
     try { reader.releaseLock(); } catch { /* lock already released */ }
   }
-  if (source.signal?.aborted && total === 0) return { ok: false, kind: "aborted" };
+  // reader.cancel() resolves the pending read as done, so an abort
+  // mid-body looks like a clean end unless checked explicitly:
+  // never hand back a partial body as if it were complete.
+  if (source.signal?.aborted) return { ok: false, kind: "aborted" };
 
   const bytes = new Uint8Array(total);
   let offset = 0;
