@@ -8,6 +8,7 @@ import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import { agentEnabled, parseAgentSnapshot, runAgentHarness } from "@/lib/agent";
 import { parseAgentMemory } from "@/lib/agent-memory";
 import { geminiAgentModel } from "@/lib/agent-server";
+import { accountCreditLimitBody } from "@/lib/ai-credits";
 
 export const runtime = "nodejs";
 
@@ -82,7 +83,7 @@ export async function POST(request: NextRequest) {
 
   const charge = await consumeAiRequestUnits(supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits);
   if (charge.result === "limited") {
-    return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
+    return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
   }
   if (charge.result === "unavailable") {
     return NextResponse.json({ error: "Eddy is temporarily unavailable. Please try again shortly." }, { status: 503 });

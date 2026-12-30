@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, Bot, Camera, Check, CloudOff, Copy, ImagePlus, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowUp, Bot, Camera, Check, CloudOff, Copy, ImagePlus, PanelLeft, PanelLeftClose, Pencil, Plus, Scale, Search, Sparkles, Trash2, TriangleAlert, X } from "lucide-react";
 import { AgentPanel } from "@/components/agent-panel";
 import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
 import { useOnline } from "@/components/offline-provider";
@@ -624,6 +624,16 @@ export function StudyAssistant({
         {!online && <p className="offline-note" role="status"><CloudOff size={15}/><span><strong>The assistant and AI Council need a connection.</strong> Your chat history on this device is still readable; sending resumes when you&rsquo;re back online.</span></p>}
         {error && <p className="assistant-error" role="alert">{error}</p>}
         {notice && <p className="assistant-notice" role="status">{notice}</p>}
+        <p className="assistant-privacy-warning" role="note">
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span>
+            <strong>Don’t type grades or sensitive personal information here.</strong>{" "}
+            Typed conversation goes to Gemini and, if Gemini is unavailable, may go to Groq as a
+            fallback; with AI Council on, it also goes to Groq-hosted models. Documents and attached
+            photos are different: they stay Gemini-only, and photo markdown reaches Council models
+            only with your ticked consent. <a href="/privacy">Privacy details</a>
+          </span>
+        </p>
         <form className="assistant-composer" onSubmit={send}>
           {photo && (
             <div className="assistant-photo-preview">
@@ -740,8 +750,9 @@ export function StudyAssistant({
         </form>
         <CreditsIndicator state={creditsState} label="assistant" />
         <p className="assistant-privacy">
-          Your message is sent to Google Gemini to generate a reply
-          {councilOn ? ", and with AI Council on, also to Groq-hosted models (GPT-OSS answers, Qwen judges) so they can be compared" : ""}.
+          Your message is sent to Google Gemini to generate a reply; if Gemini is unavailable, the
+          same typed conversation may instead be sent to Groq as a fallback
+          {councilOn ? ", and with AI Council on, it is also sent to Groq-hosted models (GPT-OSS answers, Qwen judges) so they can be compared" : ""}.
           Attached photos go to Gemini once to become markdown text; the photo itself is never sent to Groq or Qwen,
           and council models only read the extracted markdown when you tick the consent box for that photo.
           Your conversation is saved to chat history in your account and syncs between your devices. Colosseum doesn’t save it as a Gemini conversation, but Google may retain API prompts for abuse monitoring; product

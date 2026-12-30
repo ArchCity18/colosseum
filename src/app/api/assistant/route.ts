@@ -8,6 +8,7 @@ import { isModelFallbackError } from "@/lib/gemini";
 import { askGroq } from "@/lib/groq";
 import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 import { askGeminiText, runAssistantCouncil } from "@/lib/assistant-server";
+import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
 import { assistantModeInstruction, parseAssistantStudyMode, type AssistantStudyMode } from "@/lib/learning";
 
 export const runtime = "nodejs";
@@ -97,13 +98,19 @@ export async function POST(request: NextRequest) {
       systemInstruction,
     });
     if (outcome.kind === "limited") {
-      return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
+      return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
     }
     if (outcome.kind === "unavailable") {
       return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
     }
     if (outcome.kind === "all-members-failed") {
       void reportServerError("assistant.council_failed", null, { route: "/api/assistant", errors: outcome.errors.length });
+      if (outcome.providerRateLimited) {
+        // Council refunds down to the 1-credit gate when every member fails.
+        return NextResponse.json(
+          providerRateLimitBody("The council was refunded down to the 1-credit gate, so 1 assistant credit stands for this attempt."),
+          { status: 429 });
+      }
       return NextResponse.json({ error: "The AI Council couldn’t reply right now. Please try again in a moment, or turn AI Council off." }, { status: 502 });
     }
     return NextResponse.json(outcome.result, { headers: { "Cache-Control": "private, no-store" } });
@@ -111,7 +118,7 @@ export async function POST(request: NextRequest) {
 
   const limit = await consumeAiRequest(supabase, "assistant");
   if (limit === "unavailable") return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (limit === "limited") return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
+  if (limit === "limited") return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
 
   try {
     if (!apiKey) throw Object.assign(new Error("Gemini is not configured"), { status: 503 });
@@ -131,7 +138,10 @@ export async function POST(request: NextRequest) {
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("assistant.failed", error, { route: "/api/assistant", status });
     if (status === 429) {
-      return NextResponse.json({ error: "The assistant has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
+      // Single questions consume 1 credit up front with no refund path.
+      return NextResponse.json(
+        providerRateLimitBody("The 1 assistant credit for this attempt was used."),
+        { status: 429 });
     }
     if (status === 503) {
       return NextResponse.json({ error: "Gemini is busy right now. Please try your question again in a minute." }, { status: 503 });

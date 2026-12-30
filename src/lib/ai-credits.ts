@@ -17,6 +17,57 @@ export const AI_CREDIT_LIMITS: Record<AiFeature, number> = {
 
 export const PDF_CREDITS_PER_HOUR = AI_CREDIT_LIMITS.textbook_pdf;
 
+/**
+ * Two different ceilings can stop an AI request, and they must never
+ * read the same (audit 2026-12-29, P0-2):
+ *
+ * - account: this student's own hourly credits are used up. The
+ *   credits indicator already shows this, and credits reset at the
+ *   top of the next hour (the SQL window is the clock hour).
+ * - provider: Colosseum's shared AI provider quota is exhausted.
+ *   The student may still have credits left — the indicator would
+ *   say "available" while generation fails — so the message says
+ *   plainly that it is not their credits and to try again later.
+ *
+ * Every AI route returns one of these codes in its JSON body so the
+ * two states stay distinguishable in clients, logs and tests. The
+ * charge/refund sentence is supplied per route because it differs:
+ * Eddy and photo vision refund, textbook/council refund down to a
+ * 1-credit gate, and single assistant/study-set/transcript attempts
+ * keep the credit they consumed. Never claim "no charge" from here.
+ */
+export const AI_LIMIT_CODES = {
+  account: "account_credit_limit",
+  provider: "provider_rate_limit",
+} as const;
+
+export type AiLimitCode = (typeof AI_LIMIT_CODES)[keyof typeof AI_LIMIT_CODES];
+
+/** `label` is the full noun phrase, e.g. "study-assistant credits". */
+export function accountCreditLimitBody(label: string): { code: AiLimitCode; error: string } {
+  return {
+    code: AI_LIMIT_CODES.account,
+    error: `You’ve used your ${label} for this hour. Your credits reset at the top of the next hour — try again then.`,
+  };
+}
+
+/** `chargeNote` states exactly what this route charged or refunded. */
+export function providerRateLimitBody(chargeNote: string): { code: AiLimitCode; error: string } {
+  return {
+    code: AI_LIMIT_CODES.provider,
+    error: `Colosseum’s shared AI provider has hit its limit — this is not your credits running out. Please try again later. ${chargeNote}`,
+  };
+}
+
+/** True when a provider error is a rate-limit/quota refusal (HTTP 429). */
+export function isProviderRateLimit(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const status = "status" in error && typeof error.status === "number" ? error.status : null;
+  if (status === 429) return true;
+  const message = error instanceof Error ? error.message : "";
+  return /rate.?limit|quota|too many requests/i.test(message);
+}
+
 export type AiCreditsStatus = {
   feature: AiFeature;
   limit: number;

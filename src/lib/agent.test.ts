@@ -235,6 +235,18 @@ test("eval: loop cap + termination, reflection retry once", async () => {
   assert.match(thin.answer, /complete answer/);
 });
 
+test("eval: provider 429 surfaces the shared-provider limit, refunded before any tool", async () => {
+  const outcome = await runAgentHarness({
+    model: async () => { throw Object.assign(new Error("quota exceeded"), { status: 429 }); },
+    snapshot, goal: "Explain triggers", budgetAssistantCredits: 2, now,
+  });
+  assert.equal(outcome.status, "failed");
+  assert.equal(outcome.code, "provider_rate_limit");
+  assert.match(outcome.answer, /shared AI provider has hit its limit/);
+  assert.match(outcome.answer, /not your credits running out/);
+  assert.match(outcome.answer, /base charge is refunded/);
+});
+
 test("eval: IA escalation on ambiguous exam, classify before action", async () => {
   assert.deepEqual(classifyAgentRequest("Prepare me for my exam"), { kind: "exam-prep", risk: "consequential" });
   assert.ok(examEscalation("Prepare me for my exam", snapshot, undefined));

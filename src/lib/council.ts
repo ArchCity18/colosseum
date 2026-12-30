@@ -215,7 +215,7 @@ export type CouncilOutcome =
   | { kind: "ok"; result: CouncilResult }
   | { kind: "limited" }
   | { kind: "unavailable" }
-  | { kind: "all-members-failed"; errors: unknown[] };
+  | { kind: "all-members-failed"; errors: unknown[]; providerRateLimited: boolean };
 
 /* ------------------------------------------------------------------ */
 /* Failure reasons (plain words for students, never raw provider text) */
@@ -380,7 +380,14 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
 
   if (members.length === 0) {
     await refundDownTo(SINGLE_ANSWER_CREDIT_COST);
-    return { kind: "all-members-failed", errors };
+    return {
+      kind: "all-members-failed",
+      errors,
+      // Distinct provider-limit state (audit P0-2): every member was
+      // rate-limited, so this is the shared provider ceiling, not the
+      // student's credits. Mixed failures stay a generic council failure.
+      providerRateLimited: failures.length > 0 && failures.every((f) => f.reason === "rate-limited"),
+    };
   }
 
   const failedMemberIds = new Set(failures.map((failure) => failure.id));

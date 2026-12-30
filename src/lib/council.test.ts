@@ -168,6 +168,31 @@ test("all members failing is an error outcome, refunded down to the gate", async
   assert.equal(deps.consumed(), 1);
 });
 
+test("all members rate-limited is a distinct provider-limit outcome", async () => {
+  const deps = makeDeps({
+    askGemini: async () => { throw httpError(429, "quota exceeded"); },
+    askGptOss: async () => { throw httpError(429, "rate limit"); },
+    askQwen: async () => { throw httpError(429, "too many requests"); },
+  });
+  const outcome = await runCouncil(deps);
+  assert.equal(outcome.kind, "all-members-failed");
+  if (outcome.kind !== "all-members-failed") return;
+  assert.equal(outcome.providerRateLimited, true);
+  assert.equal(deps.consumed(), 1, "refunded down to the 1-credit gate");
+});
+
+test("mixed member failures are not labelled a provider limit", async () => {
+  const deps = makeDeps({
+    askGemini: async () => { throw httpError(429, "quota exceeded"); },
+    askGptOss: async () => { throw httpError(503, "busy"); },
+    askQwen: async () => { throw new Error("down"); },
+  });
+  const outcome = await runCouncil(deps);
+  assert.equal(outcome.kind, "all-members-failed");
+  if (outcome.kind !== "all-members-failed") return;
+  assert.equal(outcome.providerRateLimited, false);
+});
+
 test("gate limited/unavailable refuses before any generation", async () => {
   let generated = 0;
   const limited = makeDeps({

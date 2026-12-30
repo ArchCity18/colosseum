@@ -7,6 +7,7 @@ import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
 import { parseTranscriptText } from "@/lib/transcript-parse";
+import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
 
 export const runtime = "nodejs";
 
@@ -191,7 +192,7 @@ export async function POST(request: NextRequest) {
 
   const limit = await consumeAiRequest(supabase, "transcript_extract");
   if (limit === "unavailable") return NextResponse.json({ error: "Transcript extraction is temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (limit === "limited") return NextResponse.json({ error: "You’ve reached the transcript extraction hourly limit. Please try again later." }, { status: 429 });
+  if (limit === "limited") return NextResponse.json(accountCreditLimitBody("transcript extractions"), { status: 429 });
 
   try {
     const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 45_000 } });
@@ -243,7 +244,10 @@ Never invent courses, grades, credits, or grade points that are not present or d
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("academic_extract.failed", error, { route: "/api/academic-extract", status });
     if (status === 429) {
-      return NextResponse.json({ error: "Transcript extraction has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
+      // Transcript extraction consumes 1 extraction up front, no refund.
+      return NextResponse.json(
+        providerRateLimitBody("The 1 transcript extraction for this attempt was used."),
+        { status: 429 });
     }
     if (status === 503 || status === 504) {
       return NextResponse.json({ error: "The extraction service is busy right now. Please try again in a minute." }, { status: 503 });

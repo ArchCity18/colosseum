@@ -3,14 +3,17 @@ import Image from "next/image";
 import {
   ArrowRight,
   BookOpen,
+  Bot,
+  Camera,
   ChartNoAxesCombined,
   Check,
+  CloudOff,
+  FileText,
   Layers3,
   Lock,
   MessageSquare,
   ShieldCheck,
   Sparkles,
-  Target,
   UsersRound,
 } from "lucide-react";
 import { WelcomeMotion } from "@/components/welcome-motion";
@@ -19,7 +22,7 @@ import { CONTACT_EMAIL } from "@/lib/site";
 export const metadata = {
   title: { absolute: "Colosseum — Study together. Keep your grades yours." },
   description:
-    "Study groups, flashcards, quizzes, and private academic tracking in one calm workspace. Free to use, no API key needed.",
+    "Meet Eddy, Colosseum’s approval-gated exam agent, plus photo questions, Textbook Mode, PDF/PPTX/XLSX study sets, offline sync, and private academic tracking. Free to use, no API key needed.",
   alternates: { canonical: "/welcome" },
 };
 
@@ -40,45 +43,63 @@ const steps = [
 
 const features = [
   {
-    icon: UsersRound,
-    title: "Shared study rooms",
-    copy: "Course groups with live chat, reactions, links, and PDF or image attachments. Invite classmates with a code you can revoke anytime.",
+    icon: Bot,
+    title: "Meet Eddy, your exam-prep agent",
+    copy: "Ask Eddy to inspect your own materials, due flashcards and weak topics, then propose a dated revision plan. Anything that writes or spends waits for your approval at the exact stated cost — declining costs nothing.",
     span: "wide",
   },
   {
-    icon: Sparkles,
-    title: "AI study assistant",
-    copy: "Ask questions and get step-by-step explanations. If one AI model hits its limit, Colosseum falls back to another.",
+    icon: Camera,
+    title: "Photo questions",
+    copy: "Photograph notes, a textbook page or a diagram. Gemini turns it into markdown you can check, then answers from that text — the photo itself is never sent to Groq or Qwen.",
+    span: "",
+  },
+  {
+    icon: BookOpen,
+    title: "Textbook Mode",
+    copy: "Turn a chapter into a structured textbook chapter with sections and pause-and-recall checkpoints, instead of a wall of extracted text.",
+    span: "",
+  },
+  {
+    icon: FileText,
+    title: "PDF, PowerPoint & Excel documents",
+    copy: "Bring a PDF, lecture PPTX or Excel workbook. Colosseum converts it to editable markdown on its own server, then builds flashcards, a quiz or a chapter from it.",
     span: "",
   },
   {
     icon: Layers3,
-    title: "Flashcards that schedule themselves",
-    copy: "Rate how well you remembered and Colosseum sets the next review date for every card.",
+    title: "Spaced repetition + confidence calibration",
+    copy: "Rate how well you remembered and Colosseum schedules the next review. Say how sure you were, and it shows where confidence and correctness disagree — your highest-value reviews.",
+    span: "",
+  },
+  {
+    icon: CloudOff,
+    title: "Offline, then synced",
+    copy: "Decks, quizzes, chapters and course shelves keep working without a connection, and pin documents for offline reading. Progress made offline syncs to your account when you reconnect, on phone and laptop alike.",
+    span: "wide",
+  },
+  {
+    icon: UsersRound,
+    title: "Shared study rooms",
+    copy: "Course groups with live chat, reactions, links, and PDF or image attachments. Invite classmates with a code you can revoke anytime.",
+    span: "",
+  },
+  {
+    icon: Sparkles,
+    title: "AI study assistant & Council",
+    copy: "Ask questions and get step-by-step explanations, or turn on AI Council: Gemini and GPT-OSS answer independently and Qwen judges where they agree and differ.",
     span: "",
   },
   {
     icon: ChartNoAxesCombined,
     title: "Academic Intelligence",
     copy: "GPA and CGPA tracking, transcript extraction, repeat policies, and target projections across terms.",
-    span: "wide",
-  },
-  {
-    icon: Target,
-    title: "Planner & courses",
-    copy: "Tasks, courses, and resources in one calm workspace instead of five scattered apps.",
     span: "",
   },
   {
     icon: ShieldCheck,
     title: "Private by design",
-    copy: "Two-step verification, hashed and revocable invite codes, and database-level privacy on every private record.",
-    span: "",
-  },
-  {
-    icon: BookOpen,
-    title: "Free starter library",
-    copy: "Links to openly licensed material from OpenStax, LibreTexts, MIT OpenCourseWare and more, from day one.",
+    copy: "Two-step verification, hashed and revocable invite codes, and database-level privacy on every private record. Classmates see the room, never your grades.",
     span: "",
   },
 ];
@@ -106,7 +127,7 @@ const faqs = [
   },
   {
     q: "Is it free?",
-    a: "Yes. Study groups, flashcards, quizzes, and academic tracking are free. AI features have hourly fair-use limits — up to 40 assistant questions, 12 document credits, and 8 transcript extractions per hour — so the free service keeps working for everyone.",
+    a: "Yes. Study groups, flashcards, quizzes, and academic tracking are free. AI features have hourly fair-use limits — up to 40 assistant credits per hour (1 per question, 3 per AI Council question, 2 per Eddy run), 12 document credits, and 8 transcript extractions per hour — so the free service keeps working for everyone. A shared AI provider limit can still pause generation even when you have credits left; Colosseum says so plainly when that happens.",
   },
 ];
 
@@ -192,8 +213,9 @@ export default function WelcomePage() {
           <p className="welcome-eyebrow"><Sparkles size={14} /> COLOSSEUM 2.0 — THE STUDENT WORKSPACE</p>
           <h1>Study together.<br /><span>Keep your grades yours.</span></h1>
           <p className="welcome-lede">
-            Colosseum brings your classes, study groups, flashcards, and academic record into one
-            calm workspace — collaborative where it should be, private where it matters.
+            Colosseum brings your classes, documents, study groups, flashcards, and academic record
+            into one calm workspace — with Eddy, an approval-gated agent that helps you prepare for
+            exams, offline study that syncs between devices, and grades that stay yours alone.
           </p>
           <div className="welcome-actions">
             <Link className="welcome-primary" href="/login?mode=signup">
@@ -204,7 +226,8 @@ export default function WelcomePage() {
           <ul className="welcome-proof">
             <li><Check size={14} /> Free to use</li>
             <li><Check size={14} /> No API key needed</li>
-            <li><Check size={14} /> Free starter library</li>
+            <li><Check size={14} /> Eddy acts only with your approval</li>
+            <li><Check size={14} /> Works offline, syncs everywhere</li>
             <li className="welcome-kbd-hint">Press <kbd>Ctrl</kbd><kbd>K</kbd> to jump between pages once you are signed in</li>
           </ul>
         </div>
@@ -241,7 +264,7 @@ export default function WelcomePage() {
         <div className="welcome-section-intro">
           <p className="welcome-eyebrow">Features</p>
           <h2>Everything between lectures</h2>
-          <p>One workspace instead of a group chat, a notes app, a GPA calculator, and a flashcard tool.</p>
+          <p>An exam agent, photo questions, textbook chapters and offline study — one workspace instead of a group chat, a notes app, a GPA calculator, and a flashcard tool.</p>
         </div>
         <div className="welcome-bento">
           {features.map(({ icon: Icon, title, copy, span }) => (

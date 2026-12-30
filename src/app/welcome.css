@@ -712,6 +712,9 @@
 .welcome-feature.reveal:nth-child(5) { transition-delay: 0.32s; }
 .welcome-feature.reveal:nth-child(6) { transition-delay: 0.4s; }
 .welcome-feature.reveal:nth-child(7) { transition-delay: 0.48s; }
+.welcome-feature.reveal:nth-child(8) { transition-delay: 0.56s; }
+.welcome-feature.reveal:nth-child(9) { transition-delay: 0.64s; }
+.welcome-feature.reveal:nth-child(10) { transition-delay: 0.72s; }
 
 @media (prefers-reduced-motion: reduce) {
   .welcome-copy > *, .welcome-preview, .welcome-preview-window,
