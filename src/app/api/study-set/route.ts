@@ -10,6 +10,7 @@ import { buildStudySetPrompt, outputTokenBudget, resolveStudySetSize, studySetSi
 import { documentSizeError, generationSource, parseStoredDocumentPath } from "@/lib/document-generation-server";
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 import { MAX_DOCUMENT_MARKDOWN_CHARS } from "@/lib/document-markdown";
+import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -168,7 +169,7 @@ export async function POST(request: NextRequest) {
   // missing/corrupt/weak file never burns the hourly allowance.
   const limit = await consumeAiRequest(supabase, "textbook_pdf");
   if (limit === "unavailable") return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (limit === "limited") return NextResponse.json({ error: "You’ve reached the document study tool’s hourly limit. Please try again later." }, { status: 429 });
+  if (limit === "limited") return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 });
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
   let remoteFileName: string | undefined;
@@ -282,7 +283,12 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const status = statusOf(error);
     void reportServerError("study_set.failed", error, { route: "/api/study-set", status });
-    if (status === 429) return NextResponse.json({ error: "The assistant has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
+    if (status === 429) {
+      // Study sets consume 1 document credit up front with no refund path.
+      return NextResponse.json(
+        providerRateLimitBody("The 1 document credit for this attempt was used."),
+        { status: 429 });
+    }
     if (status === 503) return NextResponse.json({ error: "Gemini is busy right now. Please try again in a minute." }, { status: 503 });
     if (status === 504 || error instanceof Error && error.name === "TimeoutError") return NextResponse.json({ error: "This PDF took longer than expected. Try a shorter chapter or retry in a moment." }, { status: 504 });
     return NextResponse.json({ error: "The PDF couldn’t be turned into a study set right now. Please try again." }, { status: 502 });

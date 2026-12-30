@@ -6,6 +6,7 @@ import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { logServerEvent, reportServerError } from "@/lib/observability";
 import { MAX_DOCUMENT_MARKDOWN_CHARS } from "@/lib/document-markdown";
+import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
 import { documentSizeError, generationSource, parseStoredDocumentPath } from "@/lib/document-generation-server";
 import { withModelFallback } from "@/lib/gemini";
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
@@ -119,7 +120,7 @@ export async function POST(request: NextRequest) {
   // Office files) its markdown passed the quality gate.
   const charge = await consumeAiRequestUnits(supabase, "textbook_pdf", TEXTBOOK_CREDIT_COST);
   if (charge.result === "unavailable") return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (charge.result === "limited") return NextResponse.json({ error: "You’ve reached the document study tool’s hourly limit. Please try again later." }, { status: 429 });
+  if (charge.result === "limited") return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 });
   let creditsCharged = charge.charged;
   // Every failure path below refunds down to the 1-credit gate price
   // and reports only what actually landed.
@@ -265,7 +266,18 @@ export async function POST(request: NextRequest) {
     await refundDownToGate();
     const status = statusOf(error);
     void reportServerError("textbook.failed", error, { route: "/api/textbook", status });
-    if (status === 429) return NextResponse.json({ error: "The assistant has reached a temporary usage limit. Wait a little, then try again." }, { status: 429 });
+    if (status === 429) {
+      // refundDownToGate above already ran; report only what stands.
+      return NextResponse.json(
+        {
+          ...providerRateLimitBody(
+            creditsCharged <= 1
+              ? "The chapter was refunded down to the 1-credit gate, so 1 document credit stands for this attempt."
+              : `${creditsCharged} document credits stand for this attempt.`),
+          creditsCharged,
+        },
+        { status: 429 });
+    }
     if (status === 503) return NextResponse.json({ error: "Gemini is busy right now. Please try again in a minute." }, { status: 503 });
     if (status === 504 || error instanceof Error && error.name === "TimeoutError") return NextResponse.json({ error: "This PDF took longer than expected. Try a shorter chapter or retry in a moment." }, { status: 504 });
     return NextResponse.json({ error: "The PDF couldn’t be turned into a textbook chapter right now. Please try again." }, { status: 502 });

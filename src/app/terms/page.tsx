@@ -20,7 +20,7 @@ export default function TermsPage() {
         <p className="privacy-lede">
           Colosseum is a free study workspace built and run by an independent student developer.
           By creating an account or using Colosseum, you agree to these terms and the{" "}
-          <Link href="/privacy">privacy policy</Link>. Last updated December 21, 2026.
+          <Link href="/privacy">privacy policy</Link>. Last updated December 30, 2026.
         </p>
 
         <section>
@@ -90,7 +90,7 @@ export default function TermsPage() {
           <h2>Free, with fair-use limits</h2>
           <p>
             Colosseum is free to use. To keep it free and working for everyone, AI features have
-            hourly per-account limits: up to 40 study-assistant credits (1 per question, 3 per AI Council question, 2 per Eddy run including its read-only checks; Eddy write/spend actions run only after your approval at the stated cost), 12 document credits (1 per flashcard/quiz study set, 2 per textbook chapter, from a PDF, PowerPoint or Excel file), and 8 transcript extractions per hour. Limits may change as costs and capacity
+            hourly per-account limits: up to 40 study-assistant credits (1 per question, 3 per AI Council question, 2 per Eddy run including its read-only checks; Eddy write/spend actions run only after your approval at the stated cost), 12 document credits (1 per flashcard/quiz study set, 2 per textbook chapter, from a PDF, PowerPoint or Excel file), and 8 transcript extractions per hour. Separately, Colosseum’s shared AI provider has its own limit: if that is reached, generation can pause even though you still have credits left, and the app will say it is the provider limit — not your credits — and state what, if anything, was charged or refunded for that attempt. Limits may change as costs and capacity
             change; if they do, this page will be updated. Colosseum is provided as-is, without
             a guarantee that it will always be available or error-free, and features may change
             or be removed as the product develops.

@@ -45,21 +45,21 @@ export const metadata: Metadata = {
     default: "Colosseum — Academic workspace",
     template: "%s | Colosseum",
   },
-  description: "Study groups, course materials, and private academic tracking in one workspace.",
+  description: "Eddy exam agent, photo questions, Textbook Mode, documents, offline sync, study groups, and private academic tracking in one workspace.",
   alternates: { canonical: "/welcome" },
   openGraph: {
     type: "website",
     siteName: "Colosseum",
     title: "Colosseum — Study together. Keep your grades yours.",
     description:
-      "Study groups, flashcards, and private academic tracking in one calm workspace.",
+      "Meet Eddy, the approval-gated exam agent — plus photo questions, Textbook Mode, offline sync, and private academic tracking.",
     url: "/welcome",
   },
   twitter: {
     card: "summary_large_image",
     title: "Colosseum — Study together. Keep your grades yours.",
     description:
-      "Study groups, flashcards, and private academic tracking in one calm workspace.",
+      "Meet Eddy, the approval-gated exam agent — plus photo questions, Textbook Mode, offline sync, and private academic tracking.",
   },
   icons: { icon: "/icon.svg", shortcut: "/favicon.ico", apple: "/colosseum-mark.png" },
 };

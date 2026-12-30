@@ -6,6 +6,7 @@ import {
 } from "./agent-memory";
 import type { WorkspaceData } from "./local-workspace";
 import { retrieveChunks, type RagHit } from "./agent-rag";
+import { AI_LIMIT_CODES, isProviderRateLimit, providerRateLimitBody, type AiLimitCode } from "./ai-credits";
 
 /**
  * Agent harness: the deterministic shell around the model.
@@ -164,6 +165,9 @@ export type AgentRunResult = {
   loop: { iteration: number; phase: "plan" | "act" | "observe" | "reflect"; detail: string }[];
   /** IA escalation: ambiguous/consequential choice returned to the student. */
   escalation: { question: string; evidence: string; options: string[] } | null;
+  /** Set when the run failed on the shared provider limit (audit P0-2),
+   *  so clients/logs can tell it from the student's own credits. */
+  code?: AiLimitCode;
 };
 
 const argsSchemas: Record<string, z.ZodType<Record<string, unknown>>> = {
@@ -358,8 +362,21 @@ export async function runAgentHarness(input: {
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(Object.assign(new Error("timeout"), { name: "TimeoutError" })), remaining)),
       ]);
-    } catch {
+    } catch (error) {
       entries.push(audit("model-failed", `step ${step}`, now));
+      if (isProviderRateLimit(error)) {
+        // Shared provider ceiling, not the student's credits. The route
+        // refunds the base charge only when no tool succeeded yet.
+        const failed = result("failed",
+          providerRateLimitBody(
+            toolSuccesses === 0
+              ? "Eddy couldn't start, so the base charge is refunded."
+              : "Eddy stopped partway; the base run charge stands because read-only checks already ran, and nothing was written or spent beyond it.",
+          ).error,
+          [], step, toolSuccesses, deepLinks);
+        failed.code = AI_LIMIT_CODES.provider;
+        return failed;
+      }
       return result("failed",
         toolSuccesses === 0
           ? "Eddy couldn't start, so the base charge is refunded. Try again in a moment."

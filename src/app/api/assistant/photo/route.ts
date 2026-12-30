@@ -7,6 +7,7 @@ import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { logServerEvent, reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
 import { askGeminiText, runAssistantCouncil } from "@/lib/assistant-server";
+import { accountCreditLimitBody, isProviderRateLimit, providerRateLimitBody } from "@/lib/ai-credits";
 import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 import { assistantModeInstruction, parseAssistantStudyMode } from "@/lib/learning";
 import {
@@ -133,7 +134,7 @@ export async function POST(request: NextRequest) {
   const price = input.council ? 3 : 1;
   const charge = await consumeAiRequestUnits(supabase, "assistant", price);
   if (charge.result === "unavailable") return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (charge.result === "limited") return NextResponse.json({ error: "You’ve reached the study assistant’s hourly limit. Please try again later." }, { status: 429 });
+  if (charge.result === "limited") return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
   let creditsCharged = charge.charged;
   const refundDownTo = async (net: number) => {
     if (creditsCharged > net) {
@@ -159,9 +160,22 @@ export async function POST(request: NextRequest) {
     await refundDownTo(0);
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("assistant_photo.vision_failed", error, { route: "/api/assistant/photo", status });
+    if (isProviderRateLimit(error)) {
+      // Vision failure refunds everything; report only what landed.
+      return NextResponse.json(
+        {
+          ...providerRateLimitBody(
+            creditsCharged === 0
+              ? "Your credit for this attempt was refunded."
+              : `${creditsCharged} assistant credit${creditsCharged === 1 ? "" : "s"} could not be refunded for this attempt.`),
+          creditsCharged,
+        },
+        { status: 429 },
+      );
+    }
     return NextResponse.json(
       { error: "Colosseum couldn’t read that photo right now. Your credit was refunded — try again, or retake it closer and straighter.", creditsCharged },
-      { status: status === 429 ? 429 : 502 },
+      { status: 502 },
     );
   }
 
@@ -231,6 +245,16 @@ export async function POST(request: NextRequest) {
       // runCouncil already refunded down to the gate on member failure;
       // limited/unavailable cannot happen with a pre-charge, but stay honest.
       void reportServerError("assistant_photo.council_failed", null, { route: "/api/assistant/photo", kind: outcome.kind });
+      if (outcome.kind === "all-members-failed" && outcome.providerRateLimited) {
+        return NextResponse.json(
+          {
+            ...providerRateLimitBody("The markdown from your photo is below. The council was refunded down to the 1-credit gate, so 1 assistant credit stands for this attempt."),
+            extraction: extractionPayload,
+            creditsCharged: 1,
+          },
+          { status: 429, headers: { "Cache-Control": "private, no-store" } },
+        );
+      }
       return NextResponse.json(
         {
           error: "The AI Council couldn’t reply right now. The markdown from your photo is below — correct it if needed and ask again, or turn Council off.",
@@ -257,6 +281,16 @@ export async function POST(request: NextRequest) {
     void reportServerError("assistant_photo.answer_failed", error, { route: "/api/assistant/photo", status });
     // The markdown was delivered and is reusable, so the 1-credit gate
     // stands; no Groq fallback — markdown stays Gemini-only in single mode.
+    if (isProviderRateLimit(error)) {
+      return NextResponse.json(
+        {
+          ...providerRateLimitBody("Your photo was converted to markdown below, and the 1 assistant credit for this attempt stands."),
+          extraction: extractionPayload,
+          creditsCharged,
+        },
+        { status: 429, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     return NextResponse.json(
       {
         error: "Your photo was converted to markdown below, but the answer couldn’t be generated. Ask again from the markdown, or try in a moment.",
