@@ -485,7 +485,8 @@ export class ExtractionGate {
           reject(new ExtractionBusyError("busy"));
         }, this.options.queueTimeoutMs),
       };
-      (entry.timer as { unref?: () => void }).unref?.();
+      // Deliberately ref'd: a queued waiter must time out even if
+      // nothing else holds the event loop (Node 20 test runner).
       entry.onAbort = () => {
         this.removeFromQueue(entry);
         clearTimeout(entry.timer);
