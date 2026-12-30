@@ -2,7 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
-import { consumeAiRequest } from "@/lib/ai-rate-limit";
+import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { logServerEvent, reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
@@ -11,9 +11,15 @@ import { documentSizeError, generationSource, parseStoredDocumentPath } from "@/
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
 import { MAX_DOCUMENT_MARKDOWN_CHARS } from "@/lib/document-markdown";
 import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
+import {
+  API_BODY_CAPS, API_ROUTE_BUDGETS_MS, ExtractionBusyError, abortableSleep,
+  bodyTooLargeBody, createRouteDeadline, deadlineFailureBody,
+  documentExtractionGate, duplicateRequestBody, extractionBusyBody,
+  generationIdempotencyGuard, readJsonBody, type RouteDeadline,
+} from "@/lib/api-reliability";
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+export const maxDuration = 180;
 
 const bucket = "colosseum-textbooks";
 const timeoutMs = 120_000;
@@ -101,7 +107,7 @@ function statusOf(error: unknown) {
   return error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
 }
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
@@ -114,15 +120,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
 
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > MAX_DOCUMENT_MARKDOWN_CHARS + 16 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  const read = await readJsonBody(request, API_BODY_CAPS.studySet);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(bodyTooLargeBody("That request is too large.", read.maxBytes), { status: 413 });
+    }
     return NextResponse.json({ error: "The saved document couldn’t be found. Choose it again and retry." }, { status: 400 });
   }
+  const body: unknown = read.value;
   const parsedRequest = requestSchema.safeParse(body);
   if (!parsedRequest.success) return NextResponse.json({ error: "Choose a saved document (PDF, PPTX or XLSX) to continue." }, { status: 400 });
 
@@ -139,6 +144,25 @@ export async function POST(request: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "The study assistant is not configured yet." }, { status: 503 });
 
+  // Extraction gate: bound concurrent 50 MiB downloads + Office/PDF
+  // extraction on this instance (released before provider generation).
+  let releaseGate: () => void;
+  try {
+    releaseGate = await documentExtractionGate().acquire(authData.user.id, deadline.signal);
+  } catch (error) {
+    if (error instanceof ExtractionBusyError) {
+      return NextResponse.json(extractionBusyBody(error), {
+        status: error.status,
+        headers: { "Retry-After": String(error.retryAfterSeconds) },
+      });
+    }
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
+  }
+  let fileBuffer: ArrayBuffer;
+  let source: ReturnType<typeof generationSource>;
+  let pdfSize: ReturnType<typeof resolveStudySetSize> | null;
+  try {
   const { data: file, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
   if (downloadError || !file) {
     void reportServerError("study_set.download_failed", downloadError, { route: "/api/study-set" });
@@ -147,12 +171,12 @@ export async function POST(request: NextRequest) {
   const sizeError = documentSizeError(file.size, stored.kind);
   if (sizeError) return NextResponse.json({ error: sizeError }, { status: 413 });
 
-  const fileBuffer = await file.arrayBuffer();
+  fileBuffer = await file.arrayBuffer();
   const fileBytes = new Uint8Array(fileBuffer);
   // Size the deck/paper to the document: PDF pages, or slides/sheets
   // (density-adjusted) for Office files — same tiers either way.
-  const pdfSize = stored.kind === "pdf" ? resolveStudySetSize(fileBytes) : null;
-  const source = generationSource({
+  pdfSize = stored.kind === "pdf" ? resolveStudySetSize(fileBytes) : null;
+  source = generationSource({
     kind: stored.kind,
     bytes: fileBytes,
     clientMarkdown: parsedRequest.data.markdown,
@@ -161,17 +185,34 @@ export async function POST(request: NextRequest) {
     pdfUnitsEstimated: pdfSize?.pagesEstimated,
   });
   if (!source.ok) return NextResponse.json({ error: source.error }, { status: source.status });
+  } finally {
+    releaseGate();
+  }
   const size = stored.kind === "pdf" && pdfSize ? pdfSize : studySetSizeForPages(source.units, source.unitsEstimated);
   const schemas = schemasFor(size);
 
   // Consume quota only after the document is known to exist, be valid
   // and (for Office files) have generation-ready markdown, so a
   // missing/corrupt/weak file never burns the hourly allowance.
-  const limit = await consumeAiRequest(supabase, "textbook_pdf");
-  if (limit === "unavailable") return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (limit === "limited") return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 });
+  const claim = generationIdempotencyGuard().claim(
+    "study-set", authData.user.id, request.headers.get("idempotency-key"));
+  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
+    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  }
+  const settleClaim = (delivered: boolean) => {
+    if (claim.state === "claimed") claim.settle(delivered);
+  };
+  if (deadline.signal.aborted) {
+    settleClaim(false);
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
+  }
+  // 1-credit reservation so abort/timeout before delivery refunds.
+  const charge = await consumeAiRequestUnits(supabase, "textbook_pdf", 1);
+  if (charge.result === "unavailable") { settleClaim(false); return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { settleClaim(false); return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 }); }
 
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
+  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: deadline.attemptTimeoutMs(timeoutMs) } });
   let remoteFileName: string | undefined;
   const markdownInput = source.markdown ?? "";
   const useMarkdown = Boolean(source.markdown);
@@ -187,19 +228,21 @@ export async function POST(request: NextRequest) {
         input: [
           { type: "text", text: `Create the study set from this canonical markdown of the student's saved document. Use a clear title based on the document and do not assume a school or grading scheme.\n\n${markdownInput}` },
         ],
-      }, { timeout: timeoutMs, maxRetries: 0 }));
+      }, { timeout: deadline.attemptTimeoutMs(timeoutMs), maxRetries: 0, signal: deadline.signal }), deadline.signal);
       let output: unknown;
       try { output = JSON.parse(interaction.output_text || ""); } catch {
+        settleClaim(false);
         return NextResponse.json({ error: "The study set couldn’t be formatted this time. Try the document again." }, { status: 502 });
       }
       const generatedSet = (quizFormat === "essay" ? schemas.essay : schemas.mcq).safeParse(output);
-      if (!generatedSet.success) return NextResponse.json({ error: "The generated questions need another try. Retry with a different document or chapter." }, { status: 502 });
+      if (!generatedSet.success) { settleClaim(false); return NextResponse.json({ error: "The generated questions need another try. Retry with a different document or chapter." }, { status: 502 }); }
       const data = generatedSet.data;
       const questions = data.quiz.questions.map((question) =>
         "modelAnswer" in question
           ? { kind: question.kind, prompt: question.prompt, options: [] as string[], answer: 0, modelAnswer: question.modelAnswer, marks: question.marks }
           : question
       );
+      settleClaim(true);
       return NextResponse.json(
         {
           title: data.title,
@@ -222,17 +265,25 @@ export async function POST(request: NextRequest) {
     }
     let remoteFile = await ai.files.upload({
       file: new Blob([fileBuffer], { type: "application/pdf" }),
-      config: { mimeType: "application/pdf", displayName: "Colosseum textbook PDF" },
+      config: {
+        mimeType: "application/pdf",
+        displayName: "Colosseum textbook PDF",
+        abortSignal: deadline.signal,
+      },
     });
     remoteFileName = remoteFile.name;
     if (!remoteFileName || !remoteFile.uri) throw new Error("Gemini file upload did not return a usable file.");
 
-    const processingDeadline = Date.now() + timeoutMs;
+    const processingDeadline = Date.now() + Math.min(timeoutMs, deadline.remainingMs());
     while (remoteFile.state === "PROCESSING" && Date.now() < processingDeadline) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      remoteFile = await ai.files.get({ name: remoteFileName });
+      await abortableSleep(1500, deadline.signal);
+      remoteFile = await ai.files.get({
+        name: remoteFileName,
+        config: { abortSignal: deadline.signal },
+      });
     }
     if (remoteFile.state !== "ACTIVE") {
+      settleClaim(false);
       return NextResponse.json({ error: "Gemini couldn’t prepare that PDF. Try again or choose a shorter chapter." }, { status: 422 });
     }
 
@@ -246,7 +297,7 @@ export async function POST(request: NextRequest) {
         { type: "text", text: "Create the study set from this saved document. Use a clear title based on the document and do not assume a school or grading scheme." },
         { type: "document", uri: remoteFile.uri, mime_type: "application/pdf" },
       ],
-    }, { timeout: timeoutMs, maxRetries: 0 }));
+    }, { timeout: deadline.attemptTimeoutMs(timeoutMs), maxRetries: 0, signal: deadline.signal }), deadline.signal);
 
     let output: unknown;
     try {
@@ -281,8 +332,17 @@ export async function POST(request: NextRequest) {
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
+    settleClaim(false);
     const status = statusOf(error);
     void reportServerError("study_set.failed", error, { route: "/api/study-set", status });
+    if (deadline.signal.aborted) {
+      const refunded = await refundAiRequestUnits(supabase, "textbook_pdf", 1, charge.reservationId);
+      const failure = deadlineFailureBody(
+        deadline,
+        refunded > 0 ? "Your document credit was refunded." : "The 1 document credit for this attempt was used.",
+      );
+      return NextResponse.json(failure.body, { status: failure.status });
+    }
     if (status === 429) {
       // Study sets consume 1 document credit up front with no refund path.
       return NextResponse.json(
@@ -300,5 +360,14 @@ export async function POST(request: NextRequest) {
         logServerEvent("warn", "study_set.cleanup_failed", { route: "/api/study-set", status: statusOf(error) }, error);
       }
     }
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.studySet);
+  try {
+    return await handlePost(request, deadline);
+  } finally {
+    deadline.dispose();
   }
 }

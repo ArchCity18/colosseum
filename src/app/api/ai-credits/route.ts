@@ -5,6 +5,8 @@ import { requestBearerNeedsMfa } from "@/lib/api-auth";
 import { isAiFeature } from "@/lib/ai-credits";
 
 export const runtime = "nodejs";
+// No request body is read on this GET route (API_BODY_CAPS.noBody):
+// there is nothing to buffer, so no body cap applies.
 
 /**
  * Read-only: the signed-in user's own remaining AI credits this hour.

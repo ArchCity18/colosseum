@@ -6,16 +6,20 @@ import {
   GROUP_RESOURCE_BUCKET,
   TEXTBOOK_BUCKET,
   buildAccountExport,
-  chunk,
   classifyAccountRpcError,
   hasRecentAuth,
   isDeleteConfirmed,
   isOwnStoragePath,
-  parseDeleteSummary,
-  remainingStorageObjects,
+  runAccountDeletion,
   type AccountRpcErrorKind,
   type StorageObjectRef,
 } from "@/lib/account-data";
+import {
+  API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
+  deadlineFailureBody, readJsonBody, type RouteDeadline,
+} from "@/lib/api-reliability";
+
+export const maxDuration = 120;
 
 /**
  * Self-serve account data export (GET) and account deletion (DELETE).
@@ -32,7 +36,6 @@ import {
  * retry after a partial failure. See migration 0026 for the rules.
  */
 
-const MAX_BODY_BYTES = 4 * 1024;
 const STORAGE_REMOVE_CHUNK = 100;
 const STORAGE_LIST_PAGE = 1000;
 const STORAGE_LIST_MAX_DEPTH = 6;
@@ -309,20 +312,24 @@ async function listSoleOwnedGroupFiles(
   return { ok: true, objects };
 }
 
-export async function DELETE(request: NextRequest) {
+async function handleDelete(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
-  }
-  if (Number(request.headers.get("content-length") || 0) > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "That deletion request is too large." }, { status: 413 });
   }
   const auth = await getUser(request);
   if ("error" in auth) return auth.error;
   const { supabase, user } = auth;
 
-  let body: unknown;
-  try { body = await request.json(); }
-  catch { return NextResponse.json({ error: "Could not read the deletion request." }, { status: 400 }); }
+  const read = await readJsonBody(request, API_BODY_CAPS.accountDelete);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(
+        bodyTooLargeBody("That deletion request is too large.", read.maxBytes),
+        { status: 413 });
+    }
+    return NextResponse.json({ error: "Could not read the deletion request." }, { status: 400 });
+  }
+  const body: unknown = read.value;
   const confirmation = (body as { confirmation?: unknown } | null)?.confirmation;
   if (!isDeleteConfirmed(confirmation, user.email)) {
     return NextResponse.json(
@@ -388,90 +395,88 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
-  // Enumerate files BEFORE removing anything, fail-closed on every
-  // listing path (own files and sole-owned group folders alike).
-  const listed = await listOwnStorageObjects(supabase, user.id);
-  if (!listed.ok) {
+  // Enumerate -> remove -> verify by re-listing -> delete account,
+  // orchestrated by runAccountDeletion (account-data.ts): every
+  // partial-failure outcome is retry-safe and the account RPC is
+  // only called once targeted files are verifiably gone. A retry
+  // after storage removal lists zero files and goes straight to
+  // the RPC; a retry after a lost success response gets the RPC's
+  // idempotent already_deleted summary.
+  const outcome = await runAccountDeletion({
+    batchSize: STORAGE_REMOVE_CHUNK,
+    listAll: async () => {
+      const listed = await listOwnStorageObjects(supabase, user.id);
+      if (!listed.ok) return { ok: false, kind: listed.kind };
+      const soleGroupFiles = await listSoleOwnedGroupFiles(supabase, user.id);
+      if (!soleGroupFiles.ok) return { ok: false, kind: "failed" as const };
+      return { ok: true, objects: [...listed.objects, ...soleGroupFiles.objects] };
+    },
+    removeBatch: async (bucket, paths) => {
+      if (deadline.signal.aborted) return { removed: 0, failed: true };
+      const { data: removed, error } = await supabase.storage.from(bucket).remove(paths);
+      if (error || !removed) {
+        console.error("Storage removal failed during account deletion", { bucket });
+        return { removed: 0, failed: true };
+      }
+      return { removed: removed.length, failed: false };
+    },
+    deleteAccount: async () => {
+      const { data: summary, error: rpcError } = await supabase.rpc("delete_own_account");
+      if (rpcError) {
+        void reportServerError("account.failed", null, { route: "/api/account", code: rpcError.code });
+        return { ok: false, kind: classifyAccountRpcError(rpcError) };
+      }
+      return { ok: true, summary };
+    },
+  });
+
+  if (outcome.kind === "list_failed") {
     return NextResponse.json(
       {
-        error: listed.kind === "mfa_required"
+        error: outcome.listKind === "mfa_required"
           ? "Complete your two-step verification first. Nothing was deleted."
           : "Could not list your stored files, so nothing was deleted. Please try again.",
-        code: listed.kind === "mfa_required" ? "mfa_required" : "storage_list_failed",
+        code: outcome.listKind === "mfa_required" ? "mfa_required" : "storage_list_failed",
+        retryable: true,
       },
-      { status: listed.kind === "mfa_required" ? 403 : 502 },
+      { status: outcome.listKind === "mfa_required" ? 403 : 502 },
     );
   }
-  const soleGroupFiles = await listSoleOwnedGroupFiles(supabase, user.id);
-  if (!soleGroupFiles.ok) {
-    return NextResponse.json(
-      {
-        error: "Could not list files in groups only you are in, so nothing was deleted. Please try again.",
-        code: "storage_list_failed",
-      },
-      { status: 502 },
-    );
-  }
-
-  const targeted: StorageObjectRef[] = [...listed.objects, ...soleGroupFiles.objects];
-  const byBucket = new Map<string, Set<string>>();
-  for (const object of targeted) {
-    if (!byBucket.has(object.bucket)) byBucket.set(object.bucket, new Set());
-    byBucket.get(object.bucket)?.add(object.path);
-  }
-
-  // Attempt every batch even if one fails: partial removal is
-  // accounted below by re-listing, and a retry only re-targets what
-  // remains, so progress is never lost or double-counted.
-  let storageRemoved = 0;
-  let removeFailed = false;
-  for (const [bucket, paths] of byBucket) {
-    for (const batch of chunk([...paths], STORAGE_REMOVE_CHUNK)) {
-      const { data: removed, error } = await supabase.storage.from(bucket).remove(batch);
-      if (error || !removed) {
-        removeFailed = true;
-        console.error("Storage removal failed during account deletion", { bucket });
-        continue;
-      }
-      storageRemoved += removed.length;
-    }
-  }
-
-  // Verify by re-listing: removal responses alone cannot prove a
-  // file is gone (a short batch may mean it was already removed).
-  const relisted = await listOwnStorageObjects(supabase, user.id);
-  const soleRelisted = await listSoleOwnedGroupFiles(supabase, user.id);
-  if (!relisted.ok || !soleRelisted.ok) {
+  if (outcome.kind === "storage_verify_failed") {
     return NextResponse.json(
       {
         error: "Some stored files may have been removed, but removal could not be verified, so your account was not deleted. Please try again — retrying is safe.",
         code: "storage_verify_failed",
-        storageRemoved,
+        storageRemoved: outcome.storageRemoved,
+        retryable: true,
       },
       { status: 502 },
     );
   }
-  const remaining = remainingStorageObjects(
-    targeted,
-    [...relisted.objects, ...soleRelisted.objects],
-  );
-  if (remaining.length > 0) {
+  if (outcome.kind === "storage_remove_failed") {
+    if (deadline.signal.aborted) {
+      const failure = deadlineFailureBody(
+        deadline,
+        "Some stored files were removed and your account was not deleted. Retrying only targets what remains.",
+      );
+      return NextResponse.json(
+        { ...failure.body, storageRemoved: outcome.storageRemoved, storageRemaining: outcome.storageRemaining, retryable: true },
+        { status: failure.status },
+      );
+    }
     return NextResponse.json(
       {
         error: "Some of your stored files could not be removed, so your account was not deleted. Please try again — retrying only targets what remains.",
         code: "storage_remove_failed",
-        storageRemoved,
-        storageRemaining: remaining.length,
+        storageRemoved: outcome.storageRemoved,
+        storageRemaining: outcome.storageRemaining,
+        retryable: true,
       },
       { status: 502 },
     );
   }
-  void removeFailed; // accounted by the re-list above, which is authoritative
-
-  const { data: summary, error: rpcError } = await supabase.rpc("delete_own_account");
-  if (rpcError) {
-    const kind = classifyAccountRpcError(rpcError);
-    void reportServerError("account.failed", null, { route: "/api/account", code: rpcError.code });
+  if (outcome.kind === "delete_failed") {
+    const kind = outcome.deleteKind;
     return NextResponse.json(
       {
         error: kind === "mfa_required"
@@ -484,21 +489,30 @@ export async function DELETE(request: NextRequest) {
         code: kind === "mfa_required" ? "mfa_required"
           : kind === "sole_platform_owner" ? "sole_platform_owner"
             : kind === "missing_migration" ? "migration_required" : "delete_failed",
-        storageRemoved,
+        storageRemoved: outcome.storageRemoved,
+        retryable: true,
       },
       { status: kind === "mfa_required" || kind === "sole_platform_owner" ? 403
         : kind === "missing_migration" ? 503 : 500 },
     );
   }
 
-  const parsed = parseDeleteSummary(summary);
   return NextResponse.json(
     {
       deleted: true,
-      alreadyDeleted: parsed.alreadyDeleted,
-      storageRemoved,
-      summary,
+      alreadyDeleted: outcome.alreadyDeleted,
+      storageRemoved: outcome.storageRemoved,
+      summary: outcome.summary,
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );
+}
+
+export async function DELETE(request: NextRequest) {
+  const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.accountDelete);
+  try {
+    return await handleDelete(request, deadline);
+  } finally {
+    deadline.dispose();
+  }
 }

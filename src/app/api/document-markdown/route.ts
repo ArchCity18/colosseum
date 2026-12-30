@@ -7,6 +7,11 @@ import { tokenComparison } from "@/lib/document-markdown";
 import { extractPdfMarkdown } from "@/lib/pdf-markdown-server";
 import { extractOfficeMarkdown, OfficeFormatError } from "@/lib/office-markdown-server";
 import { parseStoredDocumentPath } from "@/lib/document-generation-server";
+import {
+  API_BODY_CAPS, API_ROUTE_BUDGETS_MS, ExtractionBusyError, bodyTooLargeBody,
+  createRouteDeadline, deadlineFailureBody, documentExtractionGate,
+  extractionBusyBody, readJsonBody, type RouteDeadline,
+} from "@/lib/api-reliability";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -28,7 +33,7 @@ const requestSchema = z.object({
  * Scanned or garbled PDFs return low confidence + quality reasons;
  * generation then falls back to the Gemini PDF route as before.
  */
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
@@ -39,15 +44,14 @@ export async function POST(request: NextRequest) {
   if (requestBearerNeedsMfa(request, authData.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 8 * 1024) return NextResponse.json({ error: "That request is too large." }, { status: 413 });
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  const read = await readJsonBody(request, API_BODY_CAPS.documentMarkdown);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(bodyTooLargeBody("That request is too large.", read.maxBytes), { status: 413 });
+    }
     return NextResponse.json({ error: "The saved document couldn’t be found. Choose it again and retry." }, { status: 400 });
   }
+  const body: unknown = read.value;
   const parsed = requestSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Choose a saved document (PDF, PPTX or XLSX) to continue." }, { status: 400 });
 
@@ -57,6 +61,35 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "That document isn’t in your private library." }, { status: 403 });
   }
 
+  // Bound aggregate extraction resources BEFORE downloading up to
+  // 50 MiB: global concurrency + finite queue + per-user throttle
+  // on this free (no-credit) route. See ExtractionGate.
+  let release: () => void;
+  try {
+    release = await documentExtractionGate().acquire(authData.user.id, deadline.signal, { throttle: true });
+  } catch (error) {
+    if (error instanceof ExtractionBusyError) {
+      return NextResponse.json(extractionBusyBody(error), {
+        status: error.status,
+        headers: { "Retry-After": String(error.retryAfterSeconds) },
+      });
+    }
+    const failure = deadlineFailureBody(deadline, "No credits were charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
+  }
+  try {
+    return await extractStoredDocument(supabase, storagePath, stored, deadline);
+  } finally {
+    release();
+  }
+}
+
+async function extractStoredDocument(
+  supabase: NonNullable<Awaited<ReturnType<typeof createClient>>>,
+  storagePath: string,
+  stored: NonNullable<ReturnType<typeof parseStoredDocumentPath>>,
+  deadline: RouteDeadline,
+) {
   const { data: file, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
   if (downloadError || !file) {
     void reportServerError("document_markdown.download_failed", downloadError, { route: "/api/document-markdown" });
@@ -65,12 +98,19 @@ export async function POST(request: NextRequest) {
   if (file.size === 0 || file.size > maxDocumentBytes) {
     return NextResponse.json({ error: "That saved document is empty or over the 50 MB limit." }, { status: 413 });
   }
+  if (deadline.signal.aborted) {
+    const failure = deadlineFailureBody(deadline, "No credits were charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
+  }
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (stored.kind === "pdf" && new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") {
     return NextResponse.json({ error: "That saved file doesn’t look like a valid PDF." }, { status: 400 });
   }
 
   try {
+    // Extraction is synchronous CPU work and cannot be interrupted
+    // mid-parse (Stage 6 owns a worker); the gate bounds how much
+    // is admitted and the deadline is honoured before/after.
     const extraction = stored.kind === "pdf"
       ? extractPdfMarkdown(bytes)
       : extractOfficeMarkdown(stored.kind, bytes);
@@ -94,6 +134,10 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     void reportServerError("document_markdown.failed", error, { route: "/api/document-markdown" });
+    if (deadline.signal.aborted) {
+      const failure = deadlineFailureBody(deadline, "No credits were charged.");
+      return NextResponse.json(failure.body, { status: failure.status });
+    }
     if (error instanceof OfficeFormatError) {
       return NextResponse.json({ error: error.userMessage }, { status: 400 });
     }
@@ -103,5 +147,14 @@ export async function POST(request: NextRequest) {
         : "That document couldn’t be converted to markdown. Check the file opens in PowerPoint/Excel, then try again." },
       { status: 502 },
     );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.documentMarkdown);
+  try {
+    return await handlePost(request, deadline);
+  } finally {
+    deadline.dispose();
   }
 }

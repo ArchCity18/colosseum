@@ -317,3 +317,45 @@ test("refund failure is reported honestly in creditsCharged", async () => {
   assert.equal(outcome.result.council.creditsCharged, 3, "no refund landed, no pretend price");
   assert.match(outcome.result.council.incomplete ?? "", /charged 3 credits/);
 });
+
+test("aborted before charging: no charge, no provider call", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let memberCalls = 0;
+  const deps = makeDeps({
+    signal: controller.signal,
+    askGemini: async () => { memberCalls += 1; return "x"; },
+  });
+  const outcome = await runCouncil(deps);
+  assert.equal(outcome.kind, "aborted");
+  assert.equal(deps.consumed(), 0);
+  assert.equal(memberCalls, 0);
+});
+
+test("abort while members run refunds in full (nothing delivered)", async () => {
+  const controller = new AbortController();
+  const deps = makeDeps({
+    signal: controller.signal,
+    askGemini: async () => { controller.abort(); throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+    askGptOss: async () => { throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+    askQwen: async () => { throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+  });
+  const outcome = await runCouncil(deps);
+  assert.equal(outcome.kind, "aborted");
+  if (outcome.kind === "aborted") assert.equal(outcome.creditsCharged, 0);
+  assert.equal(deps.consumed(), 0);
+});
+
+test("photo council abort keeps only the delivered-markdown gate credit", async () => {
+  const controller = new AbortController();
+  const deps = makeDeps({
+    signal: controller.signal,
+    abortGateCredits: 1,
+    askGemini: async () => { controller.abort(); throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+    askGptOss: async () => { throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+    askQwen: async () => { throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+  });
+  const outcome = await runCouncil(deps);
+  assert.equal(outcome.kind, "aborted");
+  if (outcome.kind === "aborted") assert.equal(outcome.creditsCharged, 1);
+});

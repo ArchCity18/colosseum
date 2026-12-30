@@ -145,7 +145,11 @@ export type AgentTranscriptEntry =
   | { role: "tool-result"; name: string; result: unknown };
 
 export type AgentModelTurn = { text?: string; toolCalls?: { name: string; args: Record<string, unknown> }[] };
-export type AgentModel = (input: { system: string; transcript: AgentTranscriptEntry[] }) => Promise<AgentModelTurn>;
+export type AgentModel = (input: {
+  system: string;
+  transcript: AgentTranscriptEntry[];
+  signal?: AbortSignal;
+}) => Promise<AgentModelTurn>;
 
 export type AgentRunResult = {
   status: "completed" | "needs-approval" | "refused-budget" | "step-cap" | "failed" | "escalated";
@@ -304,6 +308,8 @@ export async function runAgentHarness(input: {
   budgetAssistantCredits: number;
   maxSteps?: number;
   timeoutMs?: number;
+  /** Route deadline / client abort: stops the loop and the model call. */
+  signal?: AbortSignal;
   now?: Date;
 }): Promise<AgentRunResult> {
   const now = input.now ?? new Date();
@@ -357,10 +363,25 @@ export async function runAgentHarness(input: {
     try {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+      if (input.signal?.aborted) {
+        throw input.signal.reason instanceof Error
+          ? input.signal.reason
+          : Object.assign(new Error("aborted"), { name: "AbortError" });
+      }
       turn = await Promise.race([
-        input.model({ system, transcript }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(Object.assign(new Error("timeout"), { name: "TimeoutError" })), remaining)),
+        input.model({ system, transcript, signal: input.signal }),
+        new Promise<never>((_, reject) => {
+          const timer = setTimeout(
+            () => reject(Object.assign(new Error("timeout"), { name: "TimeoutError" })),
+            remaining,
+          );
+          input.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(input.signal?.reason instanceof Error
+              ? input.signal.reason
+              : Object.assign(new Error("aborted"), { name: "AbortError" }));
+          }, { once: true });
+        }),
       ]);
     } catch (error) {
       entries.push(audit("model-failed", `step ${step}`, now));

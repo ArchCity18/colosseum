@@ -209,13 +209,21 @@ export type CouncilDeps = {
   refundCredits: (units: number, reservationId: string | null) => Promise<number>;
   messages: AssistantMessage[];
   systemInstruction: string;
+  /** Route deadline / client abort. Aborted before delivery refunds in full. */
+  signal?: AbortSignal;
+  /**
+   * Credits that stand even on abort because something was already
+   * delivered (photo markdown: the 1-credit gate). Default 0.
+   */
+  abortGateCredits?: number;
 };
 
 export type CouncilOutcome =
   | { kind: "ok"; result: CouncilResult }
   | { kind: "limited" }
   | { kind: "unavailable" }
-  | { kind: "all-members-failed"; errors: unknown[]; providerRateLimited: boolean };
+  | { kind: "all-members-failed"; errors: unknown[]; providerRateLimited: boolean }
+  | { kind: "aborted"; creditsCharged: number };
 
 /* ------------------------------------------------------------------ */
 /* Failure reasons (plain words for students, never raw provider text) */
@@ -301,6 +309,9 @@ async function judgeWithFallback(
   const failures: MemberFailure[] = [];
   for (const judge of candidates) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (deps.signal?.aborted) {
+        return { output: null, failures };
+      }
       const judged = await settle(judge.call(prompt, attempt));
       if (!judged.ok) {
         failures.push({ id: judge.id, reason: classifyFailure(judged.error) });
@@ -319,6 +330,8 @@ function member(id: CouncilMemberId, answer: string): CouncilMember {
 }
 
 export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
+  // Aborted before charging: no charge, no provider call.
+  if (deps.signal?.aborted) return { kind: "aborted", creditsCharged: 0 };
   // Full price up front, all-or-nothing: no free generation at the
   // limit, and no verdict for fewer credits than the price.
   const charge = await deps.consumeCredits(COUNCIL_CREDIT_COST);
@@ -379,6 +392,12 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   }
 
   if (members.length === 0) {
+    if (deps.signal?.aborted) {
+      // Nothing was delivered: refund down to the delivered-work
+      // gate only (0 for text council, 1 when photo markdown stands).
+      await refundDownTo(deps.abortGateCredits ?? 0);
+      return { kind: "aborted", creditsCharged };
+    }
     await refundDownTo(SINGLE_ANSWER_CREDIT_COST);
     return {
       kind: "all-members-failed",
@@ -393,6 +412,10 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   const failedMemberIds = new Set(failures.map((failure) => failure.id));
 
   if (members.length === 1) {
+    if (deps.signal?.aborted) {
+      await refundDownTo(deps.abortGateCredits ?? 0);
+      return { kind: "aborted", creditsCharged };
+    }
     await refundDownTo(SINGLE_ANSWER_CREDIT_COST);
     const why = failures.length > 0 ? `${failures.map(failureNote).join(" and ")} — ` : "";
     return {
@@ -446,7 +469,15 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   }
 
   const tiebreakerUsed = false;
+  if (deps.signal?.aborted) {
+    await refundDownTo(deps.abortGateCredits ?? 0);
+    return { kind: "aborted", creditsCharged };
+  }
   const judged = await judgeWithFallback(deps, members, failedMemberIds);
+  if (!judged.output && deps.signal?.aborted) {
+    await refundDownTo(deps.abortGateCredits ?? 0);
+    return { kind: "aborted", creditsCharged };
+  }
 
   if (!judged.output) {
     // No fabricated verdict: lead answer first, others are second opinions.

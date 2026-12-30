@@ -41,6 +41,8 @@ export async function askGroq({
   model = process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
   maxCompletionTokens,
   fetchImpl = fetch,
+  signal,
+  timeoutMs = GROQ_TIMEOUT_MS,
 }: {
   apiKey: string;
   messages: AssistantMessage[];
@@ -49,6 +51,9 @@ export async function askGroq({
   /** Judge verdicts need more room than a normal assistant answer. */
   maxCompletionTokens?: number;
   fetchImpl?: typeof fetch;
+  /** Route deadline / client-abort signal, combined with the provider timeout. */
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<string> {
   const response = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
@@ -57,7 +62,9 @@ export async function askGroq({
       "Content-Type": "application/json",
     },
     body: JSON.stringify(buildGroqRequest(messages, systemInstruction, model, maxCompletionTokens)),
-    signal: AbortSignal.timeout(GROQ_TIMEOUT_MS),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
     throw Object.assign(new Error(`Groq request failed with status ${response.status}`), {

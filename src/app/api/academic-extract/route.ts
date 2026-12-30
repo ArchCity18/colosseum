@@ -2,14 +2,20 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { consumeAiRequest } from "@/lib/ai-rate-limit";
+import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
 import { parseTranscriptText } from "@/lib/transcript-parse";
 import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
+import {
+  API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
+  deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
+  readFormDataBody, type RouteDeadline,
+} from "@/lib/api-reliability";
 
 export const runtime = "nodejs";
+export const maxDuration = 120;
 
 const maxBytes = 15 * 1024 * 1024;
 const allowedMimeTypes = new Set([
@@ -79,7 +85,7 @@ async function hasValidSignature(file: File, mimeType: string): Promise<boolean>
   }
 }
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json(
       { error: "This request could not be verified. Refresh and try again." },
@@ -102,17 +108,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
 
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > maxBytes + 32 * 1024) {
-    return NextResponse.json({ error: "Transcript files can be up to 15 MB." }, { status: 413 });
-  }
-
-  let formData: FormData;
-  try {
-    formData = await request.formData();
-  } catch {
+  const read = await readFormDataBody(request, API_BODY_CAPS.academicExtract);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(
+        bodyTooLargeBody("Transcript files can be up to 15 MB.", read.maxBytes),
+        { status: 413 });
+    }
     return NextResponse.json({ error: "The upload could not be read. Choose a PDF, image, CSV, or text file and try again." }, { status: 400 });
   }
+  const formData: FormData = read.value;
   const file = formData.get("file");
   const pastedText = String(formData.get("text") || "").trim();
   const defaultTerm = String(formData.get("defaultTerm") || "Current term").trim().slice(0, 80) || "Current term";
@@ -190,12 +195,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const limit = await consumeAiRequest(supabase, "transcript_extract");
-  if (limit === "unavailable") return NextResponse.json({ error: "Transcript extraction is temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (limit === "limited") return NextResponse.json(accountCreditLimitBody("transcript extractions"), { status: 429 });
+  const claim = generationIdempotencyGuard().claim(
+    "academic-extract", user.id, request.headers.get("idempotency-key"));
+  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
+    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  }
+  const settleClaim = (delivered: boolean) => {
+    if (claim.state === "claimed") claim.settle(delivered);
+  };
+  if (deadline.signal.aborted) {
+    settleClaim(false);
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
+  }
+  const charge = await consumeAiRequestUnits(supabase, "transcript_extract", 1);
+  if (charge.result === "unavailable") { settleClaim(false); return NextResponse.json({ error: "Transcript extraction is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { settleClaim(false); return NextResponse.json(accountCreditLimitBody("transcript extractions"), { status: 429 }); }
 
   try {
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 45_000 } });
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: deadline.attemptTimeoutMs(45_000) } });
     const contents: Array<string | { inlineData: { data: string; mimeType: string } }> = [
       `Extract academic course results from this student transcript. Return JSON matching the schema.
 For each course:
@@ -227,22 +245,34 @@ Never invent courses, grades, credits, or grade points that are not present or d
       config: {
         responseMimeType: "application/json",
         responseSchema: geminiOutputSchema,
+        abortSignal: deadline.signal,
       },
-    }));
+    }), deadline.signal);
 
     const json = JSON.parse(result.text || "{}");
     const validated = responseSchema.parse(json);
     const outOfScale = validated.rows.find((row) => row.points > scaleMax);
     if (outOfScale) {
+      settleClaim(false);
       return NextResponse.json({ error: `Gemini returned a grade point above your ${scaleMax} point scale. Try structured text or review your grading settings.` }, { status: 422 });
     }
+    settleClaim(true);
     return NextResponse.json({
       rows: validated.rows,
       note: "Extracted automatically. Verify every grade, credit, and point value before saving.",
     });
   } catch (error) {
+    settleClaim(false);
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("academic_extract.failed", error, { route: "/api/academic-extract", status });
+    if (deadline.signal.aborted) {
+      const refunded = await refundAiRequestUnits(supabase, "transcript_extract", 1, charge.reservationId);
+      const failure = deadlineFailureBody(
+        deadline,
+        refunded > 0 ? "Your transcript extraction credit was refunded." : "The 1 transcript extraction for this attempt was used.",
+      );
+      return NextResponse.json(failure.body, { status: failure.status });
+    }
     if (status === 429) {
       // Transcript extraction consumes 1 extraction up front, no refund.
       return NextResponse.json(
@@ -259,5 +289,14 @@ Never invent courses, grades, credits, or grade points that are not present or d
       },
       { status: 422 }
     );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.academicExtract);
+  try {
+    return await handlePost(request, deadline);
+  } finally {
+    deadline.dispose();
   }
 }

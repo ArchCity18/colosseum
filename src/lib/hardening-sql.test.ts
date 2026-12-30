@@ -331,10 +331,14 @@ test("account route: preflight precedes any storage removal", () => {
   const route = readFileSync(
     new URL("../app/api/account/route.ts", import.meta.url), "utf8");
   const preflightAt = route.indexOf('rpc("account_deletion_preflight")');
-  const removeAt = route.indexOf(".remove(batch)");
+  const orchestrateAt = route.indexOf("runAccountDeletion({");
+  const removeAt = route.indexOf(".remove(paths)");
   const deleteAt = route.indexOf('rpc("delete_own_account")');
-  assert.ok(preflightAt > 0 && removeAt > preflightAt, "preflight before removal");
-  assert.ok(deleteAt > removeAt, "deletion RPC after verified removal");
-  assert.match(route, /remainingStorageObjects\(/, "removal verified by re-list");
+  assert.ok(preflightAt > 0 && orchestrateAt > preflightAt, "preflight before removal");
+  assert.ok(removeAt > orchestrateAt && deleteAt > removeAt, "deletion RPC after verified removal");
+  // Removal verification (re-list) lives in the orchestrator now.
+  const accountData = readFileSync(new URL("./account-data.ts", import.meta.url), "utf8");
+  assert.match(accountData, /remainingStorageObjects\(targeted, relisted\.objects\)/,
+    "removal verified by re-list");
   assert.doesNotMatch(route, /missingMigration/, "error kinds replaced the boolean");
 });

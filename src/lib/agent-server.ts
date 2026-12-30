@@ -35,20 +35,27 @@ function toContents(transcript: AgentTranscriptEntry[]): Content[] {
   return contents;
 }
 
-export function geminiAgentModel(apiKey: string): AgentModel {
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 30_000 } });
-  return async ({ system, transcript }) => {
+export function geminiAgentModel(
+  apiKey: string,
+  attemptTimeoutMs: () => number = () => 30_000,
+): AgentModel {
+  return async ({ system, transcript, signal }) => {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { timeout: Math.min(30_000, attemptTimeoutMs()) },
+    });
     const response = await withModelFallback((model) => ai.models.generateContent({
       model,
       contents: toContents(transcript),
       config: {
+        abortSignal: signal,
         systemInstruction: system,
         tools: [{ functionDeclarations: AGENT_TOOLS.map((tool) => ({
           name: tool.name, description: tool.description,
           parameters: TOOL_PARAMETERS[tool.name] as never,
         })) }],
       },
-    }));
+    }), signal);
     const calls = (response.functionCalls ?? [])
       .filter((call) => call.name)
       .map((call) => ({ name: call.name as string, args: (call.args ?? {}) as Record<string, unknown> }));

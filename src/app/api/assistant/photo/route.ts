@@ -20,9 +20,14 @@ import {
   tokenComparison,
   VISION_EXTRACTION_INSTRUCTION,
 } from "@/lib/document-markdown";
+import {
+  API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
+  deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
+  readJsonBody, type RouteDeadline,
+} from "@/lib/api-reliability";
 
 export const runtime = "nodejs";
-export const maxDuration = 90;
+export const maxDuration = 120;
 
 /**
  * Photo input to the assistant, markdown-first.
@@ -88,7 +93,7 @@ function hasImageSignature(base64: string, mimeType: string): boolean {
 
 const SYSTEM_INSTRUCTION = "You are Colosseum’s study tutor. Help the student understand and practice academic ideas with clear, age-appropriate explanations. Break difficult topics into steps, ask guiding questions when useful, and encourage the student to do their own work. Be supportive and respectful. The student attached a photo; you are reading its markdown extraction, including any structured block (netlist, data table, Mermaid edges, coordinates). If the extraction looks ambiguous, say what is uncertain instead of inventing details. Do not claim to have seen course files, grades, or school records beyond this extraction. If unsure, say so.";
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
@@ -99,17 +104,16 @@ export async function POST(request: NextRequest) {
   if (requestBearerNeedsMfa(request, authData.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > MAX_IMAGE_BASE64_CHARS + 64 * 1024) {
-    return NextResponse.json({ error: "That photo is too large. Retake it or choose a smaller image." }, { status: 413 });
-  }
-
-  let raw: unknown;
-  try {
-    raw = await request.json();
-  } catch {
+  const read = await readJsonBody(request, API_BODY_CAPS.assistantPhoto);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(
+        bodyTooLargeBody("That photo is too large. Retake it or choose a smaller image.", read.maxBytes),
+        { status: 413 });
+    }
     return NextResponse.json({ error: "The photo wasn’t readable. Please try again." }, { status: 400 });
   }
+  const raw: unknown = read.value;
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "Attach one JPG, PNG or WebP photo and a short question." }, { status: 400 });
   const input = parsed.data;
@@ -131,10 +135,23 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const claim = generationIdempotencyGuard().claim(
+    "assistant-photo", authData.user.id, request.headers.get("idempotency-key"));
+  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
+    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  }
+  const settleClaim = (delivered: boolean) => {
+    if (claim.state === "claimed") claim.settle(delivered);
+  };
+  if (deadline.signal.aborted) {
+    settleClaim(false);
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
+  }
   const price = input.council ? 3 : 1;
   const charge = await consumeAiRequestUnits(supabase, "assistant", price);
-  if (charge.result === "unavailable") return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (charge.result === "limited") return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
+  if (charge.result === "unavailable") { settleClaim(false); return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { settleClaim(false); return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 }); }
   let creditsCharged = charge.charged;
   const refundDownTo = async (net: number) => {
     if (creditsCharged > net) {
@@ -145,19 +162,36 @@ export async function POST(request: NextRequest) {
   // --- Vision pass: photo -> canonical markdown (Gemini only). ---
   let extraction;
   try {
-    const ai = new GoogleGenAI({ apiKey: geminiApiKey, httpOptions: { timeout: VISION_TIMEOUT_MS } });
+    const ai = new GoogleGenAI({
+      apiKey: geminiApiKey,
+      httpOptions: { timeout: deadline.attemptTimeoutMs(VISION_TIMEOUT_MS) },
+    });
     const result = await withModelFallback((model) => ai.models.generateContent({
       model,
       contents: [
         VISION_EXTRACTION_INSTRUCTION,
         { inlineData: { data: input.image.data, mimeType: input.image.mimeType } },
       ],
-      config: { responseMimeType: "application/json", responseSchema: visionOutputSchema },
-    }));
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: visionOutputSchema,
+        abortSignal: deadline.signal,
+      },
+    }), deadline.signal);
     extraction = parseVisionExtraction(JSON.parse(result.text || "{}"));
     if (!extraction) throw Object.assign(new Error("Vision returned no usable markdown"), { status: 502 });
   } catch (error) {
+    settleClaim(false);
     await refundDownTo(0);
+    if (deadline.signal.aborted) {
+      const failure = deadlineFailureBody(
+        deadline,
+        creditsCharged === 0
+          ? "Your credit was refunded."
+          : `${creditsCharged} assistant credit${creditsCharged === 1 ? "" : "s"} could not be refunded.`,
+      );
+      return NextResponse.json({ ...failure.body, creditsCharged }, { status: failure.status });
+    }
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("assistant_photo.vision_failed", error, { route: "/api/assistant/photo", status });
     if (isProviderRateLimit(error)) {
@@ -203,6 +237,7 @@ export async function POST(request: NextRequest) {
 
   // --- Confidence gate: do not teach from an unreadable diagram. ---
   if (confidenceBand(extraction.confidence) === "unusable") {
+    settleClaim(true);
     await refundDownTo(1);
     return NextResponse.json(
       {
@@ -240,8 +275,20 @@ export async function POST(request: NextRequest) {
       messages,
       systemInstruction,
       precharged: charge,
+      signal: deadline.signal,
+      abortGateCredits: 1,
     });
+    if (outcome.kind === "aborted") {
+      settleClaim(true); // markdown was delivered; the 1-credit gate stands
+      const failure = deadlineFailureBody(
+        deadline, "The markdown from your photo is below, and the 1-credit gate stands.");
+      return NextResponse.json(
+        { ...failure.body, extraction: extractionPayload, creditsCharged: outcome.creditsCharged },
+        { status: failure.status, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     if (outcome.kind !== "ok") {
+      settleClaim(true);
       // runCouncil already refunded down to the gate on member failure;
       // limited/unavailable cannot happen with a pre-charge, but stay honest.
       void reportServerError("assistant_photo.council_failed", null, { route: "/api/assistant/photo", kind: outcome.kind });
@@ -264,6 +311,7 @@ export async function POST(request: NextRequest) {
         { status: 502, headers: { "Cache-Control": "private, no-store" } },
       );
     }
+    settleClaim(true);
     return NextResponse.json(
       { answer: outcome.result.answer, council: outcome.result.council, extraction: extractionPayload, creditsCharged: outcome.result.council.creditsCharged },
       { headers: { "Cache-Control": "private, no-store" } },
@@ -271,14 +319,26 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const answer = await askGeminiText(geminiApiKey, messages, systemInstruction);
+    const answer = await askGeminiText(
+      geminiApiKey, messages, systemInstruction, deadline.signal,
+      deadline.attemptTimeoutMs(25_000));
+    settleClaim(true);
     return NextResponse.json(
       { answer, extraction: extractionPayload, creditsCharged },
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
+    settleClaim(true); // markdown delivered; gate stands per existing pricing
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("assistant_photo.answer_failed", error, { route: "/api/assistant/photo", status });
+    if (deadline.signal.aborted) {
+      const failure = deadlineFailureBody(
+        deadline, "The markdown from your photo is below, and the 1 assistant credit stands.");
+      return NextResponse.json(
+        { ...failure.body, extraction: extractionPayload, creditsCharged },
+        { status: failure.status, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     // The markdown was delivered and is reusable, so the 1-credit gate
     // stands; no Groq fallback — markdown stays Gemini-only in single mode.
     if (isProviderRateLimit(error)) {
@@ -299,5 +359,14 @@ export async function POST(request: NextRequest) {
       },
       { status: 502, headers: { "Cache-Control": "private, no-store" } },
     );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.assistantPhoto);
+  try {
+    return await handlePost(request, deadline);
+  } finally {
+    deadline.dispose();
   }
 }

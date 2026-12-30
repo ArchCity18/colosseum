@@ -266,3 +266,124 @@ test("remaining storage objects are what the re-list still shows", () => {
     [ref("b1", "u/a.pdf")],
   );
 });
+
+/* Stage 3: deletion partial-failure retry semantics */
+
+import { runAccountDeletion, type StorageObjectRef } from "./account-data";
+
+function fakeStorage(initial: string[]) {
+  const present = new Set(initial);
+  const removeCalls: string[][] = [];
+  let failPaths = new Set<string>();
+  return {
+    present,
+    removeCalls,
+    failNext(paths: string[]) { failPaths = new Set(paths); },
+    listAll: async () => ({
+      ok: true as const,
+      objects: [...present].map((path): StorageObjectRef => ({
+        bucket: TEXTBOOK_BUCKET, path, sizeBytes: 1, createdAt: null, updatedAt: null,
+      })),
+    }),
+    removeBatch: async (_bucket: string, paths: string[]) => {
+      removeCalls.push([...paths]);
+      if (paths.some((path) => failPaths.has(path))) {
+        failPaths = new Set();
+        return { removed: 0, failed: true };
+      }
+      let removed = 0;
+      for (const path of paths) if (present.delete(path)) removed += 1;
+      return { removed, failed: false };
+    },
+  };
+}
+
+test("deletion: partial storage failure keeps the account, retry targets only what remains", async () => {
+  const storage = fakeStorage(["u/a.pdf", "u/b.pdf"]);
+  let deleteCalls = 0;
+  const deps = {
+    listAll: storage.listAll,
+    removeBatch: storage.removeBatch,
+    batchSize: 1,
+    deleteAccount: async () => {
+      deleteCalls += 1;
+      return { ok: true as const, summary: [{ deleted: true, already_deleted: false }] };
+    },
+  };
+  storage.failNext(["u/b.pdf"]);
+  const first = await runAccountDeletion(deps);
+  assert.equal(first.kind, "storage_remove_failed");
+  if (first.kind === "storage_remove_failed") {
+    assert.equal(first.storageRemaining, 1);
+  }
+  assert.equal(deleteCalls, 0); // RPC never called while files remain
+
+  const retry = await runAccountDeletion(deps);
+  assert.equal(retry.kind, "deleted");
+  assert.equal(deleteCalls, 1);
+  // Retry only re-targeted the remaining file, not the removed one.
+  assert.deepEqual(storage.removeCalls.at(-1), ["u/b.pdf"]);
+});
+
+test("deletion: DB failure after files are gone retries straight to the RPC", async () => {
+  const storage = fakeStorage(["u/a.pdf"]);
+  let attempts = 0;
+  const deps = {
+    listAll: storage.listAll,
+    removeBatch: storage.removeBatch,
+    deleteAccount: async () => {
+      attempts += 1;
+      return attempts === 1
+        ? { ok: false as const, kind: "failed" as const }
+        : { ok: true as const, summary: [{ deleted: true, already_deleted: false }] };
+    },
+  };
+  const first = await runAccountDeletion(deps);
+  assert.equal(first.kind, "delete_failed");
+  const retry = await runAccountDeletion(deps);
+  assert.equal(retry.kind, "deleted");
+  if (retry.kind === "deleted") assert.equal(retry.storageRemoved, 0);
+});
+
+test("deletion: lost success response retries into already_deleted", async () => {
+  const storage = fakeStorage([]);
+  const outcome = await runAccountDeletion({
+    listAll: storage.listAll,
+    removeBatch: storage.removeBatch,
+    deleteAccount: async () => ({
+      ok: true as const,
+      summary: [{ deleted: true, already_deleted: true }],
+    }),
+  });
+  assert.equal(outcome.kind, "deleted");
+  if (outcome.kind === "deleted") assert.equal(outcome.alreadyDeleted, true);
+});
+
+test("deletion: listing failure removes nothing and never calls the RPC", async () => {
+  let removeCalls = 0;
+  let deleteCalls = 0;
+  const outcome = await runAccountDeletion({
+    listAll: async () => ({ ok: false as const, kind: "failed" as const }),
+    removeBatch: async () => { removeCalls += 1; return { removed: 0, failed: false }; },
+    deleteAccount: async () => { deleteCalls += 1; return { ok: true as const, summary: [] }; },
+  });
+  assert.equal(outcome.kind, "list_failed");
+  assert.equal(removeCalls, 0);
+  assert.equal(deleteCalls, 0);
+});
+
+test("deletion: unverifiable removal (re-list fails) keeps the account", async () => {
+  const storage = fakeStorage(["u/a.pdf"]);
+  let lists = 0;
+  let deleteCalls = 0;
+  const outcome = await runAccountDeletion({
+    listAll: async () => {
+      lists += 1;
+      return lists === 1 ? storage.listAll() : { ok: false as const, kind: "failed" as const };
+    },
+    removeBatch: storage.removeBatch,
+    deleteAccount: async () => { deleteCalls += 1; return { ok: true as const, summary: [] }; },
+  });
+  assert.equal(outcome.kind, "storage_verify_failed");
+  assert.equal(deleteCalls, 0);
+});
