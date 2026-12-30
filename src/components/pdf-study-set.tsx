@@ -263,7 +263,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previe
     const createdAt = new Date().toISOString();
     if (batchOutput === "textbook") {
       const md = await markdownForGeneration(storedPath);
-      const response = await fetch("/api/textbook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: storedPath, programme: programme ?? undefined, ...md }) });
+      const response = await fetch("/api/textbook", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ storagePath: storedPath, programme: programme ?? undefined, ...md }) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "The textbook chapter couldn’t be created.");
       const generatedChapter = result as GeneratedTextbook;
@@ -273,7 +273,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previe
       return "textbook";
     }
     const md = await markdownForGeneration(storedPath);
-    const response = await fetch("/api/study-set", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storagePath: storedPath, quizFormat, programme: programme ?? undefined, ...md }) });
+    const response = await fetch("/api/study-set", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ storagePath: storedPath, quizFormat, programme: programme ?? undefined, ...md }) });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
     const set = result as GeneratedSet;
@@ -327,7 +327,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previe
         const md = await markdownForGeneration(stored.path);
         const response = await fetch("/api/textbook", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
           body: JSON.stringify({ storagePath: stored.path, programme: programme ?? undefined, ...md }),
         });
         const result = await response.json();
@@ -338,7 +338,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previe
       const md = await markdownForGeneration(stored.path);
       const response = await fetch("/api/study-set", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({ storagePath: stored.path, quizFormat, programme: programme ?? undefined, ...md }),
       });
       const result = await response.json();

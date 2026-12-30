@@ -9,6 +9,11 @@ import { agentEnabled, parseAgentSnapshot, runAgentHarness } from "@/lib/agent";
 import { parseAgentMemory } from "@/lib/agent-memory";
 import { geminiAgentModel } from "@/lib/agent-server";
 import { accountCreditLimitBody } from "@/lib/ai-credits";
+import {
+  API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
+  deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
+  readJsonBody, type RouteDeadline,
+} from "@/lib/api-reliability";
 
 export const runtime = "nodejs";
 
@@ -29,7 +34,7 @@ const requestSchema = z.object({
   memory: z.unknown().optional(),
 });
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
@@ -47,17 +52,19 @@ export async function POST(request: NextRequest) {
   if (requestBearerNeedsMfa(request, data.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 640 * 1024) {
-    return NextResponse.json({ error: "That workspace snapshot is too large for one agent run." }, { status: 413 });
-  }
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "Eddy is not configured yet." }, { status: 503 });
 
-  let raw: unknown;
-  try { raw = await request.json(); } catch {
+  const read = await readJsonBody(request, API_BODY_CAPS.agent);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(
+        bodyTooLargeBody("That workspace snapshot is too large for one agent run.", read.maxBytes),
+        { status: 413 });
+    }
     return NextResponse.json({ error: "The request wasn’t readable. Please try again." }, { status: 400 });
   }
+  const raw: unknown = read.value;
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "Send a goal, a credit budget, and your workspace snapshot." }, { status: 400 });
 
@@ -81,21 +88,39 @@ export async function POST(request: NextRequest) {
     }, { headers: { "Cache-Control": "private, no-store" } });
   }
 
+  // Duplicate submission guard (in-memory, single instance): a
+  // retry reusing the same Idempotency-Key never charges twice.
+  const claim = generationIdempotencyGuard().claim(
+    "agent", data.user.id, request.headers.get("idempotency-key"));
+  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
+    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  }
+  const settleClaim = (delivered: boolean) => {
+    if (claim.state === "claimed") claim.settle(delivered);
+  };
+  if (deadline.signal.aborted) {
+    settleClaim(false);
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
+  }
   const charge = await consumeAiRequestUnits(supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits);
   if (charge.result === "limited") {
+    settleClaim(false);
     return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
   }
   if (charge.result === "unavailable") {
+    settleClaim(false);
     return NextResponse.json({ error: "Eddy is temporarily unavailable. Please try again shortly." }, { status: 503 });
   }
 
   try {
     const outcome = await runAgentHarness({
-      model: geminiAgentModel(apiKey),
+      model: geminiAgentModel(apiKey, () => deadline.attemptTimeoutMs(30_000)),
       snapshot,
       memory: usableMemory,
       goal: parsed.data.goal,
       budgetAssistantCredits: parsed.data.budgetAssistantCredits,
+      signal: deadline.signal,
     });
     if ((outcome.status === "failed" || outcome.status === "escalated") && outcome.toolSuccesses === 0) {
       const refunded = await refundAiRequestUnits(
@@ -108,12 +133,27 @@ export async function POST(request: NextRequest) {
       proposals: outcome.proposals.length,
       proposedDocument: outcome.credits.proposedDocument,
     });
+    settleClaim(outcome.status !== "failed" && outcome.status !== "escalated");
     return NextResponse.json(outcome, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    settleClaim(false);
     await refundAiRequestUnits(supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits, charge.reservationId);
     void reportServerError("agent.failed", error, { route: "/api/agent" });
+    if (deadline.signal.aborted) {
+      const failure = deadlineFailureBody(deadline, "The base charge was refunded.");
+      return NextResponse.json(failure.body, { status: failure.status });
+    }
     return NextResponse.json(
       { error: "Eddy couldn’t run, so the base charge was refunded. Please try again in a moment." },
       { status: 502 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.agent);
+  try {
+    return await handlePost(request, deadline);
+  } finally {
+    deadline.dispose();
   }
 }

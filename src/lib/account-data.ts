@@ -274,3 +274,86 @@ export function remainingStorageObjects(
     (object) => present.has(`${object.bucket}\n${object.path}`),
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* Deletion orchestration (idempotent partial-failure semantics)       */
+/* ------------------------------------------------------------------ */
+
+export type DeletionListResult =
+  | { ok: true; objects: StorageObjectRef[] }
+  | { ok: false; kind: AccountRpcErrorKind | "failed" };
+
+export type DeletionDeps = {
+  /** Enumerate every targeted file, fail-closed. Called before and after removal. */
+  listAll: () => Promise<DeletionListResult>;
+  /** Remove one batch in one bucket. `removed` is what the API confirmed. */
+  removeBatch: (bucket: string, paths: string[]) => Promise<{ removed: number; failed: boolean }>;
+  /** The delete_own_account RPC (itself idempotent: already_deleted). */
+  deleteAccount: () => Promise<
+    | { ok: true; summary: unknown }
+    | { ok: false; kind: AccountRpcErrorKind }
+  >;
+  batchSize?: number;
+};
+
+export type DeletionOutcome =
+  | { kind: "deleted"; storageRemoved: number; summary: unknown; alreadyDeleted: boolean }
+  | { kind: "list_failed"; listKind: AccountRpcErrorKind | "failed"; storageRemoved: 0 }
+  | { kind: "storage_verify_failed"; storageRemoved: number }
+  | { kind: "storage_remove_failed"; storageRemoved: number; storageRemaining: number }
+  | { kind: "delete_failed"; deleteKind: AccountRpcErrorKind; storageRemoved: number };
+
+/**
+ * Storage-then-database deletion with retry-safe partial failure:
+ *
+ * 1. List fail-closed. If enumeration fails, nothing is removed.
+ * 2. Attempt every removal batch even if one fails (progress is
+ *    kept; a retry only re-targets what the re-list still shows).
+ * 3. Verify by re-listing — removal responses alone do not prove a
+ *    file is gone. If anything targeted remains, or verification
+ *    itself fails, the account RPC is NOT called.
+ * 4. Only then delete the account. If the RPC fails after files are
+ *    gone, a retry lists zero files and calls the RPC again; if the
+ *    RPC succeeded but the response was lost, the retry reaches the
+ *    same RPC and gets its idempotent already_deleted summary.
+ *
+ * Every outcome except "deleted" is safe to retry as-is.
+ */
+export async function runAccountDeletion(deps: DeletionDeps): Promise<DeletionOutcome> {
+  const listed = await deps.listAll();
+  if (!listed.ok) return { kind: "list_failed", listKind: listed.kind, storageRemoved: 0 };
+
+  const targeted = normalizeStorageObjects(listed.objects);
+  const byBucket = new Map<string, string[]>();
+  for (const object of targeted) {
+    const paths = byBucket.get(object.bucket) ?? [];
+    paths.push(object.path);
+    byBucket.set(object.bucket, paths);
+  }
+
+  let storageRemoved = 0;
+  for (const [bucket, paths] of byBucket) {
+    for (const batch of chunk(paths, deps.batchSize ?? 100)) {
+      const result = await deps.removeBatch(bucket, batch);
+      if (!result.failed) storageRemoved += result.removed;
+    }
+  }
+
+  const relisted = await deps.listAll();
+  if (!relisted.ok) return { kind: "storage_verify_failed", storageRemoved };
+  const remaining = remainingStorageObjects(targeted, relisted.objects);
+  if (remaining.length > 0) {
+    return { kind: "storage_remove_failed", storageRemoved, storageRemaining: remaining.length };
+  }
+
+  const deleted = await deps.deleteAccount();
+  if (!deleted.ok) {
+    return { kind: "delete_failed", deleteKind: deleted.kind, storageRemoved };
+  }
+  return {
+    kind: "deleted",
+    storageRemoved,
+    summary: deleted.summary,
+    alreadyDeleted: parseDeleteSummary(deleted.summary).alreadyDeleted,
+  };
+}

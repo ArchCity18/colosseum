@@ -4,6 +4,9 @@ import { createClient } from "@/lib/supabase/server";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError } from "@/lib/observability";
 import type { LocalResult } from "@/lib/local-workspace";
+import {
+  API_BODY_CAPS, bodyTooLargeBody, readJsonBody,
+} from "@/lib/api-reliability";
 
 const recordSchema = z.object({
   id: z.string().min(1).max(120),
@@ -20,7 +23,6 @@ const recordSchema = z.object({
 
 const payloadSchema = z.object({ records: z.array(recordSchema).max(500) });
 const deleteSchema = z.object({ ids: z.array(z.string().min(1).max(120)).min(1).max(500) });
-const MAX_BODY_BYTES = 512 * 1024;
 
 async function getUser(request: NextRequest) {
   const supabase = await createClient(request);
@@ -31,10 +33,6 @@ async function getUser(request: NextRequest) {
     return { error: NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 }) };
   }
   return { supabase, user };
-}
-
-function bodyTooLarge(request: NextRequest) {
-  return Number(request.headers.get("content-length") || 0) > MAX_BODY_BYTES;
 }
 
 export async function GET(request: NextRequest) {
@@ -81,15 +79,19 @@ export async function POST(request: NextRequest) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
   }
-  if (bodyTooLarge(request)) {
-    return NextResponse.json({ error: "That set of records is too large to save at once." }, { status: 413 });
-  }
   const auth = await getUser(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try { body = await request.json(); }
-  catch { return NextResponse.json({ error: "Could not read academic records." }, { status: 400 }); }
+  const read = await readJsonBody(request, API_BODY_CAPS.academicRecords);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(
+        bodyTooLargeBody("That set of records is too large to save at once.", read.maxBytes),
+        { status: 413 });
+    }
+    return NextResponse.json({ error: "Could not read academic records." }, { status: 400 });
+  }
+  const body: unknown = read.value;
   const parsed = payloadSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Check the result values and try saving again." }, { status: 400 });
 
@@ -115,14 +117,18 @@ export async function DELETE(request: NextRequest) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request could not be verified." }, { status: 403 });
   }
-  if (bodyTooLarge(request)) {
-    return NextResponse.json({ error: "That deletion request is too large." }, { status: 413 });
-  }
   const auth = await getUser(request);
   if ("error" in auth) return auth.error;
-  let body: unknown;
-  try { body = await request.json(); }
-  catch { return NextResponse.json({ error: "Could not read the deletion request." }, { status: 400 }); }
+  const read = await readJsonBody(request, API_BODY_CAPS.academicRecords);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(
+        bodyTooLargeBody("That deletion request is too large.", read.maxBytes),
+        { status: 413 });
+    }
+    return NextResponse.json({ error: "Could not read the deletion request." }, { status: 400 });
+  }
+  const body: unknown = read.value;
   const parsed = deleteSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Select valid account records to remove." }, { status: 400 });
   const { data: deleted, error } = await auth.supabase.from("academic_courses")

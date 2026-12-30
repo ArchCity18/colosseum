@@ -300,7 +300,7 @@ export function StudyAssistant({
     try {
       const response = await fetch("/api/assistant", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({ messages: next.slice(-12).map(({ role, content }) => ({ role, content })), programme: programme ?? undefined, council: councilOn, studyMode }),
       });
       const result = await response.json();
@@ -339,7 +339,7 @@ export function StudyAssistant({
     try {
       const response = await fetch("/api/assistant/photo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           image: { data: photo.base64, mimeType: photo.mimeType, width: photo.width, height: photo.height },
           question: asked,

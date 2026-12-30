@@ -56,4 +56,22 @@ describe("groq fallback", () => {
       (error: unknown) => (error as { status?: number }).status === 429
     );
   });
+
+  test("askGroq propagates the route abort signal to fetch", async () => {
+    const controller = new AbortController();
+    let fetchSignal: AbortSignal | undefined;
+    const pending = askGroq({
+      apiKey: "test-key",
+      messages: [{ role: "user", content: "Hi" }],
+      systemInstruction: "Be a tutor.",
+      signal: controller.signal,
+      fetchImpl: (_url, init) => new Promise<Response>((_resolve, reject) => {
+        fetchSignal = init?.signal ?? undefined;
+        fetchSignal?.addEventListener("abort", () => reject(fetchSignal?.reason), { once: true });
+      }),
+    });
+    controller.abort();
+    await assert.rejects(pending);
+    assert.equal(fetchSignal?.aborted, true);
+  });
 });

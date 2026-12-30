@@ -25,7 +25,10 @@ export function isModelFallbackError(error: unknown): boolean {
   return status === 404 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
 }
 
-export async function withModelFallback<T>(run: (model: string) => Promise<T>): Promise<T> {
+export async function withModelFallback<T>(
+  run: (model: string) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   const models = geminiModelChain();
   let lastError: unknown;
   for (const [index, model] of models.entries()) {
@@ -34,7 +37,10 @@ export async function withModelFallback<T>(run: (model: string) => Promise<T>): 
     } catch (error) {
       lastError = error;
       const hasNext = index < models.length - 1;
-      if (!hasNext || !isModelFallbackError(error)) throw error;
+      // Never start a fallback attempt after the route deadline or a
+      // client disconnect: that would spend provider quota on work
+      // nobody will receive.
+      if (!hasNext || signal?.aborted || !isModelFallbackError(error)) throw error;
       console.error("Gemini model failed; retrying with fallback model", {
         model,
         status: geminiErrorStatus(error),

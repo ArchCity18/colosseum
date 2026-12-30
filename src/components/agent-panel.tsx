@@ -101,7 +101,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
     try {
       const ws = readWorkspace();
       const response = await fetch("/api/agent", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           goal: runGoal.trim(),
           budgetAssistantCredits: budget,
@@ -170,7 +170,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           ? { markdown: meta.markdown.markdown, markdownConfidence: meta.markdown.confidence } : {};
         const endpoint = proposal.kind === "generate-study-set" ? "/api/study-set" : "/api/textbook";
         const response = await fetch(endpoint, {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
           body: JSON.stringify({ storagePath: proposal.documentPath, programme: programme ?? undefined, ...md }),
         });
         const body = await response.json().catch(() => ({}));
@@ -194,7 +194,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       } else if (proposal.kind === "council-explain") {
         // Topic text only — document markdown never goes to council models here.
         const response = await fetch("/api/assistant", {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
           body: JSON.stringify({
             messages: [{ role: "user", content: `Explain ${proposal.topic} for exam revision, with one worked example and one common mistake.` }],
             programme: programme ?? undefined, council: true,

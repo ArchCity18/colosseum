@@ -19,8 +19,10 @@ export async function askGeminiText(
   apiKey: string,
   messages: AssistantMessage[],
   systemInstruction: string,
+  signal?: AbortSignal,
+  timeoutMs: number = GEMINI_TIMEOUT_MS,
 ): Promise<string> {
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TIMEOUT_MS } });
+  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
   const interaction = await withModelFallback((model) => ai.interactions.create({
     model,
     store: false,
@@ -29,7 +31,7 @@ export async function askGeminiText(
       type: message.role === "user" ? "user_input" as const : "model_output" as const,
       content: [{ type: "text" as const, text: message.content }],
     })),
-  }, { timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 }));
+  }, { timeout: timeoutMs, maxRetries: 0, signal }), signal);
   const answer = interaction.output_text?.trim();
   if (!answer) throw Object.assign(new Error("Gemini returned an empty answer"), { status: 502 });
   return answer;
@@ -53,12 +55,16 @@ export async function runAssistantCouncil(input: {
    * delegate to the real charger.
    */
   precharged?: AiUnitsResult;
+  signal?: AbortSignal;
+  abortGateCredits?: number;
 }): Promise<CouncilOutcome> {
-  const { supabase, geminiApiKey: apiKey, groqApiKey, messages, systemInstruction } = input;
+  const { supabase, geminiApiKey: apiKey, groqApiKey, messages, systemInstruction, signal } = input;
   return runCouncil({
-    askGemini: () => askGeminiText(apiKey, messages, systemInstruction),
-    askGptOss: () => askGroq({ apiKey: groqApiKey, messages, systemInstruction }),
-    askQwen: () => askGroq({ apiKey: groqApiKey, messages, systemInstruction, model: judgeModel() }),
+    signal,
+    abortGateCredits: input.abortGateCredits,
+    askGemini: () => askGeminiText(apiKey, messages, systemInstruction, signal),
+    askGptOss: () => askGroq({ apiKey: groqApiKey, messages, systemInstruction, signal }),
+    askQwen: () => askGroq({ apiKey: groqApiKey, messages, systemInstruction, model: judgeModel(), signal }),
     // Qwen is always the judge; Gemini/GPT-OSS only judge if Qwen fails.
     judges: [
       {
@@ -70,6 +76,7 @@ export async function runAssistantCouncil(input: {
           systemInstruction: "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
           model: judgeModel(),
           maxCompletionTokens: 4000,
+          signal,
         }),
       },
       {
@@ -79,6 +86,7 @@ export async function runAssistantCouncil(input: {
           apiKey,
           [{ role: "user", content: prompt }],
           "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
+          signal,
         ),
       },
       {
@@ -89,6 +97,7 @@ export async function runAssistantCouncil(input: {
           messages: [{ role: "user", content: prompt }],
           systemInstruction: "You are a careful judge comparing study-assistant answers. Return only the requested JSON.",
           maxCompletionTokens: 4000,
+          signal,
         }),
       },
     ],

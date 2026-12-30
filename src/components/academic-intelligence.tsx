@@ -235,7 +235,7 @@ export function AcademicIntelligence({ results, settings, onChange, onCreateTask
       if (pastedText.trim()) form.set("text", pastedText.trim());
       form.set("defaultTerm", settings.currentSemester);
       form.set("scaleMax", String(settings.scaleMax));
-      const response = await fetch("/api/academic-extract", { method: "POST", body: form });
+      const response = await fetch("/api/academic-extract", { method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() }, body: form });
       const payload = await response.json();
       if (!response.ok) throw new Error(String(payload.error || "Could not read those results."));
       setExtracted(Array.isArray(payload.rows) ? payload.rows : []);

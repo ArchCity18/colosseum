@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { consumeAiRequest } from "@/lib/ai-rate-limit";
+import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError } from "@/lib/observability";
 import { isModelFallbackError } from "@/lib/gemini";
@@ -10,6 +10,11 @@ import { assistantCodeInstruction, isProgrammeId, type ProgrammeSelection } from
 import { askGeminiText, runAssistantCouncil } from "@/lib/assistant-server";
 import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
 import { assistantModeInstruction, parseAssistantStudyMode, type AssistantStudyMode } from "@/lib/learning";
+import {
+  API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
+  deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
+  readJsonBody, type RouteDeadline,
+} from "@/lib/api-reliability";
 
 export const runtime = "nodejs";
 const SYSTEM_INSTRUCTION = "You are Colosseum’s study tutor. Help the student understand and practice academic ideas with clear, age-appropriate explanations. Break difficult topics into steps, ask guiding questions when useful, and encourage the student to do their own work. Be supportive and respectful. Do not claim to have seen course files, grades, or school records unless they are included in the current conversation. If unsure, say so.";
@@ -38,7 +43,7 @@ function systemInstructionFor(programme: ProgrammeSelection | null, studyMode: A
   return parts.join(" ");
 }
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
@@ -55,19 +60,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
 
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 64 * 1024) return NextResponse.json({ error: "That conversation is too large. Start a shorter chat." }, { status: 413 });
-
   const apiKey = process.env.GEMINI_API_KEY;
   const groqApiKey = process.env.GROQ_API_KEY;
   if (!apiKey && !groqApiKey) return NextResponse.json({ error: "The study assistant is not configured yet." }, { status: 503 });
 
-  let raw: unknown;
-  try {
-    raw = await request.json();
-  } catch {
+  const read = await readJsonBody(request, API_BODY_CAPS.assistant);
+  if (!read.ok) {
+    if (read.kind === "too_large") {
+      return NextResponse.json(
+        bodyTooLargeBody("That conversation is too large. Start a shorter chat.", read.maxBytes),
+        { status: 413 });
+    }
     return NextResponse.json({ error: "The message wasn’t readable. Please try again." }, { status: 400 });
   }
+  const raw: unknown = read.value;
 
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "Send up to 12 short messages, each under 3,000 characters." }, { status: 400 });
@@ -79,6 +85,20 @@ export async function POST(request: NextRequest) {
   const systemInstruction = systemInstructionFor(programme, parseAssistantStudyMode(parsed.data.studyMode));
   if (messages.at(-1)?.role !== "user" || messages.filter((item) => item.role === "user").length < messages.filter((item) => item.role === "model").length || messages.reduce((sum, item) => sum + item.content.length, 0) > 12000) {
     return NextResponse.json({ error: "Please send a new question with a shorter conversation." }, { status: 400 });
+  }
+
+  const claim = generationIdempotencyGuard().claim(
+    "assistant", data.user.id, request.headers.get("idempotency-key"));
+  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
+    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  }
+  const settleClaim = (delivered: boolean) => {
+    if (claim.state === "claimed") claim.settle(delivered);
+  };
+  if (deadline.signal.aborted) {
+    settleClaim(false);
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
   }
 
   if (parsed.data.council) {
@@ -96,14 +116,28 @@ export async function POST(request: NextRequest) {
       groqApiKey,
       messages,
       systemInstruction,
+      signal: deadline.signal,
     });
+    if (outcome.kind === "aborted") {
+      settleClaim(false);
+      const failure = deadlineFailureBody(
+        deadline,
+        outcome.creditsCharged === 0
+          ? "Your credits were refunded."
+          : `${outcome.creditsCharged} assistant credit${outcome.creditsCharged === 1 ? "" : "s"} could not be refunded.`,
+      );
+      return NextResponse.json(failure.body, { status: failure.status });
+    }
     if (outcome.kind === "limited") {
+      settleClaim(false);
       return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
     }
     if (outcome.kind === "unavailable") {
+      settleClaim(false);
       return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
     }
     if (outcome.kind === "all-members-failed") {
+      settleClaim(false);
       void reportServerError("assistant.council_failed", null, { route: "/api/assistant", errors: outcome.errors.length });
       if (outcome.providerRateLimited) {
         // Council refunds down to the 1-credit gate when every member fails.
@@ -113,30 +147,50 @@ export async function POST(request: NextRequest) {
       }
       return NextResponse.json({ error: "The AI Council couldn’t reply right now. Please try again in a moment, or turn AI Council off." }, { status: 502 });
     }
+    settleClaim(true);
     return NextResponse.json(outcome.result, { headers: { "Cache-Control": "private, no-store" } });
   }
 
-  const limit = await consumeAiRequest(supabase, "assistant");
-  if (limit === "unavailable") return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
-  if (limit === "limited") return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
+  // Charge as a 1-credit reservation so an abort/timeout before an
+  // answer is delivered can be refunded; provider failures keep the
+  // existing pricing (the credit stands, disclosed below).
+  const charge = await consumeAiRequestUnits(supabase, "assistant", 1);
+  if (charge.result === "unavailable") { settleClaim(false); return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { settleClaim(false); return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 }); }
 
   try {
     if (!apiKey) throw Object.assign(new Error("Gemini is not configured"), { status: 503 });
-    const answer = await askGeminiText(apiKey, messages, systemInstruction);
+    const answer = await askGeminiText(
+      apiKey, messages, systemInstruction, deadline.signal,
+      deadline.attemptTimeoutMs(25_000));
+    settleClaim(true);
     return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     // Invisible provider switch: Gemini quota/availability failures retry on
     // Groq's free tier when a key is configured. Students see one assistant.
-    if (groqApiKey && isModelFallbackError(error)) {
+    if (groqApiKey && !deadline.signal.aborted && isModelFallbackError(error)) {
       try {
-        const answer = await askGroq({ apiKey: groqApiKey, messages, systemInstruction });
+        const answer = await askGroq({
+          apiKey: groqApiKey, messages, systemInstruction,
+          signal: deadline.signal, timeoutMs: deadline.attemptTimeoutMs(30_000),
+        });
+        settleClaim(true);
         return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
       } catch (groqError) {
         void reportServerError("assistant.groq_fallback_failed", groqError, { route: "/api/assistant" });
       }
     }
+    settleClaim(false);
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("assistant.failed", error, { route: "/api/assistant", status });
+    if (deadline.signal.aborted) {
+      const refunded = await refundAiRequestUnits(supabase, "assistant", 1, charge.reservationId);
+      const failure = deadlineFailureBody(
+        deadline,
+        refunded > 0 ? "Your credit was refunded." : "The 1 assistant credit for this attempt was used.",
+      );
+      return NextResponse.json(failure.body, { status: failure.status });
+    }
     if (status === 429) {
       // Single questions consume 1 credit up front with no refund path.
       return NextResponse.json(
@@ -156,5 +210,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "That took longer than expected. Please try again." }, { status: 504 });
     }
     return NextResponse.json({ error: "The study assistant couldn’t reply right now. Please try again in a moment." }, { status: 502 });
+  }
+}
+
+export const maxDuration = 90;
+
+export async function POST(request: NextRequest) {
+  const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.assistant);
+  try {
+    return await handlePost(request, deadline);
+  } finally {
+    deadline.dispose();
   }
 }
