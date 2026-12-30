@@ -209,3 +209,68 @@ export function buildAccountExport(input: AccountExportInput) {
 }
 
 export type AccountExport = ReturnType<typeof buildAccountExport>;
+
+/**
+ * How an account RPC failure should be reported. The distinctions
+ * matter for deletion ordering: a missing function means migration
+ * 0026 has not run (refuse before removing anything), an MFA failure
+ * means the session must step up to aal2, and the sole-platform-owner
+ * refusal needs ownership transferred first. Everything else is a
+ * retryable failure. Message matching is deliberately narrow so an
+ * unrelated error mentioning a function name is not misread as a
+ * missing migration.
+ */
+export type AccountRpcErrorKind =
+  | "missing_migration"
+  | "mfa_required"
+  | "sole_platform_owner"
+  | "failed";
+
+export function classifyAccountRpcError(
+  error: { code?: string; message?: string } | null | undefined,
+): AccountRpcErrorKind {
+  if (!error) return "failed";
+  const message = error.message ?? "";
+  if (/transfer platform ownership/i.test(message)) return "sole_platform_owner";
+  if (/mfa verification required/i.test(message)) return "mfa_required";
+  if (
+    error.code === "PGRST202"
+    || error.code === "42883"
+    || /could not find the function|function .* does not exist|schema cache/i.test(message)
+  ) {
+    return "missing_migration";
+  }
+  return "failed";
+}
+
+/** Normalise the delete_own_account summary (idempotent retry shape). */
+export function parseDeleteSummary(data: unknown): {
+  deleted: boolean;
+  alreadyDeleted: boolean;
+} {
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { deleted?: unknown; already_deleted?: unknown }
+    | null
+    | undefined;
+  return {
+    deleted: row?.deleted === true,
+    alreadyDeleted: row?.already_deleted === true,
+  };
+}
+
+/**
+ * Targeted storage objects that a post-removal re-list still shows.
+ * Removal responses alone cannot prove deletion (a short batch may
+ * mean files were already gone), so the re-list is the evidence:
+ * an empty result means every targeted file is gone and deletion may
+ * proceed; anything returned is still present and must be retried.
+ */
+export function remainingStorageObjects(
+  targeted: StorageObjectRef[],
+  relisted: StorageObjectRef[],
+): StorageObjectRef[] {
+  const present = new Set(relisted.map((object) => `${object.bucket}\n${object.path}`));
+  return normalizeStorageObjects(targeted).filter(
+    (object) => present.has(`${object.bucket}\n${object.path}`),
+  );
+}

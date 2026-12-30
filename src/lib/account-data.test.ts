@@ -207,3 +207,62 @@ test("copy no longer claims deletion is email-only", () => {
     assert.match(copy, /Settings/, file);
   }
 });
+
+import {
+  classifyAccountRpcError,
+  parseDeleteSummary,
+  remainingStorageObjects,
+} from "./account-data";
+
+test("RPC error classification separates migration, MFA and sole owner", () => {
+  assert.equal(classifyAccountRpcError({ code: "PGRST202", message: "x" }), "missing_migration");
+  assert.equal(classifyAccountRpcError({ code: "42883", message: "x" }), "missing_migration");
+  assert.equal(
+    classifyAccountRpcError({ message: "Could not find the function public.account_deletion_preflight in the schema cache" }),
+    "missing_migration",
+  );
+  assert.equal(
+    classifyAccountRpcError({ code: "42501", message: "MFA verification required" }),
+    "mfa_required",
+  );
+  assert.equal(
+    classifyAccountRpcError({ code: "P0001", message: "Transfer platform ownership to another account before deleting yours" }),
+    "sole_platform_owner",
+  );
+  // An unrelated error merely naming a function is not a missing migration.
+  assert.equal(
+    classifyAccountRpcError({ code: "23505", message: "duplicate key in delete_own_account audit" }),
+    "failed",
+  );
+  assert.equal(classifyAccountRpcError(null), "failed");
+});
+
+test("delete summary parsing is idempotent-retry aware", () => {
+  assert.deepEqual(parseDeleteSummary({ deleted: true, already_deleted: false }),
+    { deleted: true, alreadyDeleted: false });
+  assert.deepEqual(parseDeleteSummary({ deleted: false, already_deleted: true }),
+    { deleted: false, alreadyDeleted: true });
+  assert.deepEqual(parseDeleteSummary(null), { deleted: false, alreadyDeleted: false });
+  assert.deepEqual(parseDeleteSummary([{ deleted: true }]),
+    { deleted: true, alreadyDeleted: false });
+});
+
+test("remaining storage objects are what the re-list still shows", () => {
+  const ref = (bucket: string, path: string) => ({
+    bucket, path, sizeBytes: 1, createdAt: null, updatedAt: null,
+  });
+  const targeted = [ref("b1", "u/a.pdf"), ref("b1", "u/b.pdf"), ref("b2", "g/u/c.pdf")];
+  assert.deepEqual(remainingStorageObjects(targeted, []), []);
+  assert.deepEqual(
+    remainingStorageObjects(targeted, [ref("b1", "u/b.pdf"), ref("b9", "other")]),
+    [ref("b1", "u/b.pdf")],
+  );
+  // Duplicates in the target list collapse; placeholders never count.
+  assert.deepEqual(
+    remainingStorageObjects(
+      [ref("b1", "u/a.pdf"), ref("b1", "u/a.pdf"), ref("b1", "u/.emptyFolderPlaceholder")],
+      [ref("b1", "u/a.pdf"), ref("b1", "u/.emptyFolderPlaceholder")],
+    ),
+    [ref("b1", "u/a.pdf")],
+  );
+});

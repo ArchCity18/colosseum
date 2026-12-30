@@ -186,3 +186,155 @@ test("client wiring: council and textbook charge atomically with refunds", () =>
   const assistant = read("../app/api/assistant/route.ts");
   assert.doesNotMatch(assistant, /reservationId[^)]*NextResponse|NextResponse[^;]*reservationId/);
 });
+
+const stage2 = readMigration("0026_stage2_security_hardening.sql");
+
+/** Latest body of each public function across all migrations, in order. */
+function latestFunctionBodies(): Map<string, { file: string; body: string }> {
+  const dir = new URL("../../supabase/migrations/", import.meta.url);
+  const files = readdirSync(dir).filter((name) => name.endsWith(".sql")).sort();
+  const latest = new Map<string, { file: string; body: string }>();
+  for (const file of files) {
+    const sql = readFileSync(new URL(file, dir), "utf8")
+      .replace(/--[^\n]*/g, ""); // comments may name dead tables historically
+    const pattern =
+      /create or replace function public\.(\w+)\(([^)]*)\)([\s\S]*?)\$\$([\s\S]*?)\$\$;/g;
+    for (const match of sql.matchAll(pattern)) {
+      const args = match[2].replace(/\s+/g, " ").trim();
+      latest.set(`${match[1]}(${args})`, { file, body: match[4] });
+    }
+  }
+  return latest;
+}
+
+test("0026 P0: no live function body references a table dropped in 0023", () => {
+  const latest = latestFunctionBodies();
+  assert.ok(latest.size >= 20, `parsed ${latest.size} functions; scan must cover the schema`);
+  for (const [signature, { file, body }] of latest) {
+    for (const table of DEAD_TABLES) {
+      assert.doesNotMatch(
+        body,
+        new RegExp(`\\bpublic\\.${table}\\b`),
+        `${signature} (latest in ${file}) references dropped public.${table}`,
+      );
+    }
+  }
+  const deletion = [...latest.entries()].find(([name]) => name.startsWith("delete_own_account"));
+  assert.match(deletion?.[1].file ?? "", /^0026/, "delete_own_account must be recreated in 0026");
+});
+
+const MFA_GATED_RPCS = [
+  "create_study_group", "create_group_invite", "join_study_group",
+  "revoke_group_invites", "set_group_member_role", "leave_study_group",
+  "remove_group_member", "unban_group_member",
+  "ensure_own_group_admin_membership", "admin_dashboard_stats",
+  "refund_ai_request_units", "list_own_storage_objects",
+  "account_deletion_preflight", "delete_own_account",
+];
+
+test("0026 P1: every definer group/admin/deletion RPC checks MFA before mutating", () => {
+  const latest = latestFunctionBodies();
+  for (const name of MFA_GATED_RPCS) {
+    const entry = [...latest.entries()].find(([signature]) =>
+      signature.startsWith(`${name}(`));
+    assert.ok(entry, `${name} must exist`);
+    assert.match(entry[1].file, /^0026/, `${name} latest body must be the 0026 one`);
+    const body = entry[1].body;
+    const mfaAt = body.indexOf("public.mfa_satisfied()");
+    assert.ok(mfaAt >= 0, `${name} must check mfa_satisfied()`);
+    const mutationAt = body.search(/\b(insert into|update public\.|delete from)\b/);
+    if (mutationAt >= 0) {
+      assert.ok(mfaAt < mutationAt, `${name} must check MFA before its first mutation`);
+    }
+    assert.match(body, /MFA verification required/, `${name} denial must be explicit`);
+  }
+  // RLS helpers must not leak membership/role to an aal1 session.
+  for (const helper of ["is_group_member", "group_role_for"]) {
+    const entry = [...latest.entries()].find(([s]) => s.startsWith(`${helper}(`));
+    assert.match(entry?.[1].body ?? "", /public\.mfa_satisfied\(\)/, helper);
+  }
+  // Trigger-only functions must NOT MFA-gate (signup has no JWT).
+  assert.doesNotMatch(stage2, /create or replace function public\.bootstrap_profile/);
+});
+
+test("0026: recreated RPCs pin search_path and revoke public/anon", () => {
+  const creations = stage2.match(/create or replace function public\.\w+\([^)]*\)/g) ?? [];
+  assert.ok(creations.length >= 18, `expected the full RPC set, got ${creations.length}`);
+  assert.doesNotMatch(stage2, /set search_path = (?!'')/, "every search_path pinned empty");
+  assert.doesNotMatch(stage2, /pg_temp/, "pg_temp must not appear in a definer path");
+  for (const name of [...MFA_GATED_RPCS, "mfa_satisfied", "is_group_member", "group_role_for"]) {
+    assert.match(
+      stage2,
+      new RegExp(`revoke all on function[\\s\\S]{0,2000}?public\\.${name}\\([^)]*\\)[\\s\\S]{0,2000}?from public, anon`),
+      `${name} must be revoked from public/anon`,
+    );
+  }
+});
+
+test("0026: grant reset closes dormant paths, restores only app paths", () => {
+  assert.match(stage2, /revoke all on table[\s\S]*?from public, anon, authenticated;/);
+  for (const table of [
+    "group_invites", "academic_institutions", "ai_request_windows",
+    "ai_credit_reservations", "group_bans",
+  ]) {
+    assert.doesNotMatch(
+      stage2,
+      new RegExp(`grant [^;]*on table public\\.${table}\\b`),
+      `${table} is RPC-only and must get no grant back`,
+    );
+  }
+  assert.match(stage2, /grant select \(id, display_name\) on table public\.profiles to authenticated;/);
+  assert.match(stage2, /grant select, insert on table public\.messages to authenticated;/);
+  assert.doesNotMatch(stage2, /grant [^;]*\bdelete\b[^;]*on table public\.workspace_sections/);
+  assert.doesNotMatch(stage2, /grant [^;]*\b(insert|update|delete)\b[^;]*on table public\.study_groups\b/);
+  assert.match(stage2, /alter default privileges in schema public\s+revoke all on tables from public, anon, authenticated;/);
+  assert.match(stage2, /alter default privileges in schema public\s+revoke execute on functions from public, anon, authenticated;/);
+  // Live-grant verification query for Archilles is part of the header.
+  assert.match(stage2, /information_schema\.role_table_grants/);
+  assert.match(stage2, /unexecuted against a real Supabase project/);
+});
+
+test("0026: last-admin INSERT, bans, created_at guards, sole owner", () => {
+  assert.match(stage2, /before insert or update or delete on public\.group_members/);
+  assert.match(stage2, /Only the group creator can become its first administrator/);
+  assert.match(stage2, /create table if not exists public\.group_bans/);
+  assert.match(stage2, /insert into public\.group_bans\(group_id, user_id, banned_by\)/);
+  assert.match(
+    stage2,
+    /from public\.group_bans[\s\S]*?raise exception 'You were removed from this group/,
+    "join must check the ban",
+  );
+  assert.match(stage2, /Voluntary leave: no ban row/);
+  assert.match(stage2, /new\.created_at := pg_catalog\.now\(\)/);
+  assert.match(stage2, /new\.joined_at := pg_catalog\.now\(\)/);
+  assert.match(stage2, /Transfer platform ownership to another account before deleting yours/);
+  assert.match(stage2, /'sole_platform_owner', v_sole_owner/);
+});
+
+test("stage2 harness: config, replay script, smoke tests and CI exist", () => {
+  const read = (path: string) =>
+    readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  assert.match(read("supabase/config.toml"), /project_id = "colosseum"/);
+  const script = read("scripts/db-replay.sh");
+  assert.match(script, /supabase db reset/);
+  assert.match(script, /stage2_security_smoke\.sql/);
+  const smoke = read("supabase/tests/stage2_security_smoke.sql");
+  assert.match(smoke, /delete_own_account\(\)/, "smoke must call the P0 RPC for real");
+  assert.match(smoke, /MFA verification required/);
+  assert.match(smoke, /rollback;/, "smoke must leave no test data");
+  const workflow = read("docs/ci/db-replay.yml"); // handover: integration cannot write .github/workflows/
+  assert.match(workflow, /scripts\/db-replay\.sh/);
+  assert.match(workflow, /permissions:\s+contents: read/);
+});
+
+test("account route: preflight precedes any storage removal", () => {
+  const route = readFileSync(
+    new URL("../app/api/account/route.ts", import.meta.url), "utf8");
+  const preflightAt = route.indexOf('rpc("account_deletion_preflight")');
+  const removeAt = route.indexOf(".remove(batch)");
+  const deleteAt = route.indexOf('rpc("delete_own_account")');
+  assert.ok(preflightAt > 0 && removeAt > preflightAt, "preflight before removal");
+  assert.ok(deleteAt > removeAt, "deletion RPC after verified removal");
+  assert.match(route, /remainingStorageObjects\(/, "removal verified by re-list");
+  assert.doesNotMatch(route, /missingMigration/, "error kinds replaced the boolean");
+});

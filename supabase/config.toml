@@ -1,0 +1,48 @@
+# Supabase local/CI configuration (Stage 2).
+#
+# Purpose: make migrations replayable from scratch so a migration that
+# breaks an earlier RPC body (the 0023/0020 dropped-table class) is
+# caught by `supabase db reset` + supabase/tests/stage2_security_smoke.sql
+# instead of in production. Production is still applied manually by
+# Archilles in the SQL editor; this file only describes the local stack
+# and must never contain production secrets or project refs.
+
+project_id = "colosseum"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[db.pooler]
+enabled = false
+
+[db.seed]
+enabled = false
+
+[realtime]
+enabled = true
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"
+additional_redirect_urls = ["http://127.0.0.1:3000/auth/callback"]
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[studio]
+enabled = false
