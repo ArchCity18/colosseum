@@ -419,31 +419,50 @@ a {
 }
 
 @media (max-width: 640px) {
-  /* Keep Sign in reachable on phones (it used to be hidden):
-     the brand wordmark steps aside, the mark stays. */
+  /* Wordmark, Sign in and the CTA all stay on phones (UI audit
+     2026-12-30 P1-2): the mark and CTA shrink, "Colosseum" does
+     not disappear. Verified 0 overflow at 320/360/390. */
   .welcome-nav {
-    gap: 10px;
+    width: calc(100% - 24px);
+    gap: 8px;
     height: 60px;
   }
+  .welcome-brand {
+    gap: 8px;
+    flex: none;
+  }
+  .welcome-brand-mark {
+    width: 32px;
+    height: 36px;
+  }
+  .welcome-brand-mark img {
+    width: 24px;
+  }
   .welcome-brand-name {
-    display: none;
+    display: inline;
+    font-size: 16px;
+    white-space: nowrap;
   }
   .welcome-nav-actions {
-    gap: 6px;
+    gap: 2px;
+    flex: none;
   }
   .welcome-nav-link {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-    padding: 0 8px;
+    padding: 0 6px;
+    font-size: 14px;
+    white-space: nowrap;
   }
   .welcome-nav .button-primary {
     min-height: 44px;
-    padding: 0 16px;
+    padding: 0 14px;
+    font-size: 14px;
     white-space: nowrap;
   }
   .welcome-hero {
-    padding-top: clamp(40px, 7vh, 64px);
+    padding-top: 36px;
     padding-bottom: 48px;
     gap: 40px;
   }
@@ -458,14 +477,14 @@ a {
     letter-spacing: 0.1em;
   }
   .welcome-lede {
-    font-size: 16.5px;
+    font-size: var(--text-lg);
     line-height: 1.6;
   }
   .welcome-actions {
     flex-direction: column;
     align-items: stretch;
     gap: 12px;
-    margin-top: 26px;
+    margin-top: 24px;
   }
   .welcome-primary,
   .welcome-secondary {
@@ -548,8 +567,14 @@ a {
 
 @media (max-width: 370px) {
   .welcome-nav .button-primary {
-    padding: 0 13px;
-    font-size: 13.5px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+  .welcome-brand-name {
+    font-size: 15px;
+  }
+  .welcome-nav-link {
+    padding: 0 4px;
   }
   .welcome-preview-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -614,7 +639,7 @@ a {
   width: 44px;
   height: 44px;
   right: 2px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .auth-mode-switch button,
 .auth-forgot-link,
@@ -651,7 +676,7 @@ a {
   }
   .auth-layout {
     margin-top: 12px;
-    border-radius: 18px;
+    border-radius: var(--radius-xl);
   }
   .auth-card-premium {
     padding: 24px 20px 20px;
@@ -663,12 +688,12 @@ a {
     font-size: 25px;
   }
   .auth-mode-switch {
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
     padding: 6px 14px;
   }
   .mfa-challenge-card {
     padding: 26px 20px;
-    border-radius: 18px;
+    border-radius: var(--radius-xl);
   }
   .mfa-challenge-form input,
   .mfa-setup form input {

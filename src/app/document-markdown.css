@@ -9,7 +9,7 @@
 .document-markdown-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .document-markdown-preview {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--ink);
   padding: 16px 18px;
@@ -25,7 +25,7 @@
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--ink);
   padding: 14px;
@@ -40,7 +40,7 @@
   gap: 12px;
   align-items: flex-start;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   padding: 10px 12px;
   margin-bottom: 8px;

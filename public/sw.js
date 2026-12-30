@@ -10,7 +10,7 @@
  */
 "use strict";
 
-const VERSION = "v3"; // bumped for the study-surfaces CSS pass so offline shells refresh
+const VERSION = "v4"; // bumped for the public light-theme / token CSS pass so offline shells refresh
 const SHELL_CACHE = "colosseum-shell-" + VERSION;
 const STATIC_CACHE = "colosseum-static-" + VERSION;
 const KNOWN_CACHES = [SHELL_CACHE, STATIC_CACHE];

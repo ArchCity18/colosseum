@@ -203,7 +203,7 @@ export default function WelcomePage() {
           </div>
           <div className="welcome-nav-actions">
             <Link className="welcome-nav-link" href="/login">Sign in</Link>
-            <Link className="button button-primary" href="/login?mode=signup">Create account</Link>
+            <Link className="button button-primary" href="/login?mode=signup">Start free</Link>
           </div>
         </nav>
       </header>
@@ -213,9 +213,8 @@ export default function WelcomePage() {
           <p className="welcome-eyebrow"><Sparkles size={14} /> COLOSSEUM 2.0 — THE STUDENT WORKSPACE</p>
           <h1>Study together.<br /><span>Keep your grades yours.</span></h1>
           <p className="welcome-lede">
-            Colosseum brings your classes, documents, study groups, flashcards, and academic record
-            into one calm workspace — with Eddy, an approval-gated agent that helps you prepare for
-            exams, offline study that syncs between devices, and grades that stay yours alone.
+            Bring a PDF, slides, spreadsheet or photo. Eddy turns it into flashcards, quizzes
+            and an exam plan you approve.
           </p>
           <div className="welcome-actions">
             <Link className="welcome-primary" href="/login?mode=signup">

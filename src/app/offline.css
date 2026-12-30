@@ -24,7 +24,7 @@
   border: 1px solid currentColor;
   background: transparent;
   color: inherit;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 4px 12px;
   font: inherit;
   font-weight: 600;
@@ -48,7 +48,7 @@
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--green-soft, #e3efe6);
   color: #163828;
   border: 1px solid var(--green-border, #b9d4c2);
