@@ -1,0 +1,44 @@
+# HANDOVER FILE: copy verbatim to .github/workflows/db-replay.yml
+# The GitHub integration cannot write workflow files (403 on tree
+# creation, confirmed 2026-12-30), so this lives here until Archilles
+# adds it. Until then DB replay does not run in CI; run
+# scripts/db-replay.sh locally instead. Do not claim CI coverage.
+name: DB replay
+
+# Replays every migration from scratch on a local Supabase stack and
+# calls the security RPCs for real (supabase/tests/). PL/pgSQL bodies
+# are not validated at CREATE time, so this is the check that catches
+# a later migration breaking an earlier RPC (0023 vs 0020 class).
+# It never touches production: local stack only, no secrets.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "supabase/**"
+      - "scripts/db-replay.sh"
+      - ".github/workflows/db-replay.yml"
+  pull_request:
+    paths:
+      - "supabase/**"
+      - "scripts/db-replay.sh"
+      - ".github/workflows/db-replay.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-replay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Replay migrations and run security smoke tests
+        run: bash scripts/db-replay.sh
