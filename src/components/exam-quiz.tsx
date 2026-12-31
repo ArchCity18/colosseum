@@ -5,7 +5,7 @@ import { Check, PenLine } from "lucide-react";
 import type { LocalQuiz } from "@/lib/local-workspace";
 import { RichText } from "@/components/rich-text";
 import { ConfidencePicker, CalibrationSummary } from "@/components/confidence-picker";
-import type { CalibrationEntry, Confidence } from "@/lib/learning";
+import type { CalibrationEntry, Confidence, StudyOutcome } from "@/lib/learning";
 
 type SelfMark = "full" | "partial" | "missed";
 
@@ -14,7 +14,7 @@ type SelfMark = "full" | "partial" | "missed";
  * essay answers are written under exam conditions, then compared
  * against the model answer / marking guide and self-marked.
  */
-export function ExamQuiz({ quiz, onExit, onConfidence }: { quiz: LocalQuiz; onExit: () => void; onConfidence?: (entries: CalibrationEntry[]) => void }) {
+export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: LocalQuiz; onExit: () => void; onConfidence?: (entries: CalibrationEntry[]) => void; onOutcomes?: (outcomes: StudyOutcome[]) => void }) {
   const isEssay = quiz.format === "essay";
   const [index, setIndex] = useState(0);
   const [choice, setChoice] = useState<number | null>(null);
@@ -55,7 +55,18 @@ export function ExamQuiz({ quiz, onExit, onConfidence }: { quiz: LocalQuiz; onEx
   }
 
   function next() {
-    if (index + 1 >= quiz.questions.length) onConfidence?.(calibrationEntries);
+    if (index + 1 >= quiz.questions.length) {
+      onConfidence?.(calibrationEntries);
+      // Mastery outcomes for every answered question (Stage 5 wiring):
+      // topic is the quiz, course its course — aggregates only.
+      onOutcomes?.(quiz.questions.flatMap((question, position) => {
+        const correct = isEssay
+          ? selfMarks[position] === "full"
+          : choices[position] !== undefined && choices[position] === question.answer;
+        const answered = isEssay ? selfMarks[position] !== undefined : choices[position] !== undefined;
+        return answered ? [{ topic: quiz.title, course: quiz.course || undefined, correct }] : [];
+      }));
+    }
     setIndex((current) => current + 1);
     setChoice(null);
     setEssayText("");

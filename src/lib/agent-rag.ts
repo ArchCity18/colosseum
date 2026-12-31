@@ -53,12 +53,18 @@ export function chunkMarkdown(doc: AgentSnapshot["documents"][number]): RagChunk
 }
 
 function terms(text: string): string[] {
-  return text.toLowerCase().match(/[a-z0-9][a-z0-9-]{1,}/g) ?? [];
+  // Unicode letters/numbers (Stage 5): non-ASCII course material
+  // (accents, Twi, Greek symbols in maths) must be searchable too.
+  return text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}-]{1,}/gu) ?? [];
 }
+
+/** Corpus bound: retrieval cost stays flat however large the snapshot. */
+export const MAX_RAG_CHUNKS = 2_000;
 
 /** BM25 (k1=1.4, b=0.75) with a heading-match boost. */
 export function retrieveChunks(snapshot: AgentSnapshot, query: string, limit = 5): RagHit[] {
-  const chunks = snapshot.documents.flatMap(chunkMarkdown);
+  const boundedLimit = Math.max(1, Math.min(limit, 10));
+  const chunks = snapshot.documents.flatMap(chunkMarkdown).slice(0, MAX_RAG_CHUNKS);
   if (chunks.length === 0) return [];
   const queryTerms = [...new Set(terms(query))];
   if (queryTerms.length === 0) return [];
@@ -85,5 +91,5 @@ export function retrieveChunks(snapshot: AgentSnapshot, query: string, limit = 5
       citation: `[${chunk.document} — ${chunk.section}]` };
   });
   return scored.filter((hit) => hit.score > 0)
-    .sort((a, b) => b.score - a.score).slice(0, limit);
+    .sort((a, b) => b.score - a.score).slice(0, boundedLimit);
 }

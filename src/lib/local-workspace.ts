@@ -318,6 +318,7 @@ const agentAuditSchema = z.object({
   id: idField, at: dateField, action: z.string().max(80), detail: z.string().max(500),
   costAssistant: z.number().int().min(0).max(40), costDocument: z.number().int().min(0).max(12),
   approval: z.enum(["not-needed", "pending", "approved", "declined"]),
+  approvalHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 });
 
 /**

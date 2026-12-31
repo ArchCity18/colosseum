@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, Laye
 import type { FlashcardRating, LocalDeck, LocalFlashcardReview } from "@/lib/local-workspace";
 import { RichText } from "@/components/rich-text";
 import { ConfidencePicker, CalibrationSummary } from "@/components/confidence-picker";
-import { dueQueue, intervalLabel, migrateSrsState, scheduleCard, type CalibrationEntry, type Confidence } from "@/lib/learning";
+import { dueQueue, intervalLabel, migrateSrsState, scheduleCard, type CalibrationEntry, type Confidence, type StudyOutcome } from "@/lib/learning";
 
 const ratingOptions: { value: FlashcardRating; label: string; detail: string }[] = [
   { value: "again", label: "Again", detail: "I didn’t remember" },
@@ -23,10 +23,11 @@ function isTypingTarget(target: EventTarget | null) {
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName);
 }
 
-export function FlashcardStudy({ deck, onDeckChange, onClose }: {
+export function FlashcardStudy({ deck, onDeckChange, onClose, onOutcomes }: {
   deck: LocalDeck;
   onDeckChange: (deck: LocalDeck) => void;
   onClose: () => void;
+  onOutcomes?: (outcomes: StudyOutcome[]) => void;
 }) {
   const [queueIds, setQueueIds] = useState(() => dueQueue(deck.cards).map((card) => card.id));
   const [cardIndex, setCardIndex] = useState(0);
@@ -50,6 +51,16 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
   const difficultIds = queueIds.filter((id) => ratings[id] === "again");
   const isComplete = queueIds.length > 0 && ratedCount === queueIds.length;
   const progress = queueIds.length ? Math.round((ratedCount / queueIds.length) * 100) : 0;
+  // Mastery outcomes once per completed session (Stage 5 wiring):
+  // Again = not yet known; Hard/Good/Easy = recalled. Topic is the deck.
+  const outcomesSent = useRef(false);
+  useEffect(() => {
+    if (!isComplete || outcomesSent.current) return;
+    outcomesSent.current = true;
+    onOutcomes?.(queueIds.map((id) => ({
+      topic: deck.title, course: deck.course || undefined, correct: ratings[id] !== "again",
+    })));
+  }, [isComplete, onOutcomes, queueIds, ratings, deck.title, deck.course]);
 
   useEffect(() => () => {
     if (animationTimer.current !== null) window.clearTimeout(animationTimer.current);
@@ -90,7 +101,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose }: {
 
   function startSession(ids: string[]) {
     setQueueIds(ids);
-    setRatings({}); setConfidence({});
+    setRatings({}); setConfidence({}); outcomesSent.current = false;
     setCardIndex(0);
     setFlipped(false);
     setIsAnimating(false);
