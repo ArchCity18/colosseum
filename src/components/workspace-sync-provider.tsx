@@ -14,30 +14,44 @@ import { createClient } from "@/lib/supabase/client";
 import {
   WORKSPACE_EVENT,
   activeWorkspaceUserId,
+  consumeIntentionalWorkspaceClear,
+  discardWorkspaceRecovery,
   readWorkspace,
   setActiveWorkspaceUser,
+  workspaceCorruption,
+  workspaceStorageKeyFor,
   writeWorkspace,
 } from "@/lib/local-workspace";
 import {
   CURRENT_SYNC_SCHEMA_VERSION,
+  MAX_CLOCK_SKEW_MS,
   WORKSPACE_SECTIONS,
+  assessMassDeletion,
   canonicalJson,
   exceedsSectionLimit,
   isEmptySectionPayload,
   isWorkspaceSection,
   joinWorkspace,
   mergeSection,
+  nextStampMs,
   normalizePayload,
   partitionSectionsByVersion,
   payloadsEqual,
+  sanitizePersistedSyncState,
   sectionChanged,
+  sectionPayloadBytes,
+  sectionSizeReport,
+  serverOffsetFrom,
   splitWorkspace,
   stampChanges,
+  syncStateKeyFor,
   syncVersionOf,
   toSnapshotMap,
   toSnapshotPayload,
+  type PersistedSyncState,
   type SectionMap,
   type SectionPayload,
+  type SectionSize,
   type WorkspaceSection,
 } from "@/lib/workspace-sync";
 
@@ -51,21 +65,40 @@ export type WorkspaceSyncStatus =
   // A section was written by a newer version of Colosseum than this
   // client understands: it is read-only here (not merged, not pushed
   // over) until the app is updated. Other sections still sync.
-  | "update-required";
+  | "update-required"
+  // Local data failed validation or collapsed suddenly: affected
+  // sections are quarantined (never pushed/tombstoned) until the
+  // account copy restores them or the student confirms deletion.
+  | "recovery-needed";
 
 type SyncContextValue = {
   status: WorkspaceSyncStatus;
   lastSyncedAt: string | null;
   /** Sections held read-only because they use a newer sync schema. */
   readOnlySections: WorkspaceSection[];
+  /** Sections quarantined pending recovery/confirmation. */
+  quarantinedSections: WorkspaceSection[];
+  /** Human-readable current sync issue, if any (size, storage, recovery). */
+  syncIssue: string | null;
+  /** Per-section size vs the 8 MiB ceiling, largest first. */
+  sectionSizes: SectionSize[];
   retry: () => void;
+  /** Force a full pull-merge restore from the account copy. */
+  restoreFromAccount: () => void;
+  /** Student confirmed: the collapsed local state is a real deletion. */
+  confirmMassDeletion: () => void;
 };
 
 const SyncContext = createContext<SyncContextValue>({
   status: "idle",
   lastSyncedAt: null,
   readOnlySections: [],
+  quarantinedSections: [],
+  syncIssue: null,
+  sectionSizes: [],
   retry: () => undefined,
+  restoreFromAccount: () => undefined,
+  confirmMassDeletion: () => undefined,
 });
 
 export function useWorkspaceSync(): SyncContextValue {
@@ -83,24 +116,9 @@ export function flushWorkspaceSync(): Promise<void> {
 }
 
 const DEVICE_KEY = "colosseum.workspace-sync.device.v1";
-const STATE_PREFIX = "colosseum.workspace-sync.v1";
 const PUSH_DEBOUNCE_MS = 1500;
 const PULL_INTERVAL_MS = 60_000;
 const MAX_CONFLICT_RETRIES = 3;
-
-type PersistedSyncState = {
-  pending: boolean;
-  dirty: WorkspaceSection[];
-  revisions: Partial<Record<WorkspaceSection, number>>;
-  snapshot: SectionMap;
-  lastSyncedAt: string | null;
-  /** Sections last seen at a newer sync schema version (read-only). */
-  readOnly: WorkspaceSection[];
-};
-
-function stateKeyFor(userId: string) {
-  return `${STATE_PREFIX}.${encodeURIComponent(userId)}`;
-}
 
 function deviceId(): string {
   try {
@@ -116,64 +134,13 @@ function deviceId(): string {
   }
 }
 
-/** Keep only well-formed stamps/hashes from a persisted snapshot. */
-function sanitizeSnapshot(raw: unknown): SectionMap {
-  const out: SectionMap = {};
-  if (!raw || typeof raw !== "object") return out;
-  for (const section of WORKSPACE_SECTIONS) {
-    const payload = (raw as Record<string, unknown>)[section];
-    if (!payload || typeof payload !== "object") continue;
-    const record = payload as Record<string, unknown>;
-    const stamps = (value: unknown): Record<string, string> => {
-      const map: Record<string, string> = {};
-      if (value && typeof value === "object") {
-        for (const [key, stamp] of Object.entries(value as Record<string, unknown>)) {
-          if (typeof stamp === "string") map[key] = stamp;
-        }
-      }
-      return map;
-    };
-    if ("itemHashes" in record || "meta" in record || "tombstones" in record) {
-      out[section] = {
-        itemHashes: stamps(record.itemHashes),
-        meta: stamps(record.meta),
-        tombstones: stamps(record.tombstones),
-      };
-    } else {
-      out[section] = {
-        value: record.value,
-        valueUpdatedAt: typeof record.valueUpdatedAt === "string" ? record.valueUpdatedAt : undefined,
-      };
-    }
-  }
-  return out;
-}
-
 function loadPersisted(userId: string): PersistedSyncState | null {
   try {
-    const raw = window.localStorage.getItem(stateKeyFor(userId));
+    const raw = window.localStorage.getItem(syncStateKeyFor(userId));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const revisions: Partial<Record<WorkspaceSection, number>> = {};
-    if (parsed.revisions && typeof parsed.revisions === "object") {
-      for (const [section, revision] of Object.entries(parsed.revisions as Record<string, unknown>)) {
-        if (isWorkspaceSection(section) && typeof revision === "number" && revision >= 0) {
-          revisions[section] = revision;
-        }
-      }
-    }
-    return {
-      pending: parsed.pending === true,
-      dirty: Array.isArray(parsed.dirty)
-        ? parsed.dirty.filter(isWorkspaceSection)
-        : [],
-      revisions,
-      snapshot: sanitizeSnapshot(parsed.snapshot),
-      lastSyncedAt: typeof parsed.lastSyncedAt === "string" ? parsed.lastSyncedAt : null,
-      readOnly: Array.isArray(parsed.readOnly)
-        ? parsed.readOnly.filter(isWorkspaceSection)
-        : [],
-    };
+    // Corrupt queue state degrades to null: re-baseline + union
+    // merge, which can upload but never delete.
+    return sanitizePersistedSyncState(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -231,7 +198,12 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<WorkspaceSyncStatus>("idle");
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [readOnlySections, setReadOnlySections] = useState<WorkspaceSection[]>([]);
+  const [quarantinedSections, setQuarantinedSections] = useState<WorkspaceSection[]>([]);
+  const [syncIssue, setSyncIssue] = useState<string | null>(null);
+  const [sectionSizes, setSectionSizes] = useState<SectionSize[]>([]);
   const retryRef = useRef<() => void>(() => undefined);
+  const restoreRef = useRef<() => void>(() => undefined);
+  const confirmDeletionRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     const supabaseClient = createClient();
@@ -253,6 +225,10 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
     let channel: RealtimeChannel | null = null;
     let lastSyncStartedAt = 0;
     let readOnly = new Set<WorkspaceSection>();
+    let quarantined = new Set<WorkspaceSection>();
+    let serverOffsetMs = 0;
+    let lastStampMs = 0;
+    let allowMassDeletionOnce = false;
     // null = unknown yet; false once the 5-argument push RPC (0022)
     // is found missing, so we stop asking for it every push.
     let versionedPushRpc: boolean | null = null;
@@ -261,8 +237,8 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       if (!disposed) setStatus(next);
     };
 
-    const persist = () => {
-      if (!userId) return;
+    const persist = (): boolean => {
+      if (!userId) return false;
       const state: PersistedSyncState = {
         pending: dirty.size > 0,
         dirty: [...dirty],
@@ -270,14 +246,35 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         snapshot,
         lastSyncedAt: lastSynced,
         readOnly: [...readOnly],
+        quarantined: [...quarantined],
+        serverOffsetMs,
+        lastStampMs,
       };
       try {
-        window.localStorage.setItem(stateKeyFor(userId), JSON.stringify(state));
+        window.localStorage.setItem(syncStateKeyFor(userId), JSON.stringify(state));
+        return true;
       } catch {
-        // Storage full: sync still works this session; the queue just
-        // will not survive a reload. The workspace write path already
-        // surfaces storage-full to the student where it matters.
+        // Storage full: the dirty queue would not survive a reload.
+        // Surface it instead of silently losing offline edits.
+        if (!disposed) {
+          setSyncIssue(
+            "Browser storage is full, so queued sync changes may not survive closing the app. Free up space, then retry sync.",
+          );
+        }
+        return false;
       }
+    };
+
+    /** Server-corrected monotonic stamp (bounded LWW, Stage 4). */
+    const stampNow = (): string => {
+      lastStampMs = nextStampMs(Date.now(), serverOffsetMs, lastStampMs);
+      return new Date(lastStampMs).toISOString();
+    };
+    /** Corrected "now" for merge clamping/GC decisions. */
+    const correctedNowMs = (): number => Date.now() + serverOffsetMs;
+
+    const publishQuarantine = () => {
+      if (!disposed) setQuarantinedSections([...quarantined]);
     };
 
     /**
@@ -290,9 +287,52 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
     const recordLocalChange = () => {
       if (!userId || suppressEcho) return;
       if (activeWorkspaceUserId() !== userId) return;
-      const stamped = stampChanges(snapshot, readWorkspace(), new Date().toISOString());
+      const localData = readWorkspace();
+      // Corruption first: sections that failed validation (or all
+      // sections when the whole copy was unreadable) are quarantined
+      // before any stamp can turn the collapse into tombstones.
+      const corruption = workspaceCorruption(userId);
+      if (corruption) {
+        const affected = corruption.sections.filter(isWorkspaceSection);
+        for (const section of affected.length > 0 ? affected : WORKSPACE_SECTIONS) {
+          quarantined.add(section);
+          dirty.add(section);
+        }
+        publishQuarantine();
+        if (!disposed) {
+          setSyncIssue(
+            "Some study data on this device could not be read, so sync is holding it instead of deleting your account copy. Restore from your account or export the recovery copy in Settings.",
+          );
+        }
+        updateStatus("recovery-needed");
+      }
+      const intentionalClear = consumeIntentionalWorkspaceClear(userId);
+      if (intentionalClear) allowMassDeletionOnce = true;
+      const massDeletion = allowMassDeletionOnce
+        ? []
+        : assessMassDeletion(snapshot, localData);
+      for (const entry of massDeletion) {
+        quarantined.add(entry.section);
+        dirty.add(entry.section);
+      }
+      if (massDeletion.length > 0) {
+        publishQuarantine();
+        if (!disposed) {
+          setSyncIssue(
+            `Your ${massDeletion.map((entry) => entry.section).join(", ")} suddenly shrank on this device, so sync is holding the change instead of deleting it everywhere. Restore from your account, or confirm the deletion in Settings.`,
+          );
+        }
+        updateStatus("recovery-needed");
+      }
+      const stamped = stampChanges(snapshot, localData, stampNow(), {
+        allowMassDeletion: allowMassDeletionOnce,
+      });
       let changed = false;
       for (const section of WORKSPACE_SECTIONS) {
+        // Quarantined sections keep their pre-collapse snapshot
+        // baseline: updating it would erase the evidence the guard
+        // and the restore merge rely on.
+        if (quarantined.has(section) && !allowMassDeletionOnce) continue;
         const payload = stamped[section] as SectionPayload;
         if (sectionChanged(section, snapshot[section], payload)) {
           dirty.add(section);
@@ -300,9 +340,9 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
           changed = true;
         }
       }
-      if (changed) {
+      if (changed || massDeletion.length > 0 || corruption) {
         persist();
-        if (!navigator.onLine) updateStatus("offline");
+        if (!navigator.onLine && quarantined.size === 0) updateStatus("offline");
       }
     };
 
@@ -324,10 +364,10 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       // Light index pull first: revisions (and schema versions, when
       // migration 0022 is applied) only, so a 60s interval does not
       // re-download every deck and chapter.
-      type IndexRow = { section: string; revision: number; schema_version?: number };
+      type IndexRow = { section: string; revision: number; schema_version?: number; updated_at?: string };
       let index = await supabase
         .from("workspace_sections")
-        .select("section, revision, schema_version")
+        .select("section, revision, schema_version, updated_at")
         .eq("user_id", currentUser) as {
           data: IndexRow[] | null;
           error: { code?: string; message?: string } | null;
@@ -344,7 +384,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         hasVersionColumn = false;
         index = await supabase
           .from("workspace_sections")
-          .select("section, revision")
+          .select("section, revision, updated_at")
           .eq("user_id", currentUser) as typeof index;
       }
       if (index.error) throw classifyError(index.error);
@@ -368,11 +408,26 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      // Clock correction, pre-0027 form: a section updated_at ahead
+      // of this device's clock proves the device is behind by at
+      // least that much. (0027's push response gives exact server
+      // time; an old updated_at proves nothing and is ignored.)
+      for (const row of index.data ?? []) {
+        const updatedMs = row.updated_at ? Date.parse(row.updated_at) : NaN;
+        if (Number.isFinite(updatedMs) && updatedMs > Date.now() + MAX_CLOCK_SKEW_MS) {
+          serverOffsetMs = Math.max(serverOffsetMs, updatedMs - Date.now());
+        }
+      }
+
       const remoteChanged = WORKSPACE_SECTIONS.filter(
         (section) => (remoteRevisions.get(section) ?? 0) !== (revisions[section] ?? 0),
       );
       const remotePayloads = new Map<WorkspaceSection, SectionPayload>();
-      const toFetch = remoteChanged.filter((section) => remoteRevisions.has(section));
+      const toFetch = WORKSPACE_SECTIONS.filter(
+        (section) =>
+          remoteRevisions.has(section) &&
+          (remoteChanged.includes(section) || quarantined.has(section)),
+      );
       if (toFetch.length > 0) {
         const fetched = await supabase
           .from("workspace_sections")
@@ -408,17 +463,40 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       const writableChanged = remoteChanged.filter((section) => !readOnly.has(section));
 
       const localData = readWorkspace();
-      const stamped = stampChanges(snapshot, localData, new Date().toISOString());
+      const stamped = stampChanges(snapshot, localData, stampNow(), {
+        allowMassDeletion: allowMassDeletionOnce,
+      });
       const merged: SectionMap = { ...stamped };
-      for (const section of writableChanged) {
-        merged[section] = mergeSection(section, stamped[section], remotePayloads.get(section));
+      const mergeSections = WORKSPACE_SECTIONS.filter(
+        (section) =>
+          !readOnly.has(section) &&
+          (writableChanged.includes(section) || remotePayloads.has(section)),
+      );
+      for (const section of mergeSections) {
+        merged[section] = mergeSection(
+          section, stamped[section], remotePayloads.get(section), correctedNowMs(),
+        );
+      }
+      // Quarantine restore: union merge with an existing account row
+      // is the recovery -- the account copy wins back everything the
+      // collapsed local copy lost, with no tombstones minted. A
+      // section with no account row stays quarantined for the
+      // student's explicit confirm/export decision in Settings.
+      if (quarantined.size > 0 && !allowMassDeletionOnce) {
+        for (const section of [...quarantined]) {
+          if (remotePayloads.has(section) && !readOnly.has(section)) {
+            quarantined.delete(section);
+          }
+        }
+        publishQuarantine();
       }
 
       // Write the merge back locally without echoing into a push loop.
       // If storage is full, stop before pushing: pushing a merge the
       // device could not keep would make the stale local copy look
       // like fresh edits on the next sync.
-      if (writableChanged.length > 0) {
+      if (mergeSections.length > 0 || workspaceCorruption(currentUser)) {
+        if (userId !== currentUser) return "ok";
         const joined = joinWorkspace(merged);
         if (canonicalJson(joined) !== canonicalJson(localData)) {
           suppressEcho = true;
@@ -433,6 +511,12 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       let failure: SyncFailure | null = null;
       for (const section of WORKSPACE_SECTIONS) {
         if (readOnly.has(section)) continue;
+        // Quarantined sections are never pushed: pushing the
+        // collapsed payload is exactly the account wipe Stage 4
+        // exists to prevent. They stay dirty until restored or
+        // confirmed by the student.
+        if (quarantined.has(section) && !allowMassDeletionOnce) continue;
+        if (userId !== currentUser) return "ok";
         const payload = merged[section] as SectionPayload;
         const remoteRevision = remoteRevisions.get(section) ?? 0;
         const isRemoteChanged = remoteChanged.includes(section);
@@ -452,8 +536,12 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         }
         if (exceedsSectionLimit(payload)) {
           // Retrying can never fix this; keep the section dirty and
-          // report a sync issue while other sections still sync.
-          failure = { kind: "error", message: `Section ${section} is too large to sync` };
+          // report the exact size while other sections still sync.
+          const mib = (sectionPayloadBytes(payload) / (1024 * 1024)).toFixed(1);
+          failure = {
+            kind: "error",
+            message: `Your ${section} section is ${mib} MiB, over the 8 MiB sync limit, so it is saved on this device only. Remove large items (for example document text) to sync it again.`,
+          };
           continue;
         }
         let pushed = versionedPushRpc === false
@@ -494,7 +582,12 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
           conflict?: boolean;
           version_conflict?: boolean;
           revision?: number;
+          server_time?: string;
         } | null;
+        // Exact server time (migration 0027) corrects this device's
+        // stamp clock; absent pre-migration, offset stays as learned.
+        const learnedOffset = serverOffsetFrom(result?.server_time, Date.now());
+        if (learnedOffset !== null) serverOffsetMs = learnedOffset;
         if (result?.version_conflict) {
           // Upgraded past this client between pull and push: hold it
           // read-only instead of retrying a conflict we cannot win.
@@ -513,13 +606,40 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      snapshot = toSnapshotMap(merged);
+      const nextSnapshot = toSnapshotMap(merged);
+      // Quarantined sections keep their pre-collapse baseline.
+      for (const section of quarantined) {
+        if (snapshot[section]) nextSnapshot[section] = snapshot[section];
+        else delete nextSnapshot[section];
+      }
+      snapshot = nextSnapshot;
       lastSynced = new Date().toISOString();
-      if (!disposed) setLastSyncedAt(lastSynced);
+      if (!disposed) {
+        setLastSyncedAt(lastSynced);
+        const sizes = sectionSizeReport(merged);
+        setSectionSizes(sizes);
+        const largest = sizes[0];
+        if (quarantined.size === 0 && !failure) {
+          setSyncIssue(
+            largest && largest.level !== "ok" && largest.level !== "over"
+              ? `Your ${largest.section} section is ${(largest.bytes / (1024 * 1024)).toFixed(1)} MiB of the 8 MiB sync limit. It still syncs, but removing large items keeps it safely under the limit.`
+              : null,
+          );
+        } else if (failure) {
+          setSyncIssue(failure.message);
+        }
+      }
       persist();
       if (failure) throw failure;
+      allowMassDeletionOnce = false;
       updateStatus(
-        !navigator.onLine ? "offline" : readOnly.size > 0 ? "update-required" : "synced",
+        quarantined.size > 0
+          ? "recovery-needed"
+          : !navigator.onLine
+            ? "offline"
+            : readOnly.size > 0
+              ? "update-required"
+              : "synced",
       );
       return "ok";
     }
@@ -592,6 +712,20 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       if (userId === nextUserId) return;
       userId = nextUserId;
       setActiveWorkspaceUser(nextUserId);
+      // Account-switch isolation: every piece of in-memory sync
+      // state resets before the new account's persisted state loads,
+      // so no queue, snapshot, quarantine or issue can leak across.
+      quarantined = new Set();
+      serverOffsetMs = 0;
+      lastStampMs = 0;
+      allowMassDeletionOnce = false;
+      rerunRequested = false;
+      lastSyncStartedAt = 0;
+      if (!disposed) {
+        setSyncIssue(null);
+        setSectionSizes([]);
+        setQuarantinedSections([]);
+      }
       const persisted = loadPersisted(nextUserId);
       if (persisted) {
         snapshot = persisted.snapshot;
@@ -599,6 +733,9 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         dirty = new Set(persisted.dirty);
         lastSynced = persisted.lastSyncedAt;
         readOnly = new Set(persisted.readOnly);
+        quarantined = new Set(persisted.quarantined);
+        serverOffsetMs = persisted.serverOffsetMs;
+        lastStampMs = persisted.lastStampMs;
       } else {
         // First sync on this device: baseline is the current local
         // workspace, so pre-existing items keep their own timestamps
@@ -609,11 +746,13 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         dirty = new Set();
         lastSynced = null;
         readOnly = new Set();
+        quarantined = new Set();
         persist();
       }
       if (!disposed) {
         setLastSyncedAt(lastSynced);
         setReadOnlySections([...readOnly]);
+        setQuarantinedSections([...quarantined]);
       }
       // Catch edits made before the session resolved (or in another
       // tab while this one was signed out) against the snapshot.
@@ -629,7 +768,21 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       revisions = {};
       dirty = new Set();
       readOnly = new Set();
-      if (!disposed) setReadOnlySections([]);
+      quarantined = new Set();
+      serverOffsetMs = 0;
+      lastStampMs = 0;
+      allowMassDeletionOnce = false;
+      rerunRequested = false;
+      lastSynced = null;
+      window.clearTimeout(debounceTimer);
+      window.clearTimeout(realtimeTimer);
+      if (!disposed) {
+        setReadOnlySections([]);
+        setQuarantinedSections([]);
+        setSyncIssue(null);
+        setSectionSizes([]);
+        setLastSyncedAt(null);
+      }
       if (channel) {
         void supabase.removeChannel(channel);
         channel = null;
@@ -638,6 +791,28 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
     };
 
     retryRef.current = () => void syncNow();
+    restoreRef.current = () => {
+      if (!userId) return;
+      // Forget known revisions so every account section is fetched
+      // and union-merged back over the collapsed local copy.
+      revisions = {};
+      persist();
+      void syncNow();
+    };
+    confirmDeletionRef.current = () => {
+      if (!userId) return;
+      // The student confirmed the deletion is real: lift quarantine,
+      // discard the recovery copy, and let one stamp/push cycle mint
+      // the tombstones the guard was holding back.
+      allowMassDeletionOnce = true;
+      quarantined = new Set();
+      publishQuarantine();
+      discardWorkspaceRecovery(userId);
+      if (!disposed) setSyncIssue(null);
+      recordLocalChange();
+      persist();
+      void syncNow();
+    };
     flushHandler = async () => {
       if (userId && dirty.size > 0) await syncNow();
     };
@@ -668,8 +843,10 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       if (userId && dirty.size > 0) schedulePush();
     };
     const onStorage = (event: StorageEvent) => {
-      // Another tab edited the same account's workspace.
-      if (event.key?.startsWith("colosseum.local-workspace.v2.")) onWorkspaceEvent();
+      // Another tab edited THIS account's workspace. Other accounts'
+      // keys are ignored outright -- no cross-account reads, even
+      // transiently, on a shared browser.
+      if (userId && event.key === workspaceStorageKeyFor(userId)) onWorkspaceEvent();
     };
     const onFocus = () => pullIfStale();
     const onVisibility = () => {
@@ -708,7 +885,17 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
 
   return (
     <SyncContext.Provider
-      value={{ status, lastSyncedAt, readOnlySections, retry: () => retryRef.current() }}
+      value={{
+        status,
+        lastSyncedAt,
+        readOnlySections,
+        quarantinedSections,
+        syncIssue,
+        sectionSizes,
+        retry: () => retryRef.current(),
+        restoreFromAccount: () => restoreRef.current(),
+        confirmMassDeletion: () => confirmDeletionRef.current(),
+      }}
     >
       {children}
     </SyncContext.Provider>
@@ -725,13 +912,19 @@ const PILL_LABELS: Record<
   error: { full: "Sync issue — retry", short: "Retry sync" },
   unavailable: { full: "Sync unavailable — apply update", short: "Sync off" },
   "update-required": { full: "Update needed to sync everything", short: "Update needed" },
+  "recovery-needed": { full: "Sync held — recovery needed", short: "Recovery needed" },
 };
 
 /** Sync status pill for the app shell topbar. Hidden when signed out. */
 export function SyncStatusPill() {
-  const { status, lastSyncedAt, retry } = useWorkspaceSync();
+  const { status, lastSyncedAt, retry, syncIssue, sectionSizes } = useWorkspaceSync();
   if (status === "idle") return null;
-  const label = PILL_LABELS[status];
+  const largest = sectionSizes[0];
+  const sizeWarning =
+    status === "synced" && largest && largest.level !== "ok";
+  const label = sizeWarning
+    ? { full: `Synced — ${largest.section} nearly full`, short: "Nearly full" }
+    : PILL_LABELS[status];
   const icon =
     status === "synced" ? <Check size={13} aria-hidden />
     : status === "syncing" ? <RefreshCw size={13} aria-hidden className="sync-pill-spin" />
@@ -746,9 +939,15 @@ export function SyncStatusPill() {
           ? "Some of your workspace was saved by a newer version of Colosseum, so this device is keeping it read-only until the app updates. Everything else still syncs, and your work here is saved on this device."
           : status === "unavailable"
           ? "Cross-device sync is not switched on yet. Your work is still saved on this device."
-          : status === "error"
-            ? "Sync hit a problem. Your work is saved on this device; tap to retry."
-            : "Syncing your workspace to your account…";
+          : status === "recovery-needed"
+            ? syncIssue ??
+              "Some study data on this device could not be read, so sync is holding it instead of deleting your account copy. Open Settings to restore or export a recovery copy."
+            : status === "error"
+              ? syncIssue ?? "Sync hit a problem. Your work is saved on this device; tap to retry."
+              : sizeWarning
+                ? syncIssue ??
+                  `Your ${largest.section} section is close to the 8 MiB sync limit. Open Settings to see section sizes.`
+                : "Syncing your workspace to your account…";
   const content = (
     <>
       {icon}
@@ -756,11 +955,14 @@ export function SyncStatusPill() {
       <span className="sync-pill-short">{label.short}</span>
     </>
   );
-  if (status === "error" || status === "unavailable" || status === "update-required") {
+  if (
+    status === "error" || status === "unavailable" ||
+    status === "update-required" || status === "recovery-needed" || sizeWarning
+  ) {
     return (
       <button
         type="button"
-        className={`sync-pill is-${status}`}
+        className={`sync-pill is-${sizeWarning ? "error" : status}`}
         onClick={retry}
         title={title}
         aria-label={`${label.full}. ${title}`}

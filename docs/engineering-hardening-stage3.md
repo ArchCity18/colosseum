@@ -130,7 +130,8 @@ reports the same retry-safe state.
 ## 5. Idempotency: partial guard, no migration
 
 Durable idempotency keys were assessed and deferred: binding a key
-to the credit charge needs a migration (0027: an
+to the credit charge needs a migration (0028, renumbered from 0027
+when Stage 4 sync safety took that number: an
 `api_idempotency_keys` table or a key column on
 `ai_credit_reservations`, MFA-gated claim/complete RPCs, expiry,
 and a decision on storing generation responses, which may contain
@@ -173,4 +174,5 @@ claimed from check runs on the PR head.
   extraction worker, markdown/warning caps.
 - Stage 7: frontend/ops (modal focus traps, client fetch timeouts,
   render health check/env, CI hardening, request ids).
-- Durable idempotency keys (migration 0027) as its own change.
+- Durable idempotency keys (migration 0028; 0027 went to Stage 4
+  sync safety) as its own change.

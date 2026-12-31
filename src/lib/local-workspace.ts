@@ -146,6 +146,19 @@ export type WorkspaceData = {
 const OWNER_KEY = "colosseum.local-workspace.owner.v1";
 const LEGACY_KEY = "colosseum.local-workspace.v1";
 const KEY_PREFIX = "colosseum.local-workspace.v2";
+const QUARANTINE_PREFIX = "colosseum.local-workspace.quarantine.v1";
+const BACKUP_PREFIX = "colosseum.local-workspace.backup.v1";
+const INTENTIONAL_CLEAR_PREFIX = "colosseum.local-workspace.intentional-clear.v1";
+
+/**
+ * Local caps that also bound what syncs. When a cap trims, the
+ * trimmed items are removed on other devices too (tombstones), so
+ * Settings states these ceilings plainly instead of letting them
+ * bite silently. Chats: MAX_STORED_CHATS in chat-history.ts.
+ */
+export const MAX_DOCUMENT_META_ITEMS = 500;
+export const MAX_CONFIDENCE_LOG_ITEMS = 500;
+export const MAX_AGENT_AUDIT_ITEMS = 200;
 export const WORKSPACE_EVENT = "colosseum:workspace";
 
 const stringField = z.string().max(10_000);
@@ -317,15 +330,20 @@ const agentAuditSchema = z.object({
  */
 const validatedItems = new WeakMap<object, Map<z.ZodType<unknown>, unknown>>();
 
-function validItems<T>(value: unknown, schema: z.ZodType<T>): T[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
+function validItemsCounted<T>(
+  value: unknown,
+  schema: z.ZodType<T>,
+): { items: T[]; dropped: number; invalidSection: boolean } {
+  if (value === undefined) return { items: [], dropped: 0, invalidSection: false };
+  if (!Array.isArray(value)) return { items: [], dropped: 0, invalidSection: true };
+  let dropped = 0;
+  const items = value.flatMap((item) => {
     if (item && typeof item === "object") {
       const hit = validatedItems.get(item)?.get(schema as z.ZodType<unknown>);
       if (hit !== undefined) return [hit as T];
     }
     const parsed = schema.safeParse(item);
-    if (!parsed.success) return [];
+    if (!parsed.success) { dropped += 1; return []; }
     if (item && typeof item === "object") {
       let bySchema = validatedItems.get(item);
       if (!bySchema) { bySchema = new Map(); validatedItems.set(item, bySchema); }
@@ -340,6 +358,7 @@ function validItems<T>(value: unknown, schema: z.ZodType<T>): T[] {
     }
     return [parsed.data];
   });
+  return { items, dropped, invalidSection: false };
 }
 
 export function emptyWorkspace(): WorkspaceData {
@@ -349,37 +368,321 @@ export function emptyWorkspace(): WorkspaceData {
   };
 }
 
-/** Validate untrusted browser storage instead of trusting its shape. */
-export function parseWorkspaceData(value: unknown): WorkspaceData {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return emptyWorkspace();
+export type WorkspaceParseReport = {
+  data: WorkspaceData;
+  /** Sections present but the wrong shape entirely (e.g. not a list). */
+  invalidSections: string[];
+  /** Items dropped by validation, per section. */
+  droppedItems: Record<string, number>;
+  /** True when the value was not a workspace object at all. */
+  notAnObject: boolean;
+};
+
+/**
+ * Validate untrusted browser storage and report what validation had
+ * to drop. Stage 4: the report is what lets sync distinguish "the
+ * student deleted a deck" from "local storage is corrupt" -- the
+ * latter is quarantined and never tombstones the account copy.
+ */
+export function parseWorkspaceDataWithReport(value: unknown): WorkspaceParseReport {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { data: emptyWorkspace(), invalidSections: [], droppedItems: {}, notAnObject: true };
+  }
   const raw = value as Record<string, unknown>;
+  const invalidSections: string[] = [];
+  const droppedItems: Record<string, number> = {};
+  const counted = <T,>(section: string, result: { items: T[]; dropped: number; invalidSection: boolean }): T[] => {
+    if (result.invalidSection) invalidSections.push(section);
+    if (result.dropped > 0) droppedItems[section] = result.dropped;
+    return result.items;
+  };
   const settings = academicSettingsSchema.safeParse(raw.academicSettings);
+  if (raw.academicSettings !== undefined && !settings.success) invalidSections.push("academicSettings");
   const programme = programmeSchema.safeParse(raw.programme);
-  return {
-    chats: validItems(raw.chats, localChatSchema),
-    groups: validItems(raw.groups, localGroupSchema),
-    tasks: validItems(raw.tasks, localTaskSchema),
-    courses: validItems(raw.courses, localCourseSchema),
-    resources: validItems(raw.resources, localResourceSchema),
-    decks: validItems(raw.decks, localDeckSchema),
-    quizzes: validItems(raw.quizzes, localQuizSchema),
-    results: validItems(raw.results, localResultSchema),
-    textbooks: validItems(raw.textbooks, localTextbookSchema),
+  if (raw.programme !== undefined && raw.programme !== null && !programme.success) {
+    invalidSections.push("programme");
+  }
+  const data: WorkspaceData = {
+    chats: counted("chats", validItemsCounted(raw.chats, localChatSchema)),
+    groups: counted("groups", validItemsCounted(raw.groups, localGroupSchema)),
+    tasks: counted("tasks", validItemsCounted(raw.tasks, localTaskSchema)),
+    courses: counted("courses", validItemsCounted(raw.courses, localCourseSchema)),
+    resources: counted("resources", validItemsCounted(raw.resources, localResourceSchema)),
+    decks: counted("decks", validItemsCounted(raw.decks, localDeckSchema)),
+    quizzes: counted("quizzes", validItemsCounted(raw.quizzes, localQuizSchema)),
+    results: counted("results", validItemsCounted(raw.results, localResultSchema)),
+    textbooks: counted("textbooks", validItemsCounted(raw.textbooks, localTextbookSchema)),
     academicSettings: settings.success ? settings.data : { ...DEFAULT_ACADEMIC_SETTINGS },
     programme: programme.success
       ? { id: programme.data.id as ProgrammeSelection["id"], customLabel: programme.data.customLabel }
       : undefined,
-    documentMeta: validItems(raw.documentMeta, documentMetaSchema).slice(-500),
+    documentMeta: counted("documentMeta", validItemsCounted(raw.documentMeta, documentMetaSchema)).slice(-MAX_DOCUMENT_META_ITEMS),
     assistantHistoryCollapsed: parseHistoryCollapsed(raw.assistantHistoryCollapsed),
     assistantStudyMode: parseAssistantStudyMode(raw.assistantStudyMode),
-    confidenceLog: validItems(raw.confidenceLog, confidenceLogSchema).slice(-500),
+    confidenceLog: counted("confidenceLog", validItemsCounted(raw.confidenceLog, confidenceLogSchema)).slice(-MAX_CONFIDENCE_LOG_ITEMS),
     agentMemory: parseAgentMemory(raw.agentMemory),
-    agentAudit: validItems(raw.agentAudit, agentAuditSchema).slice(-200),
+    agentAudit: counted("agentAudit", validItemsCounted(raw.agentAudit, agentAuditSchema)).slice(-MAX_AGENT_AUDIT_ITEMS),
   };
+  return { data, invalidSections, droppedItems, notAnObject: false };
+}
+
+/** Validate untrusted browser storage instead of trusting its shape. */
+export function parseWorkspaceData(value: unknown): WorkspaceData {
+  return parseWorkspaceDataWithReport(value).data;
 }
 
 function storageKeyFor(userId: string) {
   return `${KEY_PREFIX}.${encodeURIComponent(userId)}`;
+}
+
+
+export function workspaceStorageKeyFor(userId: string): string {
+  return storageKeyFor(userId);
+}
+
+/**
+ * Recovery copies (Stage 4). Two per-account slots, both local-only:
+ * - quarantine: the exact raw bytes that failed validation, kept so
+ *   the student can export them and so sync can prove corruption
+ *   instead of treating the collapse as deletions;
+ * - backup: the last good raw copy before a write that suddenly
+ *   shrank the workspace by half or more.
+ * Meta records why/when and whether corruption is still active
+ * (blocking pushes of the affected sections). Copies are cleared on
+ * explicit workspace deletion and account deletion, never synced.
+ */
+export type WorkspaceRecoveryMeta = {
+  kind: "quarantine" | "backup";
+  at: string;
+  reason: string;
+  sections: string[];
+  bytes: number;
+  truncated: boolean;
+  active: boolean;
+  rawHash: string;
+};
+
+function recoveryKeyFor(prefix: string, userId: string) {
+  return `${prefix}.${encodeURIComponent(userId)}`;
+}
+
+function rawHashOf(raw: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash = Math.imul(hash ^ raw.charCodeAt(i), 0x01000193) >>> 0;
+  }
+  return `${raw.length}:${hash.toString(16)}`;
+}
+
+function readRecoveryMeta(prefix: string, userId: string): WorkspaceRecoveryMeta | null {
+  try {
+    const raw = window.localStorage.getItem(`${recoveryKeyFor(prefix, userId)}.meta`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WorkspaceRecoveryMeta>;
+    if (typeof parsed.at !== "string" || typeof parsed.reason !== "string") return null;
+    return {
+      kind: prefix === QUARANTINE_PREFIX ? "quarantine" : "backup",
+      at: parsed.at,
+      reason: parsed.reason,
+      sections: Array.isArray(parsed.sections)
+        ? parsed.sections.filter((entry): entry is string => typeof entry === "string")
+        : [],
+      bytes: typeof parsed.bytes === "number" ? parsed.bytes : 0,
+      truncated: parsed.truncated === true,
+      active: parsed.active === true,
+      rawHash: typeof parsed.rawHash === "string" ? parsed.rawHash : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function storeRecoveryCopy(
+  prefix: string,
+  userId: string,
+  raw: string,
+  reason: string,
+  sections: string[],
+  active: boolean,
+): void {
+  const rawHash = rawHashOf(raw);
+  const existing = readRecoveryMeta(prefix, userId);
+  if (existing && existing.rawHash === rawHash && existing.active === active) return;
+  let stored = raw;
+  let truncated = false;
+  try {
+    window.localStorage.setItem(recoveryKeyFor(prefix, userId), stored);
+  } catch {
+    // Storage quota: keep a bounded prefix rather than nothing, and
+    // say so in the meta/export instead of pretending it is whole.
+    stored = raw.slice(0, 262_144);
+    truncated = true;
+    try {
+      window.localStorage.setItem(recoveryKeyFor(prefix, userId), stored);
+    } catch {
+      return;
+    }
+  }
+  const meta: WorkspaceRecoveryMeta = {
+    kind: prefix === QUARANTINE_PREFIX ? "quarantine" : "backup",
+    at: new Date().toISOString(),
+    reason,
+    sections,
+    bytes: raw.length,
+    truncated,
+    active,
+    rawHash,
+  };
+  try {
+    window.localStorage.setItem(
+      `${recoveryKeyFor(prefix, userId)}.meta`,
+      JSON.stringify(meta),
+    );
+  } catch {
+    // Meta is advisory; the copy itself is already stored.
+  }
+}
+
+function setRecoveryActive(prefix: string, userId: string, active: boolean): void {
+  const meta = readRecoveryMeta(prefix, userId);
+  if (!meta || meta.active === active) return;
+  try {
+    window.localStorage.setItem(
+      `${recoveryKeyFor(prefix, userId)}.meta`,
+      JSON.stringify({ ...meta, active }),
+    );
+  } catch { /* advisory */ }
+}
+
+/** Active corruption for an account, if any (blocks affected pushes). */
+export function workspaceCorruption(
+  userId: string | null = typeof window === "undefined" ? null : activeWorkspaceUserId(),
+): WorkspaceRecoveryMeta | null {
+  if (typeof window === "undefined" || !userId) return null;
+  const meta = readRecoveryMeta(QUARANTINE_PREFIX, userId);
+  return meta?.active ? meta : null;
+}
+
+/** Any recovery copy (quarantine first, then backup) for Settings. */
+export function workspaceRecovery(
+  userId: string | null = typeof window === "undefined" ? null : activeWorkspaceUserId(),
+): WorkspaceRecoveryMeta | null {
+  if (typeof window === "undefined" || !userId) return null;
+  return (
+    readRecoveryMeta(QUARANTINE_PREFIX, userId) ??
+    readRecoveryMeta(BACKUP_PREFIX, userId)
+  );
+}
+
+/**
+ * Exportable recovery file: an envelope around the exact stored
+ * bytes (which may not be valid JSON -- that is the point), labelled
+ * with reason/truncation so it is never mistaken for a clean export.
+ */
+export function exportWorkspaceRecovery(
+  userId: string | null = typeof window === "undefined" ? null : activeWorkspaceUserId(),
+): { filename: string; content: string } | null {
+  if (typeof window === "undefined" || !userId) return null;
+  for (const prefix of [QUARANTINE_PREFIX, BACKUP_PREFIX]) {
+    const meta = readRecoveryMeta(prefix, userId);
+    if (!meta) continue;
+    const raw = window.localStorage.getItem(recoveryKeyFor(prefix, userId)) ?? "";
+    return {
+      filename: `colosseum-workspace-recovery-${meta.kind}.json`,
+      content: JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          kind: meta.kind,
+          quarantinedAt: meta.at,
+          reason: meta.reason,
+          sections: meta.sections,
+          originalBytes: meta.bytes,
+          truncated: meta.truncated,
+          rawWorkspace: raw,
+        },
+        null,
+        2,
+      ),
+    };
+  }
+  return null;
+}
+
+/** Discard recovery copies (student decision in Settings). */
+export function discardWorkspaceRecovery(
+  userId: string | null = typeof window === "undefined" ? null : activeWorkspaceUserId(),
+): void {
+  if (typeof window === "undefined" || !userId) return;
+  for (const prefix of [QUARANTINE_PREFIX, BACKUP_PREFIX]) {
+    window.localStorage.removeItem(recoveryKeyFor(prefix, userId));
+    window.localStorage.removeItem(`${recoveryKeyFor(prefix, userId)}.meta`);
+  }
+}
+
+/**
+ * Explicit delete-workspace-everywhere intent. The mass-deletion
+ * guard would otherwise (correctly) refuse the sudden collapse;
+ * this short-lived per-account marker is how the confirmed Settings
+ * action -- and only it -- authorises tombstoning everything.
+ */
+export function markIntentionalWorkspaceClear(userId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      recoveryKeyFor(INTENTIONAL_CLEAR_PREFIX, userId),
+      String(Date.now()),
+    );
+  } catch { /* guard will hold; Settings confirm path still works */ }
+}
+
+export function consumeIntentionalWorkspaceClear(userId: string): boolean {
+  if (typeof window === "undefined") return false;
+  const key = recoveryKeyFor(INTENTIONAL_CLEAR_PREFIX, userId);
+  const raw = window.localStorage.getItem(key);
+  if (!raw) return false;
+  window.localStorage.removeItem(key);
+  const at = Number(raw);
+  return Number.isFinite(at) && Date.now() - at < 10 * 60_000;
+}
+
+function workspaceItemCount(data: WorkspaceData): number {
+  return [
+    data.chats, data.groups, data.tasks, data.courses, data.resources,
+    data.decks, data.quizzes, data.results, data.textbooks ?? [],
+    data.documentMeta ?? [], data.confidenceLog ?? [], data.agentAudit ?? [],
+  ].reduce((total, list) => total + list.length, 0);
+}
+
+/**
+ * Before a write replaces a good copy with a suddenly-collapsed one
+ * (app bug, bad merge), keep the good bytes as the backup slot.
+ * Intentional clears remove the key directly and never reach here.
+ */
+function backupBeforeMassShrink(userId: string, next: WorkspaceData): void {
+  try {
+    const existingRaw = window.localStorage.getItem(storageKeyFor(userId));
+    if (!existingRaw || existingRaw === "{}") return;
+    // Hot path (flashcard rating writes constantly): reuse the parse
+    // cache count instead of re-parsing megabytes on every write.
+    let before: number;
+    if (workspaceCache && workspaceCache.userId === userId && workspaceCache.raw === existingRaw) {
+      before = workspaceItemCount(workspaceCache.data);
+    } else {
+      const report = parseWorkspaceDataWithReport(JSON.parse(existingRaw));
+      if (report.notAnObject || report.invalidSections.length > 0) return;
+      before = workspaceItemCount(report.data);
+    }
+    const after = workspaceItemCount(next);
+    if (before >= 10 && after <= before / 2) {
+      storeRecoveryCopy(
+        BACKUP_PREFIX, userId, existingRaw,
+        "Workspace suddenly shrank by half or more on this device",
+        [], false,
+      );
+    }
+  } catch {
+    // Existing copy unreadable: readWorkspace quarantine owns that.
+  }
 }
 
 export function activeWorkspaceUserId(): string | null {
@@ -423,17 +726,45 @@ export function readWorkspace(): WorkspaceData {
   if (typeof window === "undefined") return emptyWorkspace();
   const userId = activeWorkspaceUserId();
   if (!userId) return emptyWorkspace();
+  const raw = window.localStorage.getItem(storageKeyFor(userId)) || "{}";
+  if (workspaceCache && workspaceCache.userId === userId && workspaceCache.raw === raw) {
+    return workspaceCache.data;
+  }
+  let parsed: unknown;
   try {
-    const raw = window.localStorage.getItem(storageKeyFor(userId)) || "{}";
-    if (workspaceCache && workspaceCache.userId === userId && workspaceCache.raw === raw) {
-      return workspaceCache.data;
-    }
-    const data = parseWorkspaceData(JSON.parse(raw));
-    workspaceCache = { userId, raw, data };
-    return data;
+    parsed = JSON.parse(raw);
   } catch {
+    // Corrupt bytes: quarantine them exactly, report active
+    // corruption so sync holds pushes instead of tombstoning the
+    // account copy from this collapsed empty workspace.
+    if (raw !== "{}") {
+      storeRecoveryCopy(
+        QUARANTINE_PREFIX, userId, raw,
+        "Local workspace data could not be read (invalid JSON)",
+        [], true,
+      );
+    }
     return emptyWorkspace();
   }
+  const report = parseWorkspaceDataWithReport(parsed);
+  const droppedSections = Object.keys(report.droppedItems);
+  if (report.notAnObject || report.invalidSections.length > 0 || droppedSections.length > 0) {
+    storeRecoveryCopy(
+      QUARANTINE_PREFIX, userId, raw,
+      report.notAnObject
+        ? "Local workspace data was not a workspace object"
+        : "Some local workspace sections failed validation",
+      [...new Set([...report.invalidSections, ...droppedSections])],
+      true,
+    );
+  } else if (workspaceCorruption(userId)) {
+    // A clean copy replaced the corrupt one (restore merge or a
+    // fresh write): corruption is no longer active. The quarantined
+    // bytes stay available for export until discarded in Settings.
+    setRecoveryActive(QUARANTINE_PREFIX, userId, false);
+  }
+  workspaceCache = { userId, raw, data: report.data };
+  return report.data;
 }
 
 /** Returns false when browser storage is full — callers must tell the student. */
@@ -442,12 +773,17 @@ export function writeWorkspace(data: WorkspaceData): boolean {
   const userId = activeWorkspaceUserId();
   if (!userId) return false;
   const parsed = parseWorkspaceData(data);
+  backupBeforeMassShrink(userId, parsed);
   const raw = JSON.stringify(parsed);
   try {
     window.localStorage.setItem(storageKeyFor(userId), raw);
   } catch {
     return false;
   }
+  // A clean write replacing corrupt bytes deactivates corruption
+  // (quarantined copy retained); the provider's persisted quarantine
+  // and the mass-deletion guard still hold any collapsed sections.
+  if (workspaceCorruption(userId)) setRecoveryActive(QUARANTINE_PREFIX, userId, false);
   // Prime the cache before dispatching, so listeners re-reading the
   // workspace get this exact object instead of re-parsing storage.
   workspaceCache = { userId, raw, data: parsed };
@@ -467,9 +803,11 @@ export function persistWorkspace(data: WorkspaceData): { ok: boolean; data: Work
     || (count(parsed) > count(data) && raw.length < JSON.stringify(data).length - 2);
   const userId = typeof window === "undefined" ? null : activeWorkspaceUserId();
   if (!userId) return { ok: false, data: parsed, dropped };
+  backupBeforeMassShrink(userId, parsed);
   try {
     window.localStorage.setItem(storageKeyFor(userId), raw);
   } catch { return { ok: false, data: parsed, dropped }; }
+  if (workspaceCorruption(userId)) setRecoveryActive(QUARANTINE_PREFIX, userId, false);
   workspaceCache = { userId, raw, data: parsed };
   window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
   return { ok: true, data: parsed, dropped };
@@ -480,7 +818,14 @@ export function clearWorkspace() {
   if (typeof window === "undefined") return;
   workspaceCache = null;
   const userId = activeWorkspaceUserId();
-  if (userId) window.localStorage.removeItem(storageKeyFor(userId));
+  if (userId) {
+    // Confirmed delete-everywhere: authorise the mass tombstone the
+    // guard would otherwise refuse, and drop recovery copies so
+    // deleted data does not linger on this device.
+    markIntentionalWorkspaceClear(userId);
+    discardWorkspaceRecovery(userId);
+    window.localStorage.removeItem(storageKeyFor(userId));
+  }
   window.localStorage.removeItem(LEGACY_KEY);
   window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
 }

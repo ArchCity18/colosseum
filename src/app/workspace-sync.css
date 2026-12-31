@@ -50,3 +50,21 @@
   .sync-pill-full { display: none; }
   .sync-pill-short { display: inline; }
 }
+
+.sync-pill.is-recovery-needed {
+  cursor: pointer;
+  font-family: inherit;
+  background: var(--amber-soft, #faf0dc);
+  border-color: var(--amber-border, #e3cf9e);
+  color: #6b5210;
+}
+[data-theme="dark"] .sync-pill.is-recovery-needed { background: #3a2f14; border-color: #6b5210; color: #e3c878; }
+
+.sync-health-sizes { list-style: none; margin: 0.5rem 0; padding: 0; }
+.sync-health-sizes li {
+  display: flex; justify-content: space-between; gap: 1rem;
+  padding: 0.25rem 0; border-bottom: 1px solid var(--line, #d8ded8);
+}
+.sync-health-warn { color: #6b5210; font-weight: 600; }
+[data-theme="dark"] .sync-health-warn { color: #e3c878; }
+.sync-health-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }

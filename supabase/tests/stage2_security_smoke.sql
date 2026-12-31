@@ -163,9 +163,16 @@ begin
      or not has_table_privilege('authenticated', 'public.messages', 'insert')
      or not has_table_privilege('authenticated', 'public.message_reactions', 'delete')
      or not has_table_privilege('authenticated', 'public.academic_courses', 'delete')
-     or not has_table_privilege('authenticated', 'public.workspace_sections', 'update')
+     or not has_table_privilege('authenticated', 'public.workspace_sections', 'select')
      or not has_column_privilege('authenticated', 'public.profiles', 'display_name', 'select') then
     raise exception 'smoke: an app table path lost its grant';
+  end if;
+  -- Stage 4 (0027): workspace writes are RPC-only; direct update
+  -- must stay revoked so the revision CAS cannot be bypassed.
+  if has_table_privilege('authenticated', 'public.workspace_sections', 'insert')
+     or has_table_privilege('authenticated', 'public.workspace_sections', 'update')
+     or has_table_privilege('authenticated', 'public.workspace_sections', 'delete') then
+    raise exception 'smoke: workspace_sections direct write grant returned (0027 regression)';
   end if;
   if has_column_privilege('authenticated', 'public.profiles', 'institution_id', 'select')
      or has_column_privilege('authenticated', 'public.profiles', 'created_at', 'update') then
