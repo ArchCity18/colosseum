@@ -45,9 +45,29 @@ import {
  *   untouched default) loses to any stamped one, so a fresh device
  *   with default settings never overwrites the student's real ones.
  *
- * Clock note: timestamps come from device clocks. A device whose
- * clock is far ahead can win conflicts it should lose; that is the
- * accepted cost of offline-first LWW without a server clock per item.
+ * Clock note (Stage 4): timestamps come from device clocks, but LWW
+ * is bounded. A stamp further than MAX_CLOCK_SKEW_MS in the future
+ * is clamped to now+skew for comparison and rewritten clamped in
+ * the merged output (and server-side on push under 0027), so from
+ * first contact with the server or a sane device a fast clock can
+ * win for at most the skew window, never forever. The provider also stamps with a
+ * server-corrected, monotonic clock (offset learned from the push
+ * RPC's server_time, migration 0027; pre-migration from section
+ * updated_at), and 0027 clamps stamps server-side on push.
+ *
+ * Tombstone GC (Stage 4): tombstones older than
+ * TOMBSTONE_RETENTION_MS are pruned during merge. A device offline
+ * longer than the horizon that still holds the deleted item can
+ * resurrect it on return -- the accepted trade-off that bounds
+ * tombstone growth; 180 days is far beyond a semester break.
+ *
+ * Mass-deletion guard (Stage 4): stampChanges refuses to mint
+ * tombstones when a section suddenly loses >= half its items (and
+ * >= MASS_DELETION_MIN_ITEMS) in one step, unless the caller passes
+ * allowMassDeletion (the explicit delete-workspace / confirm-
+ * deletion flows). A corrupt local copy collapsing to empty can
+ * therefore never tombstone the account copy; the provider
+ * quarantines the section and restores by union merge instead.
  *
  * Schema versioning (migration 0022): every payload carries
  * schemaVersion (and the row carries schema_version). Version 1 is
@@ -185,6 +205,54 @@ export function partitionSectionsByVersion(
 
 /** Per-section payload size bound, mirrored by the SQL check in 0018. */
 export const MAX_SECTION_BYTES = 8 * 1024 * 1024;
+
+/** How far ahead of now a stamp may be before it is clamped. */
+export const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+
+/** Tombstones older than this are pruned during merge (see header). */
+export const TOMBSTONE_RETENTION_MS = 180 * 24 * 60 * 60_000;
+
+/** Mass-deletion guard thresholds (see header). */
+export const MASS_DELETION_MIN_ITEMS = 10;
+export const MASS_DELETION_RATIO = 0.5;
+
+/** Clamp a stamp (ms) to at most now + MAX_CLOCK_SKEW_MS. */
+export function clampStampMs(stampMs: number, nowMs: number): number {
+  return Math.min(stampMs, nowMs + MAX_CLOCK_SKEW_MS);
+}
+
+/** Effective ISO stamp for comparison/output: future stamps clamped. */
+export function effectiveStamp(stamp: string, nowMs: number): string {
+  const ms = Date.parse(stamp);
+  if (!Number.isFinite(ms)) return stamp;
+  const clamped = clampStampMs(ms, nowMs);
+  return clamped === ms ? stamp : new Date(clamped).toISOString();
+}
+
+/**
+ * Next stamp from a server-corrected monotonic clock. candidate is
+ * device time corrected by the learned server offset; stamps never
+ * go backwards within the skew window (hybrid-logical-clock lite),
+ * but a poisoned last stamp far in the future (fast clock before
+ * correction) is abandoned instead of pinning every future stamp.
+ */
+export function nextStampMs(
+  deviceNowMs: number,
+  serverOffsetMs: number,
+  lastStampMs: number,
+): number {
+  const candidate = deviceNowMs + serverOffsetMs;
+  if (lastStampMs > candidate + MAX_CLOCK_SKEW_MS) return candidate;
+  return Math.max(candidate, lastStampMs + 1);
+}
+
+/** Offset to add to device time to approximate server time. */
+export function serverOffsetFrom(serverTimeIso: unknown, deviceNowMs: number): number | null {
+  if (typeof serverTimeIso !== "string") return null;
+  const serverMs = Date.parse(serverTimeIso);
+  if (!Number.isFinite(serverMs)) return null;
+  return serverMs - deviceNowMs;
+}
 
 export type SectionPayload = {
   /** Payload shape version; absent in pre-versioning payloads (= 1). */
@@ -400,6 +468,7 @@ export function mergeSection(
   section: WorkspaceSection,
   local: SectionPayload | undefined,
   remote: SectionPayload | undefined,
+  nowMs: number = Date.now(),
 ): SectionPayload {
   const a = normalizePayload(section, local ?? emptyPayload(section));
   const b = normalizePayload(section, remote ?? emptyPayload(section));
@@ -410,20 +479,35 @@ export function mergeSection(
   );
 
   if (!isArraySection(section)) {
-    const aTime = a.valueUpdatedAt ? Date.parse(a.valueUpdatedAt) : 0;
-    const bTime = b.valueUpdatedAt ? Date.parse(b.valueUpdatedAt) : 0;
+    // Bounded LWW: future stamps clamp to now+skew (see header).
+    const aTime = a.valueUpdatedAt ? clampStampMs(Date.parse(a.valueUpdatedAt), nowMs) : 0;
+    const bTime = b.valueUpdatedAt ? clampStampMs(Date.parse(b.valueUpdatedAt), nowMs) : 0;
     let winner: SectionPayload;
     if (aTime !== bTime) winner = aTime > bTime ? a : b;
     else if (a.value === undefined && b.value !== undefined) winner = b;
     else if (b.value === undefined && a.value !== undefined) winner = a;
     else winner = canonicalJson(a.value) >= canonicalJson(b.value) ? a : b;
-    return { schemaVersion, value: winner.value, valueUpdatedAt: winner.valueUpdatedAt };
+    return {
+      schemaVersion,
+      value: winner.value,
+      valueUpdatedAt: winner.valueUpdatedAt
+        ? effectiveStamp(winner.valueUpdatedAt, nowMs)
+        : undefined,
+    };
   }
 
   const tombstones: Record<string, string> = {};
   for (const source of [a.tombstones ?? {}, b.tombstones ?? {}]) {
     for (const [id, stamp] of Object.entries(source)) {
-      tombstones[id] = laterIso(tombstones[id], stamp) as string;
+      // GC: prune tombstones past the retention horizon on both
+      // sides before union, so pruning sticks instead of the other
+      // device re-adding them forever. Future stamps clamp first,
+      // so a fast clock cannot make a fresh tombstone look old --
+      // and a sane device never prunes a tombstone it has not held
+      // for the full horizon by its own (server-corrected) clock.
+      if (Date.parse(stamp) < nowMs - TOMBSTONE_RETENTION_MS) continue;
+      const effective = effectiveStamp(stamp, nowMs);
+      tombstones[id] = laterIso(tombstones[id], effective) as string;
     }
   }
 
@@ -433,8 +517,13 @@ export function mergeSection(
     for (const item of side.items ?? []) {
       const id = itemIdFor(section, item);
       if (!id) continue;
-      const explicitMeta = side.meta?.[id];
-      const stamp = laterIso(explicitMeta, fallbackTimestamp(item)) as string;
+      const explicitMeta = side.meta?.[id]
+        ? effectiveStamp(side.meta[id], nowMs)
+        : undefined;
+      const stamp = effectiveStamp(
+        laterIso(explicitMeta, fallbackTimestamp(item)) as string,
+        nowMs,
+      );
       const list = byId.get(id) ?? [];
       list.push({ item, stamp, explicitMeta });
       byId.set(id, list);
@@ -467,10 +556,57 @@ export function mergeSection(
   return { schemaVersion, items: sortItems(section, items), meta, tombstones };
 }
 
-export function mergeSectionMaps(local: SectionMap, remote: SectionMap): SectionMap {
+export function mergeSectionMaps(
+  local: SectionMap,
+  remote: SectionMap,
+  nowMs: number = Date.now(),
+): SectionMap {
   const out: SectionMap = {};
   for (const section of WORKSPACE_SECTIONS) {
-    out[section] = mergeSection(section, local[section], remote[section]);
+    out[section] = mergeSection(section, local[section], remote[section], nowMs);
+  }
+  return out;
+}
+
+export type MassDeletion = {
+  section: WorkspaceSection;
+  previous: number;
+  removed: number;
+};
+
+/**
+ * Sections whose item count collapsed in one step past the guard
+ * thresholds -- the signature of a corrupt/truncated local copy,
+ * not of a student deleting items one by one (each of those stamps
+ * incrementally against an updated snapshot).
+ */
+export function assessMassDeletion(
+  prevSnapshot: SectionMap | undefined,
+  nextData: WorkspaceData,
+): MassDeletion[] {
+  const out: MassDeletion[] = [];
+  for (const section of WORKSPACE_SECTIONS) {
+    if (!isArraySection(section)) continue;
+    const prev = prevSnapshot?.[section];
+    const prevIds = new Set<string>(Object.keys(prev?.itemHashes ?? {}));
+    if (prev?.items) {
+      for (const item of prev.items) {
+        const id = itemIdFor(section, item);
+        if (id) prevIds.add(id);
+      }
+    }
+    if (prevIds.size < MASS_DELETION_MIN_ITEMS) continue;
+    const items = (nextData[section as keyof WorkspaceData] as unknown[] | undefined) ?? [];
+    const seen = new Set(
+      items.map((item) => itemIdFor(section, item)).filter(Boolean) as string[],
+    );
+    const removed = [...prevIds].filter((id) => !seen.has(id)).length;
+    if (
+      removed >= MASS_DELETION_MIN_ITEMS &&
+      removed >= prevIds.size * MASS_DELETION_RATIO
+    ) {
+      out.push({ section, previous: prevIds.size, removed });
+    }
   }
   return out;
 }
@@ -492,12 +628,34 @@ export function stampChanges(
   prevSnapshot: SectionMap | undefined,
   nextData: WorkspaceData,
   now: string,
+  options?: { allowMassDeletion?: boolean },
 ): SectionMap {
+  const guarded = options?.allowMassDeletion
+    ? new Set<WorkspaceSection>()
+    : new Set(assessMassDeletion(prevSnapshot, nextData).map((entry) => entry.section));
   const out: SectionMap = {};
   for (const section of WORKSPACE_SECTIONS) {
     const prev = prevSnapshot?.[section];
     if (!isArraySection(section)) {
       const value = nextData[section as keyof WorkspaceData];
+      // A corrupt local copy parses academicSettings back to the
+      // untouched default; stamping that reset would overwrite the
+      // student's real settings everywhere. Hold the previous value
+      // unless the caller explicitly allows a mass reset.
+      if (
+        section === "academicSettings" &&
+        !options?.allowMassDeletion &&
+        prev?.value !== undefined &&
+        canonicalJson(prev.value) !== canonicalJson(DEFAULT_ACADEMIC_SETTINGS) &&
+        canonicalJson(value) === canonicalJson(DEFAULT_ACADEMIC_SETTINGS)
+      ) {
+        out[section] = {
+          schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
+          value: prev.value,
+          valueUpdatedAt: prev.valueUpdatedAt,
+        };
+        continue;
+      }
       const changed = !prev || canonicalJson(prev.value) !== canonicalJson(value);
       out[section] = {
         schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
@@ -527,8 +685,13 @@ export function stampChanges(
       }
     }
     const tombstones: Record<string, string> = { ...(prev?.tombstones ?? {}) };
-    for (const id of Object.keys(prevHashes)) {
-      if (!seen.has(id)) tombstones[id] = laterIso(tombstones[id], now) as string;
+    // Mass-deletion guard: a collapsed section mints no tombstones.
+    // Union merge with the account copy then restores the items
+    // instead of the deletion propagating to every device.
+    if (!guarded.has(section)) {
+      for (const id of Object.keys(prevHashes)) {
+        if (!seen.has(id)) tombstones[id] = laterIso(tombstones[id], now) as string;
+      }
     }
     out[section] = { schemaVersion: CURRENT_SYNC_SCHEMA_VERSION, items: [...items], meta, tombstones };
   }
@@ -605,4 +768,146 @@ export function isEmptySectionPayload(section: WorkspaceSection, payload: Sectio
     return canonicalJson(payload.value) === canonicalJson(DEFAULT_ACADEMIC_SETTINGS);
   }
   return false;
+}
+
+/** Per-section size against the 8 MiB sync ceiling, for honest UI. */
+export type SectionSize = {
+  section: WorkspaceSection;
+  bytes: number;
+  limit: number;
+  ratio: number;
+  level: "ok" | "warn" | "critical" | "over";
+};
+
+export const SECTION_SIZE_WARN_RATIO = 0.75;
+export const SECTION_SIZE_CRITICAL_RATIO = 0.9;
+
+export function sectionSizeReport(sections: SectionMap): SectionSize[] {
+  const out: SectionSize[] = [];
+  for (const section of WORKSPACE_SECTIONS) {
+    const payload = sections[section];
+    if (!payload) continue;
+    const bytes = sectionPayloadBytes(payload);
+    const ratio = bytes / MAX_SECTION_BYTES;
+    out.push({
+      section,
+      bytes,
+      limit: MAX_SECTION_BYTES,
+      ratio,
+      level:
+        bytes > MAX_SECTION_BYTES ? "over"
+        : ratio >= SECTION_SIZE_CRITICAL_RATIO ? "critical"
+        : ratio >= SECTION_SIZE_WARN_RATIO ? "warn"
+        : "ok",
+    });
+  }
+  return out.sort((a, b) => b.bytes - a.bytes);
+}
+
+/**
+ * Persisted per-account sync state (dirty queue, revisions, snapshot
+ * hashes, quarantine, clock correction). Kept in the pure layer so
+ * interrupted-sync recovery and account-switch isolation are testable
+ * without a browser: the queue is one JSON value under a per-account
+ * key, written before any push is attempted, so a crash or reload
+ * mid-sync resumes from exactly this state.
+ */
+export type PersistedSyncState = {
+  pending: boolean;
+  dirty: WorkspaceSection[];
+  revisions: Partial<Record<WorkspaceSection, number>>;
+  snapshot: SectionMap;
+  lastSyncedAt: string | null;
+  readOnly: WorkspaceSection[];
+  /** Sections held from pushing pending recovery/confirmation. */
+  quarantined: WorkspaceSection[];
+  /** Learned server-clock offset (ms to add to device time). */
+  serverOffsetMs: number;
+  /** Last stamp issued by this device (monotonic clock state). */
+  lastStampMs: number;
+};
+
+const STATE_PREFIX = "colosseum.workspace-sync.v1";
+
+export function syncStateKeyFor(userId: string): string {
+  return `${STATE_PREFIX}.${encodeURIComponent(userId)}`;
+}
+
+function sanitizeSnapshot(raw: unknown): SectionMap {
+  const out: SectionMap = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const section of WORKSPACE_SECTIONS) {
+    const payload = (raw as Record<string, unknown>)[section];
+    if (!payload || typeof payload !== "object") continue;
+    const record = payload as Record<string, unknown>;
+    const stamps = (value: unknown, isHash = false): Record<string, string> => {
+      const map: Record<string, string> = {};
+      if (value && typeof value === "object") {
+        for (const [key, stamp] of Object.entries(value as Record<string, unknown>)) {
+          if (typeof stamp !== "string") continue;
+          // Hashes are not dates; stamps must parse or be dropped.
+          if (isHash || Number.isFinite(Date.parse(stamp))) map[key] = stamp;
+        }
+      }
+      return map;
+    };
+    if ("itemHashes" in record || "meta" in record || "tombstones" in record) {
+      out[section] = {
+        itemHashes: stamps(record.itemHashes, true),
+        meta: stamps(record.meta),
+        tombstones: stamps(record.tombstones),
+      };
+    } else {
+      out[section] = {
+        value: record.value,
+        valueUpdatedAt:
+          typeof record.valueUpdatedAt === "string" &&
+          Number.isFinite(Date.parse(record.valueUpdatedAt))
+            ? record.valueUpdatedAt
+            : undefined,
+      };
+    }
+  }
+  return out;
+}
+
+/**
+ * Validate persisted sync state instead of trusting it: a corrupt
+ * queue must degrade to "no state" (re-baseline + union merge, which
+ * cannot delete) rather than crash or invent revisions/tombstones.
+ * Unknown fields from older/newer clients are ignored/defaulted.
+ */
+export function sanitizePersistedSyncState(raw: unknown): PersistedSyncState | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const parsed = raw as Record<string, unknown>;
+  const revisions: Partial<Record<WorkspaceSection, number>> = {};
+  if (parsed.revisions && typeof parsed.revisions === "object") {
+    for (const [section, revision] of Object.entries(
+      parsed.revisions as Record<string, unknown>,
+    )) {
+      if (
+        isWorkspaceSection(section) &&
+        typeof revision === "number" &&
+        Number.isInteger(revision) &&
+        revision >= 0
+      ) {
+        revisions[section] = revision;
+      }
+    }
+  }
+  const sectionList = (value: unknown): WorkspaceSection[] =>
+    Array.isArray(value) ? [...new Set(value.filter(isWorkspaceSection))] : [];
+  const finite = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return {
+    pending: parsed.pending === true,
+    dirty: sectionList(parsed.dirty),
+    revisions,
+    snapshot: sanitizeSnapshot(parsed.snapshot),
+    lastSyncedAt: typeof parsed.lastSyncedAt === "string" ? parsed.lastSyncedAt : null,
+    readOnly: sectionList(parsed.readOnly),
+    quarantined: sectionList(parsed.quarantined),
+    serverOffsetMs: finite(parsed.serverOffsetMs),
+    lastStampMs: finite(parsed.lastStampMs),
+  };
 }
