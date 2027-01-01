@@ -475,3 +475,6 @@
   white-space: nowrap;
 }
 :root[data-theme="dark"] .eddy-drawer-guide { color: var(--green); }
+
+/* Eddy audit Stage 1: consent toggle above the collapsed panel */
+.agent-consent-visible { border-color: var(--green-border); }

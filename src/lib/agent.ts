@@ -175,13 +175,18 @@ export type AgentModel = (input: {
 }) => Promise<AgentModelTurn>;
 
 export type AgentRunResult = {
-  status: "completed" | "needs-approval" | "refused-budget" | "step-cap" | "failed" | "escalated";
+  status: "completed" | "needs-approval" | "refused-budget" | "step-cap" | "failed" | "escalated" | "settings";
   answer: string;
   proposals: AgentProposal[];
   audit: AgentAuditEntry[];
   steps: number;
   toolSuccesses: number;
-  credits: { baseAssistant: number; proposedAssistant: number; proposedDocument: number };
+  credits: {
+    /** Actual base credits still charged after any confirmed refund. */
+    baseAssistant: number; proposedAssistant: number; proposedDocument: number;
+    refundStatus?: "not-needed" | "refunded" | "refund-failed";
+  };
+  settingsAction?: AgentSettingsIntent | null;
   gapTopic: string | null;
   deepLinks: { label: string; href: string }[];
   /** RAG citations actually retrieved this run (document — section). */
@@ -277,15 +282,77 @@ export function memoryTextIsInstruction(text: string): boolean {
  */
 export function agentChargeDecision(outcome: {
   status: AgentRunResult["status"]; toolSuccesses: number;
+  proposalCount?: number; answer?: string;
 }): { refundBase: boolean; reason: string } {
+  if (outcome.status === "settings") return { refundBase: true, reason: "deterministic settings action; no model ran and no charge applies" };
   if (outcome.status === "escalated") return { refundBase: true, reason: "escalation asks the student to decide; no model ran" };
-  if (outcome.status === "refused-budget" && outcome.toolSuccesses === 0) {
+  if (outcome.status === "step-cap") {
+    return { refundBase: true, reason: "step cap delivered no final answer or proposal" };
+  }
+  if (outcome.status === "completed" && outcome.answer !== undefined && !outcome.answer.trim()) {
+    return { refundBase: true, reason: "empty answer delivered nothing" };
+  }
+  if (outcome.status === "refused-budget" && outcome.toolSuccesses === 0 && !(outcome.proposalCount ?? 0)) {
     return { refundBase: true, reason: "budget refusal before any tool evidence was delivered" };
   }
   if (outcome.status === "failed" && outcome.toolSuccesses === 0) {
     return { refundBase: true, reason: "provider failure/timeout/abort before any tool success" };
   }
   return { refundBase: false, reason: "read evidence, a proposal, or a completed answer was delivered" };
+}
+
+/**
+ * Deterministic settings intent (Eddy audit Stage 1): consent and
+ * learned-data controls are UI actions, never model goals. Patterns
+ * are deliberately narrow and anchored to a control phrase so study
+ * goals that merely mention memory/settings still run normally.
+ * Handling costs zero credits and never reaches propose_memory.
+ */
+export type AgentSettingsIntent =
+  | { kind: "consent-on" } | { kind: "consent-off" }
+  | { kind: "show-learned" } | { kind: "forget-guidance" }
+  | { kind: "settings-help" };
+
+export function detectAgentSettingsIntent(goal: string): AgentSettingsIntent | null {
+  const text = goal.trim().toLowerCase().replace(/[.!?]+$/, "");
+  const consentNoun = "(?:self[- ]learning(?: consent)?|learning|consent|memory learning|eddy learning)";
+  if (new RegExp(`^(?:please )?(?:turn|switch|set) ${consentNoun} on$`).test(text) ||
+      new RegExp(`^(?:please )?(?:enable|allow|start) ${consentNoun}$`).test(text) ||
+      /^(?:please )?let eddy learn(?: my patterns)?$/.test(text)) return { kind: "consent-on" };
+  if (new RegExp(`^(?:please )?(?:turn|switch|set) ${consentNoun} off$`).test(text) ||
+      new RegExp(`^(?:please )?(?:disable|stop|disallow) ${consentNoun}$`).test(text) ||
+      /^(?:please )?stop eddy learning(?: my patterns)?$/.test(text)) return { kind: "consent-off" };
+  if (/^(?:please )?(?:show|open|view)(?: me)? (?:what eddy has learned|what you have learned|my learned (?:data|patterns)|eddy'?s memory)$/.test(text) ||
+      /^what (?:has eddy|have you) learned(?: about me)?$/.test(text)) return { kind: "show-learned" };
+  if (/^(?:please )?(?:forget|delete|erase|clear) (?:everything|all)(?: eddy has learned| you have learned| my learned (?:data|patterns))?$/.test(text) ||
+      /^how (?:do i|can i) (?:forget|delete|erase|clear).*(?:learned|memory|patterns)$/.test(text)) {
+    return { kind: "forget-guidance" };
+  }
+  if (/^(?:where is|how do i (?:find|change)|open|show me) (?:the )?(?:self[- ]learning|consent|eddy) (?:setting|settings|toggle|controls?)$/.test(text) ||
+      /^(?:eddy )?settings$/.test(text)) return { kind: "settings-help" };
+  return null;
+}
+
+export function agentSettingsResult(intent: AgentSettingsIntent, consent?: boolean): AgentRunResult {
+  const answer = intent.kind === "consent-on"
+    ? consent === true
+      ? "Self-learning is already on. The toggle is at the top of Ask Eddy, above “What Eddy has learned”. No credits were charged."
+      : "Self-learning is on. Eddy can now learn your study patterns; the toggle stays at the top of Ask Eddy so you can turn it off any time. No credits were charged."
+    : intent.kind === "consent-off"
+      ? consent === false
+        ? "Self-learning is already off. Anything Eddy learned before stays listed under “What Eddy has learned” until you forget it. No credits were charged."
+        : "Self-learning is off. Eddy will not read or write learned patterns. Anything learned before stays listed under “What Eddy has learned” until you forget it. No credits were charged."
+      : intent.kind === "show-learned"
+        ? "Here is “What Eddy has learned” — every pattern is listed with its own Forget button, plus download and forget-everything controls. No credits were charged."
+        : intent.kind === "forget-guidance"
+          ? "I have opened “What Eddy has learned”. Nothing has been forgotten yet: use a Forget button for one item, or “Forget everything Eddy has learned” at the bottom. No credits were charged."
+          : "Eddy's self-learning toggle is at the top of Ask Eddy, above “What Eddy has learned”. You can also type “turn self-learning on” or “turn self-learning off” here — settings actions are free.";
+  return {
+    status: "settings", answer, proposals: [], audit: [], steps: 0, toolSuccesses: 0,
+    credits: { baseAssistant: 0, proposedAssistant: 0, proposedDocument: 0, refundStatus: "not-needed" },
+    gapTopic: null, deepLinks: [], citations: [], confidence: "high", loop: [], escalation: null,
+    settingsAction: intent,
+  };
 }
 
 function searchDocuments(snapshot: AgentSnapshot, query: string) {
@@ -363,6 +430,7 @@ function audit(action: string, detail: string, now: Date,
 /** IA classify-before-action: request kind + risk, logged in audit. */
 export function classifyAgentRequest(goal: string): { kind: string; risk: "low" | "consequential" } {
   const text = goal.toLowerCase();
+  if (detectAgentSettingsIntent(goal)) return { kind: "settings", risk: "low" };
   if (/prepare me for my exam|exam prep|revision plan/.test(text)) return { kind: "exam-prep", risk: "consequential" };
   if (/generate|create|make/.test(text)) return { kind: "generation", risk: "consequential" };
   if (/find|where|search|explain|what|why|how/.test(text)) return { kind: "question", risk: "low" };
@@ -421,17 +489,23 @@ export async function runAgentHarness(input: {
   let reflections = 0;
   const result = (status: AgentRunResult["status"], answer: string,
     proposals: AgentProposal[] = [], steps = 0, toolSuccesses = 0,
-    deepLinks: AgentRunResult["deepLinks"] = []): AgentRunResult => ({
+    deepLinks: AgentRunResult["deepLinks"] = [], deliveredProposals = proposals.length): AgentRunResult => ({
     status, answer, proposals, audit: entries, steps, toolSuccesses, deepLinks,
     citations, loop, escalation,
     confidence: citations.length >= 2 ? "high" : citations.length === 1 ? "medium" : "low",
     credits: {
-      baseAssistant: status === "refused-budget" || status === "escalated" ? 0 : base,
+      // Display the charge decision itself, so a refunded run can
+      // never render as credits used (and vice versa mid-loop).
+      baseAssistant: agentChargeDecision({ status, toolSuccesses, proposalCount: deliveredProposals, answer }).refundBase ? 0 : base,
       proposedAssistant: proposals.reduce((n, p) => n + p.costAssistant, 0),
       proposedDocument: proposals.reduce((n, p) => n + p.costDocument, 0),
     },
+    settingsAction: null,
     gapTopic: /i don'?t know/i.test(answer) ? input.goal.slice(0, 120) : null,
   });
+
+  const settingsIntent = detectAgentSettingsIntent(input.goal);
+  if (settingsIntent) return agentSettingsResult(settingsIntent, input.memory?.consent);
 
   if (input.budgetAssistantCredits < base) {
     entries.push(audit("refused-budget", `budget ${input.budgetAssistantCredits} < base ${base}`, now));
@@ -532,8 +606,14 @@ export async function runAgentHarness(input: {
         transcript.push({ role: "user", content: "That answer was too thin. Reflect against the original goal, use the tool evidence and citations you already have, and give a complete answer." });
         continue;
       }
+      if (!answer) {
+        entries.push(audit("empty-answer", `steps ${step}`, now));
+        return result("failed",
+          "Eddy couldn't produce an answer, so the base charge is refunded. Try again in a moment.",
+          [], step, toolSuccesses, deepLinks);
+      }
       entries.push(audit("completed", `steps ${step}`, now, base));
-      return result("completed", answer || "Done.", [], step, toolSuccesses, deepLinks);
+      return result("completed", answer, [], step, toolSuccesses, deepLinks);
     }
 
     const proposals: AgentProposal[] = [];
@@ -604,7 +684,7 @@ export async function runAgentHarness(input: {
         entries.push(audit("refused-budget", `proposed assistant ${assistantCost}, document ${docCost}`, now));
         return result("refused-budget",
           `That plan would exceed the budget you set for this run (base ${base} + ${assistantCost} assistant, ${docCost} document credits), so nothing was executed or charged beyond the base run. Raise the budget or ask for a smaller plan.`,
-          [], step, toolSuccesses, deepLinks);
+          [], step, toolSuccesses, deepLinks, proposals.length);
       }
       return result("needs-approval",
         turn.text?.trim() || "Here is what I propose. Nothing runs until you approve it.",
@@ -612,9 +692,9 @@ export async function runAgentHarness(input: {
     }
   }
 
-  entries.push(audit("step-cap", `max ${maxSteps} steps`, now, base));
+  entries.push(audit("step-cap", `max ${maxSteps} steps`, now));
   return result("step-cap",
-    `Eddy hit the ${maxSteps}-step cap and stopped safely. Nothing was written or spent beyond the base run charge. Ask a narrower question to continue.`,
+    `Eddy hit the ${maxSteps}-step cap without a final answer or proposal, so the base charge is refunded and nothing was written or spent. Ask a narrower question to continue.`,
     [], maxSteps, toolSuccesses, deepLinks);
 }
 

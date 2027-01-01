@@ -11,7 +11,7 @@
  * agentMemory did before 0025; nothing else is affected.
  */
 
-export const GUIDE_VERSION = 2;
+export const GUIDE_VERSION = 3;
 
 export type GuideStatus = "completed" | "dismissed" | "offered";
 
@@ -114,7 +114,7 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
   {
     id: "ask-eddy",
     title: "And I am always up here",
-    body: "Tap Ask Eddy on any page and I will inspect your materials, propose a revision plan, and act only after you approve the exact action and cost. Want this tour again later? It lives in Help and Settings as “Show me around”.",
+    body: "Tap Ask Eddy on any page and I will inspect your materials, propose a revision plan, and act only after you approve the exact action and cost. Inside Ask Eddy, the self-learning toggle sits at the top — off by default, and typing “turn self-learning on” there is free. Want this tour again later? It lives in Help and Settings as “Show me around”.",
     target: "ask-eddy",
   },
 ] as const;
@@ -231,7 +231,7 @@ export const SECTION_GUIDES: Record<string, SectionGuide> = {
       step("as-ask", "Ask in the box below", "Type a question, or attach a photo of notes or a diagram. A normal answer costs 1 assistant credit.", "assistant", "assistant-composer"),
       step("as-council", "Turn on AI Council", "Press the Council toggle and two models answer while Qwen judges which is stronger. Council costs 3 credits.", "assistant", "assistant-council"),
       step("as-history", "Your chats are kept", "History keeps your conversations so you can rename, search and continue them on any device.", "assistant"),
-      step("as-eddy", "Or ask Eddy", "Ask Eddy up top inspects your materials and proposes a revision plan you approve before anything is spent.", "ask-eddy", "ask-eddy"),
+      step("as-eddy", "Or ask Eddy", "Ask Eddy up top inspects your materials and proposes a revision plan you approve before anything is spent. Its self-learning toggle is at the top of the panel, off by default.", "ask-eddy", "ask-eddy"),
     ],
   },
   "/courses": {
