@@ -10,9 +10,12 @@ import { parseTranscriptText } from "@/lib/transcript-parse";
 import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
-  deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
+  deadlineFailureBody,
   readFormDataBody, type RouteDeadline,
 } from "@/lib/api-reliability";
+import {
+  claimDurableIdempotency, idempotencyRefusal,
+} from "@/lib/durable-idempotency";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -195,22 +198,28 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     );
   }
 
-  const claim = generationIdempotencyGuard().claim(
-    "academic-extract", user.id, request.headers.get("idempotency-key"));
-  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
-    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  const claim = await claimDurableIdempotency(
+    supabase, "academic-extract", user.id, request.headers.get("idempotency-key"));
+  const idempotencyBlock = idempotencyRefusal(claim);
+  if (idempotencyBlock) {
+    return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
-  const settleClaim = (delivered: boolean) => {
-    if (claim.state === "claimed") claim.settle(delivered);
+  const settleClaim = async (
+    delivered: boolean, status?: number, code?: string,
+  ) => {
+    if (claim.state === "claimed" || claim.state === "no_key") {
+      await claim.settle(delivered, { status, code });
+    }
   };
   if (deadline.signal.aborted) {
-    settleClaim(false);
+    await settleClaim(false);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
   const charge = await consumeAiRequestUnits(supabase, "transcript_extract", 1);
-  if (charge.result === "unavailable") { settleClaim(false); return NextResponse.json({ error: "Transcript extraction is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
-  if (charge.result === "limited") { settleClaim(false); return NextResponse.json(accountCreditLimitBody("transcript extractions"), { status: 429 }); }
+  if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
+  if (charge.result === "unavailable") { await settleClaim(false); return NextResponse.json({ error: "Transcript extraction is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { await settleClaim(false); return NextResponse.json(accountCreditLimitBody("transcript extractions"), { status: 429 }); }
 
   try {
     const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: deadline.attemptTimeoutMs(45_000) } });
@@ -253,16 +262,16 @@ Never invent courses, grades, credits, or grade points that are not present or d
     const validated = responseSchema.parse(json);
     const outOfScale = validated.rows.find((row) => row.points > scaleMax);
     if (outOfScale) {
-      settleClaim(false);
+      await settleClaim(false);
       return NextResponse.json({ error: `Gemini returned a grade point above your ${scaleMax} point scale. Try structured text or review your grading settings.` }, { status: 422 });
     }
-    settleClaim(true);
+    await settleClaim(true);
     return NextResponse.json({
       rows: validated.rows,
       note: "Extracted automatically. Verify every grade, credit, and point value before saving.",
     });
   } catch (error) {
-    settleClaim(false);
+    await settleClaim(false);
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("academic_extract.failed", error, { route: "/api/academic-extract", status });
     if (deadline.signal.aborted) {

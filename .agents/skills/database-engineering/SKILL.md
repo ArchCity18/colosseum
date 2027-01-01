@@ -6,7 +6,7 @@ description: PostgreSQL architecture, migrations, transactions, indexing, concur
 # Database Engineering — Colosseum
 
 ## Ground truth
-- Supabase Postgres; schema evolves only through numbered migrations in `supabase/migrations/`, applied manually in order. Next number after 0027 (0028 = durable idempotency).
+- Supabase Postgres; schema evolves only through numbered migrations in `supabase/migrations/`, applied manually in order. Next number after 0029 (durable idempotency, api_idempotency_keys).
 - Key structures: `workspace_sections` (one JSONB row per user per section, revision CAS via `push_workspace_section`, schema_version downgrade refusal), academic records, groups/members/invites/messages, ai request counters, storage bucket.
 - Sync section cap 8 MiB; payload shape changes bump sync schema version so old clients go read-only instead of overwriting.
 

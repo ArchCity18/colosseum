@@ -17,7 +17,7 @@
  * approval ledger would add no protection against the owner — the
  * threat this binding stops is the model (or injected document text
  * steering the model) changing what executes versus what the student
- * saw and approved. Durable API idempotency remains migration 0028.
+ * saw and approved. Durable API idempotency is migration 0029.
  *
  * SHA-256 is implemented here in pure TypeScript so the identical code
  * runs on the server (binding at proposal time) and in the browser
