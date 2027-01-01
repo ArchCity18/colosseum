@@ -90,7 +90,11 @@ const memorySchema = z.object({
 
 export function parseAgentMemory(value: unknown): AgentMemory | undefined {
   const parsed = memorySchema.safeParse(value);
-  return parsed.success ? parsed.data : undefined;
+  // Client migration (live export 2027-01-01): failure patterns are
+  // diagnostics, not learned patterns. Strip any stored ones on read
+  // so existing copies clear on next save/sync; the audit log keeps
+  // the run history separately.
+  return parsed.success ? { ...parsed.data, failures: [] } : undefined;
 }
 
 export type MemoryWriteSource = "student-action" | "student-outcome" | "approved-proposal" | "document" | "model";
@@ -211,14 +215,13 @@ export function recordGap(memory: AgentMemory, gap: { id: string; topic: string 
 }
 
 /**
- * Failed-run pattern for candidate eval cases. Consent-gated,
- * anonymised pattern label only — callers must never pass document
- * content; the 200-char cap and label shape are the guardrail.
+ * Failed runs are diagnostics, not learned patterns (live export
+ * 2027-01-01 showed nine identical "run failed after 2 steps"
+ * entries polluting the learned panel/export). They belong in the
+ * audit log only. Kept as a clearing no-op for old callers.
  */
-export function recordFailurePattern(memory: AgentMemory, failure: { id: string; pattern: string }, now = new Date()): AgentMemory {
-  if (!canWriteMemory(memory, "student-action")) return memory;
-  const pattern = failure.pattern.replace(/\s+/g, " ").slice(0, 200);
-  return { ...memory, failures: [...memory.failures, { id: failure.id, pattern, at: now.toISOString() }].slice(-100), updatedAt: now.toISOString() };
+export function recordFailurePattern(memory: AgentMemory): AgentMemory {
+  return memory.failures.length ? { ...memory, failures: [] } : memory;
 }
 
 /**
@@ -256,7 +259,8 @@ export function recordOutcomes(
 
 /** Student-facing export of everything Eddy has learned (JSON text). */
 export function exportAgentMemory(memory: AgentMemory): string {
-  return JSON.stringify({ exportedFrom: "Colosseum — What Eddy has learned", memory }, null, 2);
+  const learned = { ...memory, failures: undefined };
+  return JSON.stringify({ exportedFrom: "Colosseum — What Eddy has learned", memory: learned }, null, 2);
 }
 
 /** Forget one item (topic/exam/feedback/correction/gap/failure/style). */

@@ -25,3 +25,16 @@ idempotency (95ae54e). No migration, no env vars, no manual steps.
 
 Remaining audit stages: 2 guide truth, 3 approval integrity,
 4 brain quality, 5 live evals/metrics — sequenced after merge taps.
+
+Live-export follow-up (2027-01-01): consent on, all learned lists
+empty, pacing at epoch defaults, nine identical failure entries.
+Failure patterns are diagnostics, not learning: they are stripped
+on memory parse (existing copies clear on next save/sync), no
+longer recorded or shown, and excluded from the learned export;
+the audit log keeps run history. Empty learned state now says so
+plainly and pacing only renders once tasks exist. Repeated
+2-step failures align with the settings-intent/propose_memory
+failure fixed above; any remaining provider failures surface via
+refundStatus. Topics empty despite consent is a Stage 4 diagnosis
+item: verify quiz/flashcard outcome wiring fires on real
+completions and that consent was on when they happened.

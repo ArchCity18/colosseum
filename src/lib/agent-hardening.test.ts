@@ -10,7 +10,8 @@ import {
   approvalIdempotencyKey, canonicalJson, computeApprovalHash, sha256Hex, verifyApproval,
 } from "./agent-approval";
 import {
-  EMPTY_AGENT_MEMORY, exportAgentMemory, memoryPromptSummary, recordOutcomes,
+  EMPTY_AGENT_MEMORY, exportAgentMemory, memoryPromptSummary, parseAgentMemory,
+  recordFailurePattern, recordOutcomes,
   recordTaskCompletion, type AgentMemory,
 } from "./agent-memory";
 import { retrieveChunks } from "./agent-rag";
@@ -349,4 +350,16 @@ test("audit stage1: consent visible, retained controls when off, guide teaches t
   const guide = readFileSync(new URL("./eddy-guide.ts", import.meta.url), "utf8");
   assert.match(guide, /self-learning toggle sits at the top/);
   assert.match(guide, /GUIDE_VERSION = 3/);
+});
+
+test("audit stage1 live export: failures are diagnostics, cleared and unexported", () => {
+  const polluted: AgentMemory = { ...EMPTY_AGENT_MEMORY, consent: true,
+    failures: Array.from({ length: 9 }, (_, i) => ({
+      id: `f${i}`, pattern: "run failed after 2 steps", at: "2027-01-01T00:00:00.000Z" })) };
+  assert.equal(parseAgentMemory(polluted)?.failures.length, 0);
+  assert.equal(recordFailurePattern(polluted).failures.length, 0);
+  assert.doesNotMatch(exportAgentMemory(polluted), /run failed|failures/);
+  const panel = readFileSync(new URL("../components/agent-panel.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(panel, /recordFailurePattern|Failure patterns for eval/);
+  assert.match(panel, /hasn&rsquo;t learned any patterns yet/);
 });

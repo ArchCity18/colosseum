@@ -280,7 +280,7 @@ test("self-learning: consent off = no learning, no memory read/write", async () 
   const off = EMPTY_AGENT_MEMORY;
   assert.equal(recordOutcome(off, { topic: "Triggers", correct: true, source: "student-outcome" }, now).topics.length, 0);
   assert.equal(recordFeedback(off, { id: "f1", rating: "up" }, now).feedback.length, 0);
-  assert.equal(recordFailurePattern(off, { id: "x", pattern: "failed" }, now).failures.length, 0);
+  assert.equal(recordFailurePattern(off).failures.length, 0);
   let system = "";
   await runAgentHarness({
     model: async (input) => { system = input.system; return { text: "A sufficiently long answer about triggers and integrity rules in databases." }; },

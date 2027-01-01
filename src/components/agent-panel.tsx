@@ -19,7 +19,7 @@ import { approvalFingerprint, approvalIdempotencyKey, verifyApproval } from "@/l
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import {
   EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectiveMastery, exportAgentMemory, forgetAllMemory,
-  forgetMemoryItem, recordFailurePattern, recordFeedback, recordGap, recordPlanAdherence,
+  forgetMemoryItem, recordFeedback, recordGap, recordPlanAdherence,
   type AgentMemory,
 } from "@/lib/agent-memory";
 import { countLabel } from "@/lib/plural";
@@ -148,10 +148,6 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       const wsAfter = readWorkspace();
       if (outcome.gapTopic && wsAfter.agentMemory?.consent) {
         saveMemory(recordGap(wsAfter.agentMemory, { id: newId(), topic: outcome.gapTopic }));
-      }
-      if (outcome.status === "failed" && wsAfter.agentMemory?.consent) {
-        saveMemory(recordFailurePattern(wsAfter.agentMemory,
-          { id: newId(), pattern: `run failed after ${countLabel(outcome.steps, "step")}` }));
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Eddy couldn't run. Please try again.");
@@ -625,10 +621,24 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             )}
             <>
               <>
-                <p className="agent-note">
-                  Pacing factor {memory.pacing.factor} ({memory.pacing.completed} of {countLabel(memory.pacing.planned, "planned task")} completed) ·
-                  mastery fades toward unknown over about 45 days so stale topics stop steering plans.
-                </p>
+                {memory.pacing.planned > 0 ? (
+                  <p className="agent-note">
+                    Pacing factor {memory.pacing.factor} ({memory.pacing.completed} of {countLabel(memory.pacing.planned, "planned task")} completed) ·
+                    mastery fades toward unknown over about 45 days so stale topics stop steering plans.
+                  </p>
+                ) : (
+                  <p className="agent-note">
+                    No pacing pattern yet — that comes from completing planner tasks Eddy proposed.
+                  </p>
+                )}
+                {!memory.style && memory.topics.length === 0 && memory.exams.length === 0 &&
+                  memory.corrections.length === 0 && memory.gaps.length === 0 &&
+                  memory.feedback.length === 0 && (
+                  <p className="agent-note">
+                    Eddy hasn&rsquo;t learned any patterns yet. Finish a quiz or flashcard
+                    session and topic mastery will appear here — nothing is invented in the meantime.
+                  </p>
+                )}
                 {memory.style && (
                   <div className="agent-learned-row">
                     <span>Explanation style: {memory.style}</span>
@@ -669,9 +679,6 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                 ))}
                 {memory.gaps.length > 0 && (
                   <p className="agent-note">Knowledge gaps logged (Eddy said don&rsquo;t-know): {memory.gaps.map((g) => g.topic).join("; ")}</p>
-                )}
-                {memory.failures.length > 0 && (
-                  <p className="agent-note">Failure patterns for eval review (no document content): {memory.failures.map((f) => f.pattern).join("; ")}</p>
                 )}
                 <p className="agent-note">{countLabel(memory.feedback.length, "feedback rating")} remembered.</p>
                 <button type="button" className="agent-forget-all"
