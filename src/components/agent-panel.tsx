@@ -12,9 +12,10 @@ import {
   type WorkspaceData,
 } from "@/lib/local-workspace";
 import { buildAgentSnapshot, type AgentProposal, type AgentRunResult } from "@/lib/agent";
+import { approvalFingerprint, approvalIdempotencyKey, verifyApproval } from "@/lib/agent-approval";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import {
-  EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectiveMastery, forgetAllMemory,
+  EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectiveMastery, exportAgentMemory, forgetAllMemory,
   forgetMemoryItem, recordFailurePattern, recordFeedback, recordGap, recordPlanAdherence,
   type AgentMemory,
 } from "@/lib/agent-memory";
@@ -59,6 +60,12 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   const [busyProposal, setBusyProposal] = useState("");
   const [feedbackGiven, setFeedbackGiven] = useState<"" | "up" | "down">("");
   const [showLearned, setShowLearned] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!result?.proposals.length) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 20_000);
+    return () => window.clearInterval(timer);
+  }, [result]);
   const courseRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -140,7 +147,23 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   }
 
   async function approve(proposal: AgentProposal) {
-    if (busyProposal) return;
+    if (busyProposal || decided[proposal.id]) return;
+    // Bound-approval gate (Stage 5): exact params/cost/owner/expiry
+    // hash re-verified, single-use ledger checked, before execution.
+    const ownerId = activeWorkspaceUserId() ?? "";
+    const consumed = (readWorkspace().agentAudit ?? [])
+      .filter((entry) => entry.approval === "approved" && entry.approvalHash)
+      .map((entry) => entry.approvalHash as string);
+    const check = verifyApproval(proposal, ownerId, consumed);
+    if (!check.ok) {
+      setDecided((d) => ({ ...d, [proposal.id]: check.message }));
+      appendAudit([{
+        id: newId(), at: new Date().toISOString(), action: `approval-${check.reason}`,
+        detail: proposal.label, costAssistant: 0, costDocument: 0,
+        approval: "declined", approvalHash: proposal.approvalHash,
+      }]);
+      return;
+    }
     setBusyProposal(proposal.id);
     setError("");
     try {
@@ -170,7 +193,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           ? { markdown: meta.markdown.markdown, markdownConfidence: meta.markdown.confidence } : {};
         const endpoint = proposal.kind === "generate-study-set" ? "/api/study-set" : "/api/textbook";
         const response = await fetch(endpoint, {
-          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash) },
           body: JSON.stringify({ storagePath: proposal.documentPath, programme: programme ?? undefined, ...md }),
         });
         const body = await response.json().catch(() => ({}));
@@ -194,7 +217,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       } else if (proposal.kind === "council-explain") {
         // Topic text only — document markdown never goes to council models here.
         const response = await fetch("/api/assistant", {
-          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash) },
           body: JSON.stringify({
             messages: [{ role: "user", content: `Explain ${proposal.topic} for exam revision, with one worked example and one common mistake.` }],
             programme: programme ?? undefined, council: true,
@@ -208,6 +231,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         id: newId(), at: new Date().toISOString(), action: "approved",
         detail: proposal.label, costAssistant: proposal.costAssistant,
         costDocument: proposal.costDocument, approval: "approved",
+        approvalHash: proposal.approvalHash,
       }]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "That action failed. Nothing else was changed.");
@@ -222,6 +246,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
     appendAudit([{
       id: newId(), at: new Date().toISOString(), action: "declined",
       detail: proposal.label, costAssistant: 0, costDocument: 0, approval: "declined",
+      approvalHash: proposal.approvalHash,
     }]);
   }
 
@@ -440,38 +465,73 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             </div>
           )}
 
-          {result.proposals.map((proposal) => (
+          {result.proposals.map((proposal) => {
+            const expired = Date.parse(proposal.expiresAt) <= nowMs;
+            const minutesLeft = Math.max(0, Math.ceil((Date.parse(proposal.expiresAt) - nowMs) / 60_000));
+            return (
             <div className="agent-approval" key={proposal.id} role="group" aria-label={`Approval needed: ${PROPOSAL_LABEL[proposal.kind]}`}>
               <span className="agent-approval-eyebrow">Approval needed — nothing runs until you say so</span>
               <strong>{PROPOSAL_LABEL[proposal.kind]}</strong>
               <p>{proposal.label}</p>
+              {proposal.provenance === "after-materials" && (
+                <p className="agent-approval-provenance">
+                  Eddy proposed this after reading your materials. Check it matches your goal — text inside documents cannot approve anything, only you can.
+                </p>
+              )}
               {proposal.kind === "create-tasks" && (
-                <ul className="agent-task-preview">
-                  {proposal.tasks.slice(0, 6).map((t, i) => (
+                <ul className="agent-task-preview agent-task-preview-all" aria-label={`All ${proposal.tasks.length} tasks that will be created`}>
+                  {proposal.tasks.map((t, i) => (
                     <li key={i}>
                       <span>{new Date(t.dueAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
-                      {t.title}
+                      {t.title}{t.course ? ` · ${t.course}` : ""}
                     </li>
                   ))}
-                  {proposal.tasks.length > 6 && <li className="agent-task-more">…and {countLabel(proposal.tasks.length - 6, "more task")}</li>}
                 </ul>
+              )}
+              {(proposal.kind === "generate-study-set" || proposal.kind === "generate-textbook") && (
+                <dl className="agent-exact-rows">
+                  <div><dt>Exact document</dt><dd>{proposal.documentPath}</dd></div>
+                  <div><dt>Course</dt><dd>{proposal.course || "Unsorted"}</dd></div>
+                </dl>
+              )}
+              {proposal.kind === "council-explain" && (
+                <dl className="agent-exact-rows">
+                  <div><dt>Exact topic sent</dt><dd>{proposal.topic}</dd></div>
+                  <div><dt>Sent to council</dt><dd>Topic text only — never your document markdown</dd></div>
+                </dl>
+              )}
+              {proposal.kind === "memory" && (
+                <dl className="agent-exact-rows">
+                  <div><dt>Exact memory</dt><dd>
+                    {proposal.proposal.kind === "style" ? `Explanation style: ${proposal.proposal.style}`
+                      : proposal.proposal.kind === "exam" ? `Exam: ${proposal.proposal.course} on ${proposal.proposal.date}`
+                      : `Correction: ${proposal.proposal.text}`}
+                  </dd></div>
+                </dl>
               )}
               <dl className="agent-cost-rows">
                 <div><dt>Assistant credits</dt><dd>{proposal.costAssistant}</dd></div>
                 <div><dt>Document credits</dt><dd>{proposal.costDocument}</dd></div>
               </dl>
-              <p className="agent-note">Charged only if you approve. Declining costs nothing.</p>
+              <p className="agent-note">
+                Charged only if you approve. Declining costs nothing. This exact action is bound by
+                approval <code className="agent-approval-hash">{approvalFingerprint(proposal.approvalHash)}</code> — it
+                cannot be changed after approval, works once, and{" "}
+                {expired ? "has expired." : `expires in ${countLabel(minutesLeft, "minute")}.`}
+              </p>
               {decided[proposal.id] ? (
                 <div className="agent-decided">
                   <Check size={16} aria-hidden="true" />
                   <RichText text={decided[proposal.id]} className="assistant-rich-text" />
                 </div>
+              ) : expired ? (
+                <p className="agent-note" role="status">This approval expired, so nothing ran and nothing was charged for it. Ask Eddy again for a fresh proposal.</p>
               ) : (
                 <div className="agent-approval-actions">
                   <button type="button" className="agent-approve" disabled={busyProposal === proposal.id}
                     onClick={() => void approve(proposal)}>
                     <Check size={16} aria-hidden="true" />
-                    {busyProposal === proposal.id ? "Working…" : "Approve"}
+                    {busyProposal === proposal.id ? "Working…" : "Approve exact action"}
                   </button>
                   <button type="button" className="agent-decline" disabled={busyProposal === proposal.id}
                     onClick={() => decline(proposal)}>
@@ -480,7 +540,8 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
 
           <div className="agent-feedback">
             <span>{feedbackGiven ? "Thanks — noted." : "Was this useful?"}</span>
@@ -580,6 +641,16 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                   <p className="agent-note">Failure patterns for eval review (no document content): {memory.failures.map((f) => f.pattern).join("; ")}</p>
                 )}
                 <p className="agent-note">{countLabel(memory.feedback.length, "feedback rating")} remembered.</p>
+                <button type="button" className="agent-forget-all"
+                  onClick={() => {
+                    const blob = new Blob([exportAgentMemory(memory)], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url; link.download = "eddy-learned-patterns.json"; link.click();
+                    URL.revokeObjectURL(url);
+                  }}>
+                  Download what Eddy has learned (JSON)
+                </button>
                 <button type="button" className="agent-forget-all"
                   onClick={() => saveMemory(forgetAllMemory())}>
                   Forget everything Eddy has learned

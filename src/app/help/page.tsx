@@ -141,7 +141,8 @@ export default function HelpPage() {
             and you set a credit budget before it starts. Anything that writes or spends — creating tasks,
             generating a study set (1 document credit) or textbook chapter (2), an AI Council explanation
             (3 assistant credits, topic text only) — appears on an approval card showing the exact action
-            and cost, and nothing runs until you approve. Declining costs nothing. Eddy is not
+            and cost, and nothing runs until you approve. Each approval is bound to that exact action,
+            works once, and expires after 15 minutes. Declining costs nothing. Eddy is not
             fine-tuned: it uses a knowledge pack about Colosseum, tools over your workspace, and a checked
             harness, and every run leaves an audit log (actions, costs, approvals — no document content)
             you can read in the panel.

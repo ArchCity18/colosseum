@@ -5,7 +5,7 @@ import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError, logServerEvent } from "@/lib/observability";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
-import { agentEnabled, parseAgentSnapshot, runAgentHarness } from "@/lib/agent";
+import { agentChargeDecision, agentEnabled, parseAgentSnapshot, runAgentHarness } from "@/lib/agent";
 import { parseAgentMemory } from "@/lib/agent-memory";
 import { geminiAgentModel } from "@/lib/agent-server";
 import { accountCreditLimitBody } from "@/lib/ai-credits";
@@ -122,10 +122,14 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       budgetAssistantCredits: parsed.data.budgetAssistantCredits,
       signal: deadline.signal,
     });
-    if ((outcome.status === "failed" || outcome.status === "escalated") && outcome.toolSuccesses === 0) {
+    // Exact accounting: one decision function (agent.ts) governs
+    // refund vs charge-stands for failure/timeout/abort/escalation/
+    // budget refusal, so route behaviour and student copy agree.
+    const decision = agentChargeDecision(outcome);
+    if (decision.refundBase) {
       const refunded = await refundAiRequestUnits(
         supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits, charge.reservationId);
-      logServerEvent("warn", "agent.refunded", { route: "/api/agent", refunded });
+      logServerEvent("warn", "agent.refunded", { route: "/api/agent", refunded, status: outcome.status });
     }
     // Observability without content: status/steps/costs only.
     logServerEvent("info", "agent.run", {
@@ -133,7 +137,9 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       proposals: outcome.proposals.length,
       proposedDocument: outcome.credits.proposedDocument,
     });
-    settleClaim(outcome.status !== "failed" && outcome.status !== "escalated");
+    // A refunded run delivered nothing, so an honest retry reusing the
+    // idempotency key may run; a delivered run settles as completed.
+    settleClaim(!decision.refundBase);
     return NextResponse.json(outcome, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     settleClaim(false);

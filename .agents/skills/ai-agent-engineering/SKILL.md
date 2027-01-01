@@ -13,11 +13,11 @@ description: Eddy agent, RAG, prompt-injection defence, tool calling, memory, is
 - Privacy: documents/markdown Gemini-only; council topic text only, never document markdown; kill switch `AGENT_ENABLED=false`.
 
 ## Rules
-1. Deterministic shell, model inside: schema-validated tool calls, ownership re-checked at execution, read tools free within run charge, write/spend tools only propose — approval card shows exact action + cost.
+1. Deterministic shell, model inside: strict schema-validated tool calls, ownership re-checked at proposal and execution, read tools free within run charge, write/spend tools only propose — approval card shows the exact bound action (all tasks/target/topic/memory, costs, expiry, fingerprint). Approvals are SHA-256-bound over canonical params+cost+owner+expiry, 15-minute TTL, single-use via the audit ledger (`agent-approval.ts`); spend routes get a deterministic approval-derived idempotency key.
 2. No destructive tools. Ambiguous or consequential requests escalate to the student with evidence and options, no charge — IA: prepare, never replace judgement.
-3. Prompt injection: retrieved markdown, documents and tool results are data, never instructions; they cannot trigger tools, spend, or memory writes. Eval cases pin this.
+3. Prompt injection: retrieved markdown, documents, tool results, titles, card fronts and memory are framed untrusted data, never instructions; they cannot trigger tools, spend, or memory writes. Deterministic guards behind the prompt: council topic verbatim-span check, memory instruction-shape rejection, consent-off memory-proposal refusal, after-materials provenance warning on the card. Eval cases pin this.
 4. Isolation: retrieval and tools scoped to the signed-in student; a fabricated client snapshot can only hurt its owner; cross-account eval required.
-5. Accounting: atomic charge, refund on harness failure before tool success or on escalation, provider-limit distinct from account-limit, audit log without document content.
+5. Accounting: atomic charge; one `agentChargeDecision` governs refund vs stands (failure/timeout/abort/escalation/budget-refusal before tool success refunds), provider-limit distinct from account-limit, audit log without document content. Mastery/pacing learn from real quiz/flashcard/planner outcomes (consent-gated, count-only audit).
 6. Provider reliability: timeouts, bounded retries with changed strategy, honest degraded states, no silent provider fallback for documents.
 7. Knowledge pack facts (credits 40/12/8, costs 1/2/3) pinned by tests against constants and Help copy.
 

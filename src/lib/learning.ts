@@ -85,6 +85,8 @@ export function dueQueue<T extends { review?: { nextReviewAt?: string; history?:
 }
 
 export type CalibrationEntry = { confidence: Confidence; correct: boolean };
+/** One answered question/card, for Eddy's mastery learning (Stage 5). */
+export type StudyOutcome = { topic: string; course?: string; correct: boolean };
 export function calibrationStats(entries: CalibrationEntry[]) {
   const byConfidence = CONFIDENCE_OPTIONS.map(({ value, label }) => {
     const subset = entries.filter((e) => e.confidence === value);
