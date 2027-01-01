@@ -2,17 +2,22 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleHelp, X } from "lucide-react";
 import { EddyOrb } from "@/components/eddy-orb";
+import { EddyGuideVisual } from "@/components/eddy-guide-visual";
 import { useFocusTrap } from "@/components/use-focus-trap";
 import {
   GUIDE_STEPS,
   decideGuidePresentation,
+  decideSectionGuide,
   guideStateFor,
+  guideStateWithSection,
+  sectionGuideForPath,
   workspaceHasStudyContent,
   type GuideStatus,
+  type SectionGuide,
 } from "@/lib/eddy-guide";
 import {
   WORKSPACE_EVENT,
@@ -25,6 +30,7 @@ import {
 export const SHOW_GUIDE_EVENT = "colosseum:show-guide";
 
 type Mode = "hidden" | "offer" | "tour";
+type ActiveGuide = { kind: "main" } | { kind: "section"; guide: SectionGuide };
 
 /**
  * Eddy's welcome tour. New students (empty workspace, never seen
@@ -36,19 +42,39 @@ type Mode = "hidden" | "offer" | "tour";
 export function EddyGuide() {
   const pathname = usePathname();
   const [mode, setMode] = useState<Mode>("hidden");
+  const mounted = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false,
+  );
+  const [active, setActive] = useState<ActiveGuide>({ kind: "main" });
   const [step, setStep] = useState(0);
   const [spot, setSpot] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
   const decidedFor = useRef<string | null>(null);
-  const current = GUIDE_STEPS[step];
-  const last = step === GUIDE_STEPS.length - 1;
+  const decidedSections = useRef<Set<string>>(new Set());
+  const steps = active.kind === "section" ? active.guide.steps : GUIDE_STEPS;
+  const current = steps[Math.min(step, steps.length - 1)];
+  const last = step >= steps.length - 1;
+  const sectionGuide = sectionGuideForPath(pathname);
 
-  const persist = useCallback((status: GuideStatus) => {
-    const data = readWorkspace();
-    writeWorkspace({ ...data, guideState: guideStateFor(status) });
-  }, []);
+  const persist = useCallback(
+    (status: GuideStatus) => {
+      const data = readWorkspace();
+      writeWorkspace({
+        ...data,
+        guideState:
+          active.kind === "section"
+            ? guideStateWithSection(data.guideState, active.guide.id, status)
+            : guideStateFor(status, new Date(), data.guideState),
+      });
+    },
+    [active],
+  );
 
-  const openTour = useCallback(() => {
+  const openTour = useCallback((guide: ActiveGuide = { kind: "main" }) => {
+    setActive(guide);
     setStep(0);
+    setSpot(null);
     setMode("tour");
   }, []);
 
@@ -86,12 +112,32 @@ export function EddyGuide() {
     return () => window.clearTimeout(timer);
   }, [pathname, mode, openTour]);
 
+  // Contextual section guide: first open of a section offers its
+  // own mini-tour once; existing students get the same gentle offer.
+  useEffect(() => {
+    if (!sectionGuide || mode !== "hidden") return;
+    const timer = window.setTimeout(() => {
+      const userId = activeWorkspaceUserId();
+      if (!userId) return;
+      const key = `${userId}:${sectionGuide.id}`;
+      if (decidedSections.current.has(key)) return;
+      decidedSections.current.add(key);
+      const data = readWorkspace();
+      if (decideSectionGuide(data.guideState, sectionGuide.id) === "offer") {
+        setActive({ kind: "section", guide: sectionGuide });
+        setMode("offer");
+      }
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [sectionGuide, mode]);
+
   // Account switch: forget the decision so the next account gets
   // its own first-run treatment.
   useEffect(() => {
     const onWorkspace = () => {
       if (decidedFor.current && decidedFor.current !== activeWorkspaceUserId()) {
         decidedFor.current = null;
+        decidedSections.current.clear();
         setMode("hidden");
       }
     };
@@ -153,7 +199,7 @@ export function EddyGuide() {
       if (event.key === "ArrowRight") {
         event.preventDefault();
         if (last) finish("completed");
-        else setStep((value) => Math.min(value + 1, GUIDE_STEPS.length - 1));
+        else setStep((value) => Math.min(value + 1, steps.length - 1));
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
         setStep((value) => Math.max(value - 1, 0));
@@ -161,9 +207,22 @@ export function EddyGuide() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mode, last, finish]);
+  }, [mode, last, finish, steps.length]);
 
-  if (mode === "hidden") return null;
+  if (mode === "hidden") {
+    if (!sectionGuide || !mounted) return null;
+    return createPortal(
+      <button
+        type="button"
+        className="eddy-guide-replay"
+        aria-label={`Eddy guide for ${sectionGuide.label}`}
+        onClick={() => openTour({ kind: "section", guide: sectionGuide })}
+      >
+        <CircleHelp size={17} aria-hidden="true" /> Eddy guide
+      </button>,
+      document.body,
+    );
+  }
 
   if (mode === "offer") {
     return createPortal(
@@ -172,8 +231,9 @@ export function EddyGuide() {
         <div className="eddy-guide-offer-copy">
           <strong>Hello, this is Eddy.</strong>
           <span>
-            Students told us navigation can be confusing, so I made a one-minute
-            tour of where everything lives. Want it?
+            {active.kind === "section"
+              ? `First time in ${active.guide.label}? I can show you what to press here in under a minute.`
+              : "Students told us navigation can be confusing, so I made a one-minute tour of where everything lives. Want it?"}
           </span>
         </div>
         <div className="eddy-guide-offer-actions">
@@ -182,7 +242,7 @@ export function EddyGuide() {
             className="button button-primary"
             onClick={() => {
               persist("offered");
-              openTour();
+              openTour(active);
             }}
           >
             Show me around
@@ -222,7 +282,10 @@ export function EddyGuide() {
           <EddyOrb size={44} state={last ? "done" : "idle"} />
           <div>
             <p className="eddy-guide-eyebrow">
-              Eddy&rsquo;s tour · step {step + 1} of {GUIDE_STEPS.length}
+              {active.kind === "section"
+                ? `Eddy guide · ${active.guide.label}`
+                : "Eddy’s tour"}{" "}
+              · step {step + 1} of {steps.length}
             </p>
             <h2 id="eddy-guide-title">{current.title}</h2>
           </div>
@@ -235,6 +298,7 @@ export function EddyGuide() {
             <X size={18} aria-hidden="true" />
           </button>
         </div>
+        <EddyGuideVisual key={current.id} stepId={current.visual ?? current.id} />
         <p id="eddy-guide-body" className="eddy-guide-body" aria-live="polite">
           {current.body}
         </p>
@@ -251,11 +315,11 @@ export function EddyGuide() {
           className="eddy-guide-progress"
           role="progressbar"
           aria-valuemin={1}
-          aria-valuemax={GUIDE_STEPS.length}
+          aria-valuemax={steps.length}
           aria-valuenow={step + 1}
-          aria-label={`Tour progress: step ${step + 1} of ${GUIDE_STEPS.length}`}
+          aria-label={`Tour progress: step ${step + 1} of ${steps.length}`}
         >
-          <span style={{ width: `${((step + 1) / GUIDE_STEPS.length) * 100}%` }} />
+          <span style={{ width: `${((step + 1) / steps.length) * 100}%` }} />
         </div>
         <div className="eddy-guide-actions">
           <button
@@ -281,14 +345,14 @@ export function EddyGuide() {
                 data-autofocus
                 onClick={() => finish("completed")}
               >
-                Start studying
+                {active.kind === "section" ? "Got it" : "Start studying"}
               </button>
             ) : (
               <button
                 type="button"
                 className="button button-primary"
                 data-autofocus
-                onClick={() => setStep((value) => Math.min(value + 1, GUIDE_STEPS.length - 1))}
+                onClick={() => setStep((value) => Math.min(value + 1, steps.length - 1))}
               >
                 Next <ArrowRight size={15} aria-hidden="true" />
               </button>
@@ -296,7 +360,9 @@ export function EddyGuide() {
           </div>
         </div>
         <p className="eddy-guide-footnote">
-          Replay anytime from Ask Eddy, Help or Settings — “Show me around”.
+          {active.kind === "section"
+            ? "Replay anytime with the Eddy guide button on this page."
+            : "Replay anytime from Ask Eddy, Help or Settings — “Show me around”."}
         </p>
       </div>
     </div>,

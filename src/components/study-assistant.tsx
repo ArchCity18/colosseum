@@ -634,7 +634,7 @@ export function StudyAssistant({
             only with your ticked consent. <a href="/privacy">Privacy details</a>
           </span>
         </p>
-        <form className="assistant-composer" onSubmit={send}>
+        <form className="assistant-composer" data-guide="assistant-composer" onSubmit={send}>
           {photo && (
             <div className="assistant-photo-preview">
               {/* eslint-disable-next-line @next/next/no-img-element -- local thumbnail data URL */}
@@ -720,6 +720,7 @@ export function StudyAssistant({
               className={councilOn ? "council-chip active" : "council-chip"}
               aria-pressed={councilOn}
               aria-label={councilChipAriaLabel(councilOn)}
+              data-guide="assistant-council"
               onClick={() => setCouncilOn((value) => !value)}
               disabled={loading || !online}
               title={!online ? OFFLINE_DISABLED_REASON : councilChipAriaLabel(councilOn)}
