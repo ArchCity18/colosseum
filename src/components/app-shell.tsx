@@ -38,6 +38,7 @@ import { clearOfflineDocumentsForUser } from "@/lib/offline-documents";
 import { warmOfflineShell } from "@/components/offline-provider";
 import { SyncStatusPill, flushWorkspaceSync } from "@/components/workspace-sync-provider";
 import { EddyLauncher } from "@/components/eddy-launcher";
+import { EddyGuide } from "@/components/eddy-guide";
 
 const iconMap = {
   LayoutDashboard,
@@ -50,6 +51,14 @@ const iconMap = {
   ChartNoAxesCombined,
   Sparkles,
   ShieldCheck,
+};
+
+const guideTargetByHref: Record<string, string> = {
+  "/": "nav-overview",
+  "/courses": "nav-courses",
+  "/textbook": "nav-textbook",
+  "/flashcards": "nav-flashcards",
+  "/assistant": "nav-assistant",
 };
 
 const adminNavigation = {
@@ -288,6 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     key={item.href}
                     href={item.href}
                     aria-label={item.label}
+                    data-guide={guideTargetByHref[item.href]}
                     title={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setMenuOpen(false)}
                     className={`nav-item ${active === item.label ? "selected" : ""}`}
@@ -310,6 +320,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     key={item.href}
                     href={item.href}
                     aria-label={item.label}
+                    data-guide={guideTargetByHref[item.href]}
                     title={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setMenuOpen(false)}
                     className={`nav-item ${active === item.label ? "selected" : ""}`}
@@ -333,6 +344,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       key={item.href}
                       href={item.href}
                       aria-label={item.label}
+                    data-guide={guideTargetByHref[item.href]}
                       title={sidebarCollapsed ? item.label : undefined}
                       onClick={() => setMenuOpen(false)}
                       className={`nav-item ${active === item.label ? "selected" : ""}`}
@@ -438,7 +450,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="topbar-actions">
-            <SyncStatusPill />
+            <span data-guide="sync-pill"><SyncStatusPill /></span>
             <EddyLauncher />
             <label className="topbar-search">
               <Search size={15} />
@@ -530,6 +542,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           );
         })}
       </nav>
+      <EddyGuide />
     </div>
   );
 }

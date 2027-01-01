@@ -22,5 +22,6 @@ PGPASSWORD=postgres psql \
   -h 127.0.0.1 -p 54322 -U postgres -d postgres \
   -v ON_ERROR_STOP=1 \
   -f supabase/tests/stage2_security_smoke.sql \
-  -f supabase/tests/stage4_sync_smoke.sql
-echo "db replay + stage2 + stage4 smoke: OK"
+  -f supabase/tests/stage4_sync_smoke.sql \
+  -f supabase/tests/stage7_guide_smoke.sql
+echo "db replay + stage2 + stage4 + stage7 smoke: OK"

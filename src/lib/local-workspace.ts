@@ -9,6 +9,8 @@ import { parseHistoryCollapsed, type LocalChat } from "./chat-history";
 import { parseAssistantStudyMode, type AssistantStudyMode, type Confidence } from "./learning";
 import { DOCUMENT_KINDS, MAX_DOCUMENT_MARKDOWN_CHARS, MAX_PHOTO_MARKDOWN_CHARS, type DocumentMarkdown } from "./document-markdown";
 import { parseAgentMemory, type AgentMemory } from "./agent-memory";
+import { parseGuideState, type GuideState } from "./eddy-guide";
+export type { GuideState } from "./eddy-guide";
 import type { AgentAuditEntry } from "./agent";
 export type { AgentMemory } from "./agent-memory";
 export type { AgentAuditEntry } from "./agent";
@@ -141,6 +143,8 @@ export type WorkspaceData = {
   agentMemory?: AgentMemory;
   /** Agent audit log: actions/costs/approvals, no content (synced). */
   agentAudit?: AgentAuditEntry[];
+  /** Eddy welcome-tour state, remembered per account (synced, schema v5). */
+  guideState?: GuideState;
 };
 
 const OWNER_KEY = "colosseum.local-workspace.owner.v1";
@@ -423,6 +427,7 @@ export function parseWorkspaceDataWithReport(value: unknown): WorkspaceParseRepo
     confidenceLog: counted("confidenceLog", validItemsCounted(raw.confidenceLog, confidenceLogSchema)).slice(-MAX_CONFIDENCE_LOG_ITEMS),
     agentMemory: parseAgentMemory(raw.agentMemory),
     agentAudit: counted("agentAudit", validItemsCounted(raw.agentAudit, agentAuditSchema)).slice(-MAX_AGENT_AUDIT_ITEMS),
+    guideState: parseGuideState(raw.guideState),
   };
   return { data, invalidSections, droppedItems, notAnObject: false };
 }

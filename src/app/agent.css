@@ -459,3 +459,19 @@
     transform: none;
   }
 }
+
+.eddy-drawer-guide {
+  margin-left: auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--green-border);
+  border-radius: var(--radius-pill);
+  background: var(--green-soft);
+  color: var(--green-dark);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+:root[data-theme="dark"] .eddy-drawer-guide { color: var(--green); }

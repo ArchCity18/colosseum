@@ -1,0 +1,212 @@
+/* Eddy guide: welcome tour + one-time offer for existing students.
+   Token-driven so both themes inherit AA contrast; spotlight ring
+   sits above the backdrop dim but below the card. */
+
+.eddy-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: end center;
+  padding: 16px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  background: rgba(6, 10, 8, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+.eddy-guide-spotlight {
+  position: fixed;
+  z-index: 91;
+  border: 3px solid var(--green);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 4px var(--green-soft), var(--shadow-lg);
+  pointer-events: none;
+  transition: top 0.25s ease, left 0.25s ease, width 0.25s ease, height 0.25s ease;
+}
+
+.eddy-guide-card {
+  position: relative;
+  z-index: 92;
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  padding: 20px;
+  animation: eddy-guide-in 0.25s ease;
+}
+
+@keyframes eddy-guide-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+.eddy-guide-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.eddy-guide-head h2 {
+  margin: 2px 0 0;
+  font-size: var(--text-xl);
+  line-height: 1.25;
+}
+
+.eddy-guide-eyebrow {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--green-dark);
+}
+
+:root[data-theme="dark"] .eddy-guide-eyebrow {
+  color: var(--green);
+}
+
+.eddy-guide-close {
+  margin-left: auto;
+  flex: none;
+}
+
+.eddy-guide-body {
+  margin: 14px 0 0;
+  font-size: var(--text-md);
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.eddy-guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  min-height: 44px;
+  font-weight: 700;
+  color: var(--green-dark);
+}
+
+:root[data-theme="dark"] .eddy-guide-link {
+  color: var(--green);
+}
+
+.eddy-guide-progress {
+  height: 6px;
+  margin-top: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.eddy-guide-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--green);
+  transition: width 0.25s ease;
+}
+
+.eddy-guide-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.eddy-guide-nav {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.eddy-guide-actions .button,
+.eddy-guide-skip {
+  min-height: 44px;
+}
+
+.eddy-guide-skip {
+  background: none;
+  border: none;
+  padding: 0 6px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.eddy-guide-footnote {
+  margin: 12px 0 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.eddy-guide-offer {
+  position: fixed;
+  z-index: 80;
+  left: 16px;
+  right: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  max-width: 640px;
+  margin-inline: auto;
+  padding: 16px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--green-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  animation: eddy-guide-in 0.25s ease;
+}
+
+.eddy-guide-offer-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 240px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.eddy-guide-offer-copy strong {
+  color: var(--ink);
+  font-size: var(--text-md);
+}
+
+.eddy-guide-offer-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.eddy-guide-offer-actions .button {
+  min-height: 44px;
+}
+
+@media (min-width: 720px) {
+  .eddy-guide-backdrop {
+    place-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eddy-guide-card,
+  .eddy-guide-offer {
+    animation: none;
+  }
+  .eddy-guide-spotlight,
+  .eddy-guide-progress span {
+    transition: none;
+  }
+}

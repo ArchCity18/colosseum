@@ -23,3 +23,8 @@ description: CI/CD, deployment, environment configuration, monitoring, logging, 
 
 ## Verify
 Post-merge: ping version matches merge commit, marker serves, checks green on the merged head. Report only the state evidence supports.
+
+## Stage 7 additions
+- Render health check is `/api/ping`; keep-alive must use HEAD on the same URL and prove executions.
+- Workflow files cannot be written by the GitHub integration: handovers in `docs/ci/` (db-replay, ci audit gate) wait on Archilles pasting; never claim them live in CI before that.
+- Dependabot proposes npm + Actions updates; pin actions to full SHAs from reviewed updates.

@@ -1,3 +1,8 @@
+# Stage 7: keep dependencies and GitHub Actions current with
+# reviewed, grouped update PRs instead of silent drift. Action
+# updates arrive as PRs so versions can be pinned to full commit
+# SHAs in the workflow files (which the GitHub integration cannot
+# write directly; see docs/ci/).
 version: 2
 updates:
   - package-ecosystem: npm
@@ -5,7 +10,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 3

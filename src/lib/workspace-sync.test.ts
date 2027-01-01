@@ -213,11 +213,15 @@ test("migration 0018 guards: own-row RLS, cascade, size check, CAS function", ()
   assert.match(sql, /revoke all on table public\.workspace_sections from public, anon/);
   assert.match(sql, /grant select, insert, update, delete on table public\.workspace_sections to authenticated/);
   // Every client section is allowed by SQL: 0018 originally, agent
-  // sections added by 0025 (checked together so neither drifts).
+  // sections added by 0025, guideState by 0028 (checked together so
+  // none drifts).
   const sql0025 = readFileSync(
     new URL("../../supabase/migrations/0025_agent_sections.sql", import.meta.url), "utf8");
+  const sql0028 = readFileSync(
+    new URL("../../supabase/migrations/0028_guide_section.sql", import.meta.url), "utf8");
   for (const section of WORKSPACE_SECTIONS) {
-    assert.ok(sql.includes(`'${section}'`) || sql0025.includes(`'${section}'`),
+    assert.ok(
+      sql.includes(`'${section}'`) || sql0025.includes(`'${section}'`) || sql0028.includes(`'${section}'`),
       `section ${section} allowed by SQL`);
   }
   assert.match(sql0025, /'agentMemory', 'agentAudit'/);
@@ -412,7 +416,7 @@ test("public copy describes synced workspace, pinned PDFs stay per-device", () =
 
 test("sync schema version: legacy payloads are v1, malformed versions fall back", () => {
   // v2: documentMeta canonical markdown + chat photo attachments.
-  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 4); // v4: agentMemory/agentAudit sections
+  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 5); // v5: guideState section (v4: agentMemory/agentAudit)
   assert.equal(syncVersionOf({ items: [] }), 1, "pre-versioning payload");
   assert.equal(syncVersionOf({ schemaVersion: 3 }), 3);
   assert.equal(syncVersionOf({ schemaVersion: 0 }), 1);
@@ -420,7 +424,8 @@ test("sync schema version: legacy payloads are v1, malformed versions fall back"
   assert.equal(syncVersionOf({ schemaVersion: "2" }), 1);
   assert.equal(syncVersionOf(null), 1);
   assert.equal(syncVersionOf(2), 2, "bare column value");
-  assert.equal(isNewerSyncVersion(5), true);
+  assert.equal(isNewerSyncVersion(CURRENT_SYNC_SCHEMA_VERSION + 1), true);
+  assert.equal(isNewerSyncVersion(CURRENT_SYNC_SCHEMA_VERSION), false);
   assert.equal(isNewerSyncVersion(1), false);
 });
 
@@ -433,9 +438,9 @@ test("sync schema version: normalize preserves, merge upgrades older, keeps newe
   assert.equal(merged.schemaVersion, CURRENT_SYNC_SCHEMA_VERSION);
   // Pure merge preserves the newer claim; the provider is what
   // refuses to merge/push such a section at all.
-  assert.equal(mergeSection("decks", merged, newer).schemaVersion, 4);
-  const value = mergeSection("programme", { value: "a" }, { schemaVersion: 5, value: "b" });
-  assert.equal(value.schemaVersion, 5);
+  assert.equal(mergeSection("decks", merged, newer).schemaVersion, CURRENT_SYNC_SCHEMA_VERSION);
+  const value = mergeSection("programme", { value: "a" }, { schemaVersion: CURRENT_SYNC_SCHEMA_VERSION + 1, value: "b" });
+  assert.equal(value.schemaVersion, CURRENT_SYNC_SCHEMA_VERSION + 1);
 });
 
 test("sync schema version: newer sections partition read-only, rest writable", () => {

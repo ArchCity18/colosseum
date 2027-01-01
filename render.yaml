@@ -6,7 +6,7 @@ services:
     region: frankfurt
     buildCommand: npm ci && npm run build
     startCommand: npm start
-    healthCheckPath: /welcome
+    healthCheckPath: /api/ping
     autoDeployTrigger: commit
     envVars:
       - key: NEXT_PUBLIC_APP_URL
@@ -25,3 +25,9 @@ services:
         sync: false
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
+      # Optional: set AGENT_ENABLED=false to kill-switch Eddy without a deploy.
+      - key: AGENT_ENABLED
+        value: "true"
+      # Optional Sentry error reporting (no user content); unset disables.
+      - key: SENTRY_DSN
+        sync: false
