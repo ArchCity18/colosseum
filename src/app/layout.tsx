@@ -26,6 +26,7 @@ import "./study-ui.css";
 import "./document-markdown.css";
 // Responsive finishing layer loads last so its media queries win over
 // the design/modern layers it refines on small screens.
+import "./eddy-guide.css";
 import "./mobile-responsive.css";
 
 export const viewport = {

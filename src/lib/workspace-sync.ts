@@ -101,6 +101,7 @@ export const WORKSPACE_SECTIONS = [
   "confidenceLog",
   "agentMemory",
   "agentAudit",
+  "guideState",
 ] as const;
 
 export type WorkspaceSection = (typeof WORKSPACE_SECTIONS)[number];
@@ -128,6 +129,7 @@ export const VALUE_SECTIONS: readonly WorkspaceSection[] = [
   "assistantHistoryCollapsed",
   "assistantStudyMode",
   "agentMemory",
+  "guideState",
 ];
 
 export function isWorkspaceSection(value: unknown): value is WorkspaceSection {
@@ -154,13 +156,17 @@ export function isArraySection(section: WorkspaceSection): boolean {
  * no new migration is needed for v2).
  */
 /**
+ * v5: guideState (value) — Eddy welcome-tour state. Older clients
+ * do not know the section; the bump keeps them from stripping it.
+ * Migration 0028 teaches the section allow-list; without it the
+ * tour state stays on-device and sync reports honestly.
  * v4: agentMemory (value) + agentAudit (list) sections. Older clients
  * do not know these sections; the bump keeps them from merging or
  * pushing payloads whose shape they would strip. Migration 0025
  * teaches the section allow-list; without it those two sections stay
  * local and sync reports honestly, other sections unaffected.
  */
-export const CURRENT_SYNC_SCHEMA_VERSION = 4;
+export const CURRENT_SYNC_SCHEMA_VERSION = 5;
 
 /** Version of payloads written before versioning existed. */
 export const LEGACY_SYNC_SCHEMA_VERSION = 1;

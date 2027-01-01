@@ -1,0 +1,48 @@
+# HANDOVER FILE: copy verbatim to .github/workflows/ci.yml
+# The GitHub integration cannot write workflow files (403 on tree
+# creation, confirmed 2026-12-30), so this lives here until Archilles
+# pastes it. Until then the existing ci.yml keeps running unchanged;
+# do not claim the audit step or pinning below is live in CI.
+#
+# Stage 7 changes vs the current ci.yml:
+# - npm audit gate (high severity) after install, so a known-vulnerable
+#   dependency fails CI instead of shipping quietly.
+# - Agent evals run as their own step, named, so a harness regression
+#   is distinguishable from a unit-test failure at a glance.
+# - Actions stay on major tags here; Dependabot (github-actions
+#   ecosystem, .github/dependabot.yml) proposes updates, and each
+#   accepted update should be pinned to its full commit SHA in this
+#   file. Pinning by hand without verifying the SHA would be worse
+#   than the tag, so no invented SHAs are written here.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run eval:agent
+      - run: npm run build

@@ -17,6 +17,7 @@ import {
 import { useOnline } from "@/components/offline-provider";
 import { createClient } from "@/lib/supabase/client";
 import { SavedTextbookReader } from "@/components/textbook-reader";
+import { useFocusTrap } from "@/components/use-focus-trap";
 import { countLabel } from "@/lib/plural";
 import { DocumentMarkdownPanel } from "@/components/document-markdown-panel";
 import { documentMarkdownFor, upsertDocumentMarkdown, type DocumentMarkdown } from "@/lib/document-markdown";
@@ -45,6 +46,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
   const [query, setQuery] = useState("");
   const [viewing, setViewing] = useState<(StoredDocument & { displayName: string; course: string }) | null>(null);
   const [activeTextbook, setActiveTextbook] = useState<string | null>(null);
+  const textbookDialogRef = useFocusTrap<HTMLElement>(Boolean(activeTextbook), () => setActiveTextbook(null));
   const [markdownDoc, setMarkdownDoc] = useState<(StoredDocument & { displayName: string }) | null>(null);
   const online = useOnline();
   const [offlineDocs, setOfflineDocs] = useState<OfflineDocumentMeta[]>([]);
@@ -320,7 +322,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
       onClose={() => setMarkdownDoc(null)}
     />}
     {viewing && <PdfViewer document={viewing} onClose={() => setViewing(null)} />}
-    {activeTextbook && (() => { const t = (data.textbooks ?? []).find((x) => x.id === activeTextbook); return t ? <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setActiveTextbook(null); }}><section className="workflow-modal" role="dialog" aria-modal="true" aria-label="Textbook chapter"><header><h2>Textbook chapter</h2><button className="icon-button" onClick={() => setActiveTextbook(null)} aria-label="Close dialog"><X size={18}/></button></header><SavedTextbookReader textbook={t}/></section></div> : null; })()}
+    {activeTextbook && (() => { const t = (data.textbooks ?? []).find((x) => x.id === activeTextbook); return t ? <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setActiveTextbook(null); }}><section ref={textbookDialogRef} tabIndex={-1} className="workflow-modal" role="dialog" aria-modal="true" aria-label="Textbook chapter"><header><h2>Textbook chapter</h2><button className="icon-button" onClick={() => setActiveTextbook(null)} aria-label="Close dialog"><X size={18}/></button></header><SavedTextbookReader textbook={t}/></section></div> : null; })()}
   </div>;
 }
 
@@ -331,6 +333,7 @@ export function PdfViewer({ document: doc, onClose, previewUrl }: { document: St
   const [source, setSource] = useState<"signed" | "offline" | "">("");
   const [offlineState, setOfflineState] = useState("");
   const online = useOnline();
+  const dialogRef = useFocusTrap<HTMLDivElement>(true, onClose);
 
   useEffect(() => {
     if (previewUrl) return;
@@ -431,7 +434,7 @@ export function PdfViewer({ document: doc, onClose, previewUrl }: { document: St
   }
 
   const courseQuery = doc.course && doc.course !== UNSORTED_COURSE ? `&course=${encodeURIComponent(doc.course)}` : "";
-  return <div className="pdf-viewer-backdrop" role="dialog" aria-modal="true" aria-label={`Reading ${doc.displayName}`}>
+  return <div ref={dialogRef} tabIndex={-1} className="pdf-viewer-backdrop" role="dialog" aria-modal="true" aria-label={`Reading ${doc.displayName}`}>
     <div className="pdf-viewer">
       <header className="pdf-viewer-bar">
         <div className="pdf-viewer-title"><FileText size={16}/><strong>{doc.displayName}</strong><small>{source === "offline" ? "Private · reading the copy on this device" : "Private · temporary signed link"}{offlineState ? <> · <span className="pdf-viewer-offline-state">{offlineState}</span></> : null}</small></div>

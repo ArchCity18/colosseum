@@ -808,8 +808,7 @@ a {
     height: 44px;
   }
   .topbar-actions > .icon-button,
-  .topbar-menu summary,
-  .mobile-close {
+  .topbar-menu summary {
     width: 44px;
     height: 44px;
   }
@@ -1062,11 +1061,6 @@ summary:focus-visible,
   .workspace-toolbar > .button,
   .section-heading-actions > .button {
     min-height: 44px;
-  }
-  .brand .mobile-close {
-    width: 44px;
-    height: 44px;
-    flex: none;
   }
   .welcome-brand {
     min-width: 44px;

@@ -24,6 +24,19 @@ export default function HelpPage() {
         </p>
 
         <section>
+          <h2>Lost? Let Eddy show you around</h2>
+          <p>
+            Eddy, Colosseum&rsquo;s study agent, gives a one-minute tour of where
+            everything lives — dashboard, uploads, flashcards and quizzes, the
+            assistant and AI Council, courses, offline sync, credits, and Ask
+            Eddy itself. New students get it on first sign-in; everyone else can
+            replay it anytime.{" "}
+            <Link href="/?guide=1">Show me around</Link> (sign in first if asked),
+            or tap <strong>Show me around</strong> inside Ask Eddy or in Settings.
+          </p>
+        </section>
+
+        <section>
           <h2>My confirmation email never arrived</h2>
           <p>
             After creating an account, Colosseum emails you a confirmation link before the account

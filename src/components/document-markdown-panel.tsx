@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, CloudOff, Copy, Download, FileText, LoaderCircle, Pencil, RefreshCw, X } from "lucide-react";
 import { RichText } from "@/components/rich-text";
+import { useFocusTrap } from "@/components/use-focus-trap";
 import {
   confidenceWarning,
   editedDocumentMarkdown,
@@ -111,6 +112,7 @@ export function DocumentMarkdownPanel({
     }
   }
 
+  const dialogRef = useFocusTrap<HTMLElement>(true, onClose);
   const kind = documentKindFromName(displayName) ?? "pdf";
   const kindLabel = DOCUMENT_KIND_LABELS[kind];
   const quality = current ? markdownQuality(draft, current.confidence) : null;
@@ -119,7 +121,7 @@ export function DocumentMarkdownPanel({
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="workflow-modal document-markdown-modal" role="dialog" aria-modal="true" aria-label={`Markdown for ${displayName}`}>
+      <section ref={dialogRef} tabIndex={-1} className="workflow-modal document-markdown-modal" role="dialog" aria-modal="true" aria-label={`Markdown for ${displayName}`}>
         <header>
           <h2><FileText size={16} /> Markdown · {displayName}</h2>
           <button className="icon-button" onClick={onClose} aria-label="Close markdown panel"><X size={18} /></button>

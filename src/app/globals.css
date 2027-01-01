@@ -1193,7 +1193,6 @@ summary:focus-visible {
 }
 
 .mobile-nav-trigger,
-.mobile-close,
 .mobile-scrim {
   display: none;
 }
@@ -1240,9 +1239,6 @@ summary:focus-visible {
   .sidebar-open {
     transform: translateX(0);
     box-shadow: var(--shadow-lg);
-  }
-  .mobile-close {
-    display: grid;
   }
   .mobile-scrim {
     display: block;

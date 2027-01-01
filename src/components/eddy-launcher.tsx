@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { AgentPanel } from "@/components/agent-panel";
 import { EddyOrb, type EddyState } from "@/components/eddy-orb";
 import { useProgramme } from "@/components/programme-select";
+import { SHOW_GUIDE_EVENT } from "@/components/eddy-guide";
 
 const STATUS_COPY: Record<EddyState, string> = {
   idle: "Your study agent — ready when you are",
@@ -112,6 +113,7 @@ export function EddyLauncher() {
         ref={buttonRef}
         type="button"
         className={`eddy-launch is-${eddyState}`}
+        data-guide="ask-eddy"
         aria-label={eddyState === "escalation" ? "Ask Eddy — needs your call" : "Ask Eddy"}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -155,6 +157,16 @@ export function EddyLauncher() {
                   <small role="status">{online ? STATUS_COPY[eddyState] : "Offline — your materials stay readable"}</small>
                 </span>
               </span>
+              <button
+                type="button"
+                className="eddy-drawer-guide"
+                onClick={() => {
+                  close();
+                  window.dispatchEvent(new CustomEvent(SHOW_GUIDE_EVENT));
+                }}
+              >
+                Show me around
+              </button>
               <button
                 ref={closeRef}
                 type="button"

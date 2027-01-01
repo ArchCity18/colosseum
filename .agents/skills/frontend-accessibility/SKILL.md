@@ -22,3 +22,7 @@ description: UI/UX, responsive design, WCAG, keyboard and screen-reader support,
 
 ## Verify
 Screenshots desktop + mobile, light + dark, viewed before presenting; contrast and overflow measured, not eyeballed.
+
+## Stage 7 additions
+- Eddy guide (`src/lib/eddy-guide.ts` + `src/components/eddy-guide.tsx`): new students get the tour, existing get one offer, replay via Ask Eddy/Help/Settings; state in synced `guideState` section (schema v5, migration 0028). Spotlight targets carry `data-guide` attributes — keep them when renaming nav.
+- One `useFocusTrap` hook for every modal; new modals must use it.
