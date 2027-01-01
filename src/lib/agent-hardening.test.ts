@@ -349,7 +349,7 @@ test("audit stage1: consent visible, retained controls when off, guide teaches t
   assert.match(panel, /refund could not be confirmed/);
   const guide = readFileSync(new URL("./eddy-guide.ts", import.meta.url), "utf8");
   assert.match(guide, /self-learning toggle sits at the top/);
-  assert.match(guide, /GUIDE_VERSION = 3/);
+  assert.match(guide, /GUIDE_VERSION = 4/);
 });
 
 test("audit stage1 live export: failures are diagnostics, cleared and unexported", () => {

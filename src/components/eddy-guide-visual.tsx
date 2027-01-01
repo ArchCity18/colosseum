@@ -82,7 +82,7 @@ function scene(stepId: string) {
               <span><FileText size={13} /> PDF</span>
               <span><Presentation size={13} /> PPTX</span>
               <span><FileSpreadsheet size={13} /> XLSX</span>
-              <span><Camera size={13} /> Photo</span>
+              <span><Camera size={13} /> Photo → assistant</span>
             </div>
           </div>
           <ArrowRight className="gv-flow-arrow" size={22} />
@@ -190,7 +190,7 @@ function scene(stepId: string) {
               <span className="gv-bar"><i style={{ width }} /></span>
             </div>
           ))}
-          <p>Shown before you spend. Failed generation, no quiet charge.</p>
+          <p>Balances in assistant and document tools. Eddy shows exact cost first.</p>
         </div>
       );
     case "ask-eddy":
@@ -212,7 +212,7 @@ function scene(stepId: string) {
       return (
         <div className="gv-academic">
           <div className="gv-gpa-row">
-            <div className="gv-gpa is-hero"><small>Estimated CGPA</small><strong>3.42</strong><em>/ 4.0 · 64 credits</em></div>
+            <div className="gv-gpa is-hero"><small>Example · Estimated CGPA</small><strong>3.42</strong><em>/ 4.0 · 64 credits</em></div>
             <div className="gv-gpa"><small>Latest term</small><strong>3.61</strong><em>Level 300 · Sem 1</em></div>
             <div className="gv-gpa"><small>FGPA 1:1:2:2</small><strong>3.55</strong><em>Weighted levels</em></div>
           </div>
@@ -235,7 +235,7 @@ function scene(stepId: string) {
     case "groups":
       return (
         <div className="gv-groups">
-          <div className="gv-group-head"><span className="gv-monogram">DB</span><span><strong>DBMS study circle</strong><small>6 members · invite code K7P2QX</small></span><UsersRound size={18} /></div>
+          <div className="gv-group-head"><span className="gv-monogram">DB</span><span><strong>DBMS study circle</strong><small>6 members · example invite code</small></span><UsersRound size={18} /></div>
           <div className="gv-chat">
             <span className="gv-msg">Shared the Week 4 slides here</span>
             <span className="gv-msg is-me">Quiz at 7pm tonight?</span>
