@@ -276,13 +276,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Image className="brand-wordmark" src="/colosseum-logo.png" width={1265} height={304} alt="" priority />
             <Image className="brand-symbol" src="/colosseum-mark.png" width={389} height={292} alt="" />
           </Link>
-          <button
-            className="mobile-close icon-button"
-            aria-label="Close menu"
-            onClick={() => setMenuOpen(false)}
-          >
-            <X size={18} />
-          </button>
+          {/* No close X beside the logo (Archilles, 2027-01-01): the
+              mobile drawer closes via the menu toggle, the scrim,
+              Escape, or tapping any nav link. */}
         </div>
 
         <nav className="side-nav" aria-label="Main navigation">

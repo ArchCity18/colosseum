@@ -55,7 +55,7 @@ waits on Archilles pasting `docs/ci/db-replay.yml`.
 
 ## Tests
 
-296/296 at Stage 1 → 375/375 at Stage 7 (unit + adversarial +
+296/296 at Stage 1 → 376/376 at Stage 7 (unit + adversarial +
 source pins), agent evals 18/18 → 32/32, lint/typecheck/build
 green each stage, CI `verify` green on every merged head.
 WASM-Postgres migration replay for 0026/0027; SQL never claimed

@@ -47,6 +47,9 @@ like hello this is eddy, welcome to colosseum"*.
   users could previously tab into the page behind them. The Eddy
   drawer and workspace Modal already trapped; the guide uses the
   shared hook too.
+- Removed the close X beside the Colosseum logo in the sidebar
+  brand row (Archilles: unnecessary). The mobile drawer still
+  closes via the menu toggle, scrim, Escape, or any nav link.
 - Navigation clarity is the guide itself plus named replay entry
   points where students look (Ask Eddy, Help, Settings).
 

@@ -95,3 +95,12 @@ test("guide: migration 0028 teaches the allow-list, idempotency renumbered", () 
   assert.match(sql, /mfa_satisfied/);
   assert.match(sql, /renumbered 0029/);
 });
+
+test("shell: no close X beside the Colosseum logo", () => {
+  const shell = readFileSync("src/components/app-shell.tsx", "utf8");
+  assert.doesNotMatch(shell, /mobile-close/);
+  // Drawer still closes four other ways: toggle, scrim, Escape, link tap.
+  assert.match(shell, /aria-label=\{menuOpen \? "Close navigation" : "Open navigation"\}/);
+  assert.match(shell, /mobile-scrim/);
+  assert.match(shell, /event\.key === "Escape"[\s\S]*setMenuOpen\(false\)/);
+});
