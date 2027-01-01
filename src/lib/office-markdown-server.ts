@@ -6,6 +6,9 @@ import {
   type DocumentMarkdown,
 } from "./document-markdown";
 import type { DocumentFileKind } from "./document-types";
+import { DocumentBudgetError, ExtractionBudget } from "./extraction-budget-server";
+
+export { DocumentBudgetError };
 
 /**
  * PPTX/XLSX -> canonical markdown, extracted locally on the server.
@@ -46,11 +49,18 @@ export class OfficeFormatError extends Error {
 }
 
 const MAX_ZIP_ENTRIES = 3_000;
+/** Declared-size pre-checks (fast refusal); ACTUAL inflated bytes are
+ * verified per entry and charged to the aggregate ExtractionBudget. */
 const MAX_TOTAL_UNCOMPRESSED = 256 * 1024 * 1024;
-const MAX_ENTRY_UNCOMPRESSED = 64 * 1024 * 1024;
+const MAX_ENTRY_UNCOMPRESSED = 32 * 1024 * 1024;
 const MAX_COMPRESSION_RATIO = 200;
-const MAX_XML_NODES = 600_000;
 const MAX_XML_DEPTH = 64;
+const MAX_XML_ATTRS_PER_NODE = 64;
+const MAX_ENTRY_NAME_CHARS = 512;
+const MAX_CELL_CHARS = 2_000;
+const MAX_SHARED_STRINGS = 200_000;
+const MAX_TABLE_ROWS = 200;
+const MAX_TABLE_COLS = 30;
 
 /** Spreadsheet markdown caps: explicit truncation, never silent. */
 export const MAX_SHEET_ROWS = 500;
@@ -65,7 +75,27 @@ type ZipEntry = {
   uncompressedSize: number;
   localHeaderOffset: number;
   encrypted: boolean;
+  crc32: number;
 };
+
+/** CRC-32 (IEEE) so inflated bytes are verified, not just measured. */
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+export function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 function readZipDirectory(bytes: Uint8Array): ZipEntry[] {
   if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
@@ -79,7 +109,16 @@ function readZipDirectory(bytes: Uint8Array): ZipEntry[] {
     if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
   if (eocd === -1) throw new OfficeFormatError("That Office file is damaged (no zip directory found). Re-save it and try again.");
+  const damaged = () => new OfficeFormatError("That Office file is damaged (corrupt zip directory). Re-save it and try again.");
+  // Single-disk archive, comment exactly reaching EOF, and a central
+  // directory that ends where the EOCD begins — anything else is a
+  // crafted/malformed container, refused before any inflation.
+  if (view.getUint16(eocd + 4, true) !== 0 || view.getUint16(eocd + 6, true) !== 0) throw damaged();
+  if (eocd + 22 + view.getUint16(eocd + 20, true) !== bytes.length) throw damaged();
   const entryCount = view.getUint16(eocd + 10, true);
+  if (view.getUint16(eocd + 8, true) !== entryCount) throw damaged();
+  const centralSize = view.getUint32(eocd + 12, true);
+  if (view.getUint32(eocd + 16, true) + centralSize !== eocd) throw damaged();
   if (entryCount > MAX_ZIP_ENTRIES) {
     throw new OfficeFormatError(`That file contains ${entryCount.toLocaleString()} parts, over Colosseum’s ${MAX_ZIP_ENTRIES.toLocaleString()}-part safety limit.`);
   }
@@ -98,7 +137,11 @@ function readZipDirectory(bytes: Uint8Array): ZipEntry[] {
     const extraLength = view.getUint16(offset + 30, true);
     const commentLength = view.getUint16(offset + 32, true);
     const localHeaderOffset = view.getUint32(offset + 42, true);
+    if (nameLength > MAX_ENTRY_NAME_CHARS || offset + 46 + nameLength + extraLength + commentLength > eocd) throw damaged();
     const name = new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
+    // No absolute/traversal part names, no NULs: part lookup is by
+    // exact name, and a crafted name must not alias a real part.
+    if (!name || name.includes("\0") || name.startsWith("/") || name.split(/[\\/]/).includes("..")) throw damaged();
     // Zip64 sentinel sizes would need the extra field; refuse rather
     // than guess — real lecturer files are nowhere near 4 GiB parts.
     if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff) {
@@ -109,18 +152,22 @@ function readZipDirectory(bytes: Uint8Array): ZipEntry[] {
       throw new OfficeFormatError("That file expands to more than 256 MB when unzipped, over Colosseum’s safety limit.");
     }
     if (uncompressedSize > MAX_ENTRY_UNCOMPRESSED) {
-      throw new OfficeFormatError("One part of that file expands to more than 64 MB, over Colosseum’s safety limit.");
+      throw new OfficeFormatError("One part of that file expands to more than 32 MB, over Colosseum’s safety limit.");
     }
     if (compressedSize > 0 && uncompressedSize / compressedSize > MAX_COMPRESSION_RATIO && uncompressedSize > 1024 * 1024) {
       throw new OfficeFormatError("That file’s compression ratio looks like a zip bomb, so Colosseum refused it.");
     }
-    entries.push({ name, method, compressedSize, uncompressedSize, localHeaderOffset, encrypted: (flags & 1) === 1 });
+    entries.push({
+      name, method, compressedSize, uncompressedSize, localHeaderOffset,
+      encrypted: (flags & 1) === 1,
+      crc32: view.getUint32(offset + 16, true),
+    });
     offset += 46 + nameLength + extraLength + commentLength;
   }
   return entries;
 }
 
-function readZipEntry(bytes: Uint8Array, entry: ZipEntry): Uint8Array {
+function readZipEntry(bytes: Uint8Array, entry: ZipEntry, budget: ExtractionBudget): Uint8Array {
   if (entry.encrypted) throw new OfficeFormatError("That Office file is password-protected. Remove the password, re-save, and try again.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const offset = entry.localHeaderOffset;
@@ -129,17 +176,46 @@ function readZipEntry(bytes: Uint8Array, entry: ZipEntry): Uint8Array {
   }
   const nameLength = view.getUint16(offset + 26, true);
   const extraLength = view.getUint16(offset + 28, true);
-  const dataStart = offset + 30 + nameLength + extraLength;
-  const compressed = bytes.subarray(dataStart, dataStart + entry.compressedSize);
-  if (entry.method === 0) return compressed.slice();
-  if (entry.method === 8) {
-    try {
-      return inflateRawSync(compressed, { maxOutputLength: MAX_ENTRY_UNCOMPRESSED });
-    } catch {
-      throw new OfficeFormatError("That Office file is damaged (a part could not be decompressed). Re-save it and try again.");
-    }
+  // Local header must name the same part as the central directory;
+  // a mismatch is how a crafted archive smuggles one part as another.
+  const localName = new TextDecoder().decode(bytes.subarray(offset + 30, offset + 30 + nameLength));
+  if (localName !== entry.name) {
+    throw new OfficeFormatError("That Office file is damaged (zip entry name mismatch). Re-save it and try again.");
   }
-  throw new OfficeFormatError("That Office file uses a compression method Colosseum doesn’t read. Re-save it as a standard .pptx/.xlsx.");
+  const dataStart = offset + 30 + nameLength + extraLength;
+  const dataEnd = dataStart + entry.compressedSize;
+  if (dataEnd > bytes.length) {
+    throw new OfficeFormatError("That Office file is damaged (truncated zip entry). Re-save it and try again.");
+  }
+  const compressed = bytes.subarray(dataStart, dataEnd);
+  let inflated: Uint8Array;
+  if (entry.method === 0) {
+    inflated = compressed.slice();
+  } else if (entry.method === 8) {
+    // Cap allocation at declared+1 AND the aggregate budget left:
+    // a lying header (declared small, actual huge) errors here
+    // instead of allocating the bomb.
+    if (entry.uncompressedSize > budget.inflatedRemaining()) {
+      throw new DocumentBudgetError(
+        "That document is too large or complex for Colosseum to convert safely. Split it into smaller files and try again — no credits were charged.",
+      );
+    }
+    const cap = Math.min(entry.uncompressedSize + 1, MAX_ENTRY_UNCOMPRESSED + 1);
+    try {
+      inflated = inflateRawSync(compressed, { maxOutputLength: cap });
+    } catch {
+      throw new OfficeFormatError("That Office file is damaged or expands beyond its declared size, so Colosseum refused it. Re-save it and try again.");
+    }
+  } else {
+    throw new OfficeFormatError("That Office file uses a compression method Colosseum doesn’t read. Re-save it as a standard .pptx/.xlsx.");
+  }
+  // Actual size must equal declared size exactly, and CRC must match:
+  // declared zip sizes are never trusted on their own (Stage 6).
+  if (inflated.length !== entry.uncompressedSize || crc32(inflated) !== entry.crc32) {
+    throw new OfficeFormatError("That Office file is damaged (a part’s contents don’t match its zip directory). Re-save it and try again.");
+  }
+  budget.consumeInflated(inflated.length);
+  return inflated;
 }
 
 /* ------------------------------------------------------------------ */
@@ -169,11 +245,12 @@ function decodeEntities(raw: string): string {
   });
 }
 
-function parseXml(xml: string, partName: string): XmlNode {
+function parseXml(xml: string, partName: string, budget: ExtractionBudget): XmlNode {
   // XXE / entity-expansion guard: Office parts never need a DOCTYPE.
   if (/<!DOCTYPE/i.test(xml) || /<!ENTITY/i.test(xml)) {
     throw new OfficeFormatError(`That file declares XML entities in ${partName}, which Colosseum refuses for safety.`);
   }
+  budget.consumeText(xml.length);
   const root: XmlNode = { tag: "#root", attrs: {}, children: [], text: "" };
   const stack: XmlNode[] = [root];
   let nodes = 0;
@@ -215,14 +292,21 @@ function parseXml(xml: string, partName: string): XmlNode {
     const tag = (spaceAt === -1 ? body : body.slice(0, spaceAt)).trim();
     if (!tag) continue;
     nodes += 1;
-    if (nodes > MAX_XML_NODES) throw new OfficeFormatError("That file’s XML is too large for Colosseum to convert safely.");
+    // Aggregate node budget across ALL parts, checked in batches so
+    // the hot loop stays cheap; depth is a hard nesting cap.
+    if (nodes % 4096 === 0) { budget.consumeXmlNodes(4096); budget.checkTime(); }
     if (stack.length > MAX_XML_DEPTH) throw new OfficeFormatError("That file’s XML is nested too deeply for Colosseum to convert safely.");
     const attrs: Record<string, string> = {};
     if (spaceAt !== -1) {
       const attrPattern = /([A-Za-z0-9_:.-]+)\s*=\s*"([^"]*)"|([A-Za-z0-9_:.-]+)\s*=\s*'([^']*)'/g;
       let match: RegExpExecArray | null;
       const attrText = body.slice(spaceAt);
+      let attrCount = 0;
       while ((match = attrPattern.exec(attrText)) !== null) {
+        attrCount += 1;
+        if (attrCount > MAX_XML_ATTRS_PER_NODE) {
+          throw new OfficeFormatError("That file’s XML is too complex for Colosseum to convert safely.");
+        }
         attrs[match[1] ?? match[3]] = decodeEntities(match[2] ?? match[4] ?? "");
       }
     }
@@ -230,6 +314,7 @@ function parseXml(xml: string, partName: string): XmlNode {
     stack[stack.length - 1].children.push(node);
     if (!selfClosing) stack.push(node);
   }
+  budget.consumeXmlNodes(nodes % 4096);
   return root;
 }
 
@@ -271,6 +356,7 @@ function textOf(node: XmlNode): string {
 type OfficePackage = {
   entries: Map<string, ZipEntry>;
   bytes: Uint8Array;
+  budget: ExtractionBudget;
   readText(name: string): string | null;
   readXml(name: string): XmlNode | null;
 };
@@ -291,9 +377,22 @@ const MAIN_PART: Record<"pptx" | "xlsx", { part: string; contentType: string }> 
  * declaring the right main part, the main part present, and no macro
  * payload hiding under a .pptx/.xlsx name.
  */
-export function openOfficePackage(bytes: Uint8Array, kind: "pptx" | "xlsx"): OfficePackage {
+export function openOfficePackage(
+  bytes: Uint8Array,
+  kind: "pptx" | "xlsx",
+  budget: ExtractionBudget = new ExtractionBudget(),
+): OfficePackage {
   const directory = readZipDirectory(bytes);
-  const entries = new Map(directory.map((entry) => [entry.name.replace(/\\/g, "/"), entry]));
+  const entries = new Map<string, ZipEntry>();
+  for (const entry of directory) {
+    const key = entry.name.replace(/\\/g, "/");
+    // Duplicate part names: last-wins would let a crafted second copy
+    // shadow the validated first one. Refuse the package.
+    if (entries.has(key)) {
+      throw new OfficeFormatError("That Office file is damaged (duplicate parts inside). Re-save it and try again.");
+    }
+    entries.set(key, entry);
+  }
   const label = kind === "pptx" ? "PowerPoint (PPTX)" : "Excel (XLSX)";
 
   for (const name of entries.keys()) {
@@ -301,10 +400,18 @@ export function openOfficePackage(bytes: Uint8Array, kind: "pptx" | "xlsx"): Off
       throw new OfficeFormatError("That file contains macros, which Colosseum never runs or accepts. Save a macro-free .pptx/.xlsx copy and try again.");
     }
   }
+  // Cache decoded parts: relationships/slides may be re-read, and
+  // re-inflating would double-count (and double-spend) the budget.
+  const textCache = new Map<string, string>();
   const readText = (name: string): string | null => {
+    const cached = textCache.get(name);
+    if (cached !== undefined) return cached;
     const entry = entries.get(name);
     if (!entry) return null;
-    return new TextDecoder("utf-8", { fatal: false }).decode(readZipEntry(bytes, entry));
+    budget.checkTime();
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(readZipEntry(bytes, entry, budget));
+    textCache.set(name, text);
+    return text;
   };
   const contentTypes = readText("[Content_Types].xml");
   if (!contentTypes) {
@@ -322,10 +429,11 @@ export function openOfficePackage(bytes: Uint8Array, kind: "pptx" | "xlsx"): Off
   return {
     entries,
     bytes,
+    budget,
     readText,
     readXml(name: string) {
       const text = readText(name);
-      return text === null ? null : parseXml(text, name);
+      return text === null ? null : parseXml(text, name, budget);
     },
   };
 }
@@ -397,13 +505,13 @@ function placeholderType(shape: XmlNode): string {
 }
 
 function tableMarkdown(table: XmlNode): string {
-  const rows = childrenNamed(table, "tr").map((row) =>
-    childrenNamed(row, "tc").map((cell) =>
-      descendantsNamed(cell, "p").map(paragraphText).filter(Boolean).join(" ").replace(/\|/g, "\\|"),
+  const rows = childrenNamed(table, "tr").slice(0, MAX_TABLE_ROWS).map((row) =>
+    childrenNamed(row, "tc").slice(0, MAX_TABLE_COLS).map((cell) =>
+      descendantsNamed(cell, "p").map(paragraphText).filter(Boolean).join(" ").replace(/\|/g, "\\|").slice(0, MAX_CELL_CHARS),
     ),
   ).filter((row) => row.some((cell) => cell));
   if (!rows.length) return "";
-  const cols = Math.max(...rows.map((row) => row.length));
+  const cols = rows.reduce((max, row) => Math.max(max, row.length), 0);
   const pad = (row: string[]) => Array.from({ length: cols }, (_, i) => row[i] ?? "");
   const lines = [
     `| ${pad(rows[0]).join(" | ")} |`,
@@ -450,7 +558,7 @@ function slideBlocks(node: XmlNode, warnings: string[]): { title: string; blocks
         blocks.push(alt
           ? `[Image: ${alt}]`
           : `[Image${picName ? `: ${picName}` : ""} — no alt text in the file; the picture itself is in your original PPTX]`);
-        if (!alt) warnings.push("A slide image has no alt text, so only a placeholder is in the markdown.");
+        if (!alt && warnings.length < 20) warnings.push("A slide image has no alt text, so only a placeholder is in the markdown.");
         continue;
       }
       if (name === "graphicFrame") {
@@ -462,7 +570,7 @@ function slideBlocks(node: XmlNode, warnings: string[]): { title: string; blocks
           const cNvPr = descendantsNamed(child, "cNvPr")[0];
           const alt = (cNvPr?.attrs.descr ?? "").trim();
           blocks.push(`[Chart/diagram${alt ? `: ${alt}` : ""} — its data labels are not extracted in this version; see the original PPTX]`);
-          warnings.push("A chart or diagram is represented by a placeholder; its data was not extracted.");
+          if (warnings.length < 20) warnings.push("A chart or diagram is represented by a placeholder; its data was not extracted.");
         }
         continue;
       }
@@ -541,8 +649,12 @@ function finishExtraction(input: {
   };
 }
 
-export function extractPptxMarkdown(bytes: Uint8Array, now: string = new Date().toISOString()): OfficeExtraction {
-  const pkg = openOfficePackage(bytes, "pptx");
+export function extractPptxMarkdown(
+  bytes: Uint8Array,
+  now: string = new Date().toISOString(),
+  budget: ExtractionBudget = new ExtractionBudget(),
+): OfficeExtraction {
+  const pkg = openOfficePackage(bytes, "pptx", budget);
   const warnings: string[] = [];
 
   // Slide order comes from presentation.xml's sldIdLst via rels —
@@ -572,7 +684,13 @@ export function extractPptxMarkdown(bytes: Uint8Array, now: string = new Date().
 
   const sections: string[] = [];
   let textChars = 0;
+  let markdownChars = 0;
+  let markdownTruncated = false;
   slideParts.forEach((part, index) => {
+    budget.checkTime();
+    // Stop accumulating once past the stored-markdown cap: building
+    // megabytes of markdown only to slice 150k is the memory bug.
+    if (markdownChars > MAX_DOCUMENT_MARKDOWN_CHARS) { markdownTruncated = true; return; }
     const root = pkg.readXml(part);
     if (!root) {
       sections.push(`## Slide ${index + 1}\n\n[This slide could not be read.]`);
@@ -584,8 +702,11 @@ export function extractPptxMarkdown(bytes: Uint8Array, now: string = new Date().
     const heading = title ? `## Slide ${index + 1}: ${title}` : `## Slide ${index + 1}`;
     const body = blocks.length ? blocks.join("\n\n") : "[No text on this slide — it may be a full-slide image. See the original PPTX.]";
     const notes = notesText(pkg, part);
-    sections.push([heading, "", body, ...(notes ? ["", `**Speaker notes:** ${notes}`] : [])].join("\n"));
+    const section = [heading, "", body, ...(notes ? ["", `**Speaker notes:** ${notes}`] : [])].join("\n");
+    markdownChars += section.length;
+    sections.push(section);
   });
+  if (markdownTruncated) warnings.push("Markdown reached Colosseum’s storage cap; later slides are in the original file only.");
 
   const markdown = `${sections.join("\n\n")}\n`;
   const charsPerSlide = textChars / Math.max(1, slideParts.length);
@@ -654,15 +775,23 @@ function formatNumber(value: number): string {
   return String(Math.round(value * 1e10) / 1e10);
 }
 
-export function extractXlsxMarkdown(bytes: Uint8Array, now: string = new Date().toISOString()): OfficeExtraction {
-  const pkg = openOfficePackage(bytes, "xlsx");
+export function extractXlsxMarkdown(
+  bytes: Uint8Array,
+  now: string = new Date().toISOString(),
+  budget: ExtractionBudget = new ExtractionBudget(),
+): OfficeExtraction {
+  const pkg = openOfficePackage(bytes, "xlsx", budget);
   const warnings: string[] = [];
 
   const sharedStrings: string[] = [];
   const sharedRoot = pkg.readXml("xl/sharedStrings.xml");
   if (sharedRoot) {
     for (const si of childrenNamed(sharedRoot.children[0] ?? sharedRoot, "si")) {
-      sharedStrings.push(descendantsNamed(si, "t").map((t) => t.text).join(""));
+      if (sharedStrings.length >= MAX_SHARED_STRINGS) {
+        warnings.push("That workbook has more shared text than Colosseum converts; some cell text may be missing.");
+        break;
+      }
+      sharedStrings.push(descendantsNamed(si, "t").map((t) => t.text).join("").slice(0, MAX_CELL_CHARS));
     }
   }
   const formats = styleFormats(pkg);
@@ -691,11 +820,17 @@ export function extractXlsxMarkdown(bytes: Uint8Array, now: string = new Date().
   let filledCells = 0;
   let totalCells = 0;
 
+  let xlsxMarkdownChars = 0;
   for (const sheet of visibleSheets) {
+    budget.checkTime();
+    if (xlsxMarkdownChars > MAX_DOCUMENT_MARKDOWN_CHARS) {
+      warnings.push("Markdown reached Colosseum’s storage cap; later sheets are in the original file only.");
+      break;
+    }
     const root = pkg.readXml(sheet.part);
     const heading = `## Sheet: ${sheet.name}${sheet.state !== "visible" ? ` (${sheet.state} sheet)` : ""}`;
     if (!root) {
-      sections.push(`${heading}\n\n[This sheet could not be read.]`);
+      sections.push(`${heading}\n\n[This sheet could not be read.]`); xlsxMarkdownChars += heading.length + 32;
       warnings.push(`Sheet “${sheet.name}” could not be read.`);
       continue;
     }
@@ -706,6 +841,7 @@ export function extractXlsxMarkdown(bytes: Uint8Array, now: string = new Date().
     const grid = new Map<string, string>();
     let maxRow = 0;
     let maxCol = 0;
+    budget.checkTime();
     for (const row of rowNodes) {
       for (const cell of childrenNamed(row, "c")) {
         const ref = cell.attrs.r ?? "";
@@ -743,20 +879,28 @@ export function extractXlsxMarkdown(bytes: Uint8Array, now: string = new Date().
           if (!rawValue) warnings.push("Some formula cells have no cached value; the formula is shown instead.");
         }
         if (!display) continue;
-        grid.set(`${rowNumber}:${col}`, display.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|"));
         maxRow = Math.max(maxRow, rowNumber);
         maxCol = Math.max(maxCol, col);
         filledCells += 1;
+        // Only the shown window is retained: a sheet claiming a
+        // million filled rows must not build a million-entry grid
+        // before the truncation caps apply (Stage 6).
+        if (rowNumber <= MAX_SHEET_ROWS && col < MAX_SHEET_COLS) {
+          grid.set(`${rowNumber}:${col}`, display.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|").slice(0, MAX_CELL_CHARS));
+        }
       }
     }
 
     const merges: string[] = [];
+    let mergeTotal = 0;
     for (const merge of descendantsNamed(root, "mergeCell")) {
-      if (merge.attrs.ref) merges.push(merge.attrs.ref);
+      if (!merge.attrs.ref) continue;
+      mergeTotal += 1;
+      if (merges.length < 20) merges.push(merge.attrs.ref);
     }
 
     if (!grid.size) {
-      sections.push(`${heading}\n\n[This sheet is empty.]`);
+      sections.push(`${heading}\n\n[This sheet is empty.]`); xlsxMarkdownChars += heading.length + 24;
       continue;
     }
     const shownRows = Math.min(maxRow, MAX_SHEET_ROWS);
@@ -780,9 +924,11 @@ export function extractXlsxMarkdown(bytes: Uint8Array, now: string = new Date().
       if (cells.some(Boolean)) lines.push(`| ${cells.join(" | ")} |`);
     }
     if (merges.length) {
-      lines.push("", `Merged cells: ${merges.slice(0, 20).join(", ")}${merges.length > 20 ? `, and ${merges.length - 20} more` : ""} (value shown in the top-left cell).`);
+      lines.push("", `Merged cells: ${merges.join(", ")}${mergeTotal > merges.length ? `, and ${mergeTotal - merges.length} more` : ""} (value shown in the top-left cell).`);
     }
-    sections.push(lines.join("\n"));
+    const sectionText = lines.join("\n");
+    xlsxMarkdownChars += sectionText.length;
+    sections.push(sectionText);
   }
 
   const markdown = `${sections.join("\n\n")}\n`;
@@ -793,9 +939,14 @@ export function extractXlsxMarkdown(bytes: Uint8Array, now: string = new Date().
 }
 
 /** Dispatch by kind; PDF keeps its own extractor. */
-export function extractOfficeMarkdown(kind: DocumentFileKind, bytes: Uint8Array, now?: string): OfficeExtraction {
-  if (kind === "pptx") return extractPptxMarkdown(bytes, now);
-  if (kind === "xlsx") return extractXlsxMarkdown(bytes, now);
+export function extractOfficeMarkdown(
+  kind: DocumentFileKind,
+  bytes: Uint8Array,
+  now?: string,
+  budget: ExtractionBudget = new ExtractionBudget(),
+): OfficeExtraction {
+  if (kind === "pptx") return extractPptxMarkdown(bytes, now, budget);
+  if (kind === "xlsx") return extractXlsxMarkdown(bytes, now, budget);
   throw new OfficeFormatError("PDFs use the PDF extractor, not the Office extractor.");
 }
 

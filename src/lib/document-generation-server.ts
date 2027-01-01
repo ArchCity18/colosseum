@@ -1,6 +1,7 @@
 import { markdownQuality } from "./document-markdown";
 import { documentKindFromName, MAX_DOCUMENT_BYTES, type DocumentFileKind } from "./document-types";
 import { effectiveDocumentUnits, extractOfficeMarkdown, OfficeFormatError } from "./office-markdown-server";
+import { DocumentBudgetError } from "./extraction-budget-server";
 
 /**
  * Shared server-side document handling for generation routes
@@ -92,6 +93,9 @@ export function generationSource(input: {
     extraction = extractOfficeMarkdown(input.kind, input.bytes);
   } catch (error) {
     if (error instanceof OfficeFormatError) return { ok: false, error: error.userMessage, status: 400 };
+    // Budget refusal is pre-charge by construction: caller charges
+    // only after generationSource returns ok.
+    if (error instanceof DocumentBudgetError) return { ok: false, error: error.userMessage, status: 413 };
     throw error;
   }
   const markdown = clientOk ? clientMarkdown : extraction.quality.ok ? extraction.markdown : null;

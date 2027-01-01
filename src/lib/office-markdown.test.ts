@@ -11,6 +11,7 @@ import {
 } from "./document-types";
 import { generationSource, parseStoredDocumentPath } from "./document-generation-server";
 import {
+  crc32,
   effectiveDocumentUnits,
   extractPptxMarkdown,
   extractXlsxMarkdown,
@@ -34,6 +35,7 @@ function zip(entries: { name: string; data: string | Uint8Array; deflate?: boole
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(8, method, true);
+    local.setUint32(14, crc32(raw), true);
     local.setUint32(18, stored.length, true);
     local.setUint32(22, raw.length, true);
     local.setUint16(26, name.length, true);
@@ -42,6 +44,7 @@ function zip(entries: { name: string; data: string | Uint8Array; deflate?: boole
     const dir = new DataView(new ArrayBuffer(46));
     dir.setUint32(0, 0x02014b50, true);
     dir.setUint16(10, method, true);
+    dir.setUint32(16, crc32(raw), true);
     dir.setUint32(20, stored.length, true);
     dir.setUint32(24, raw.length, true);
     dir.setUint16(28, name.length, true);

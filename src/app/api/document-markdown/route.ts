@@ -7,6 +7,7 @@ import { tokenComparison } from "@/lib/document-markdown";
 import { extractPdfMarkdown } from "@/lib/pdf-markdown-server";
 import { extractOfficeMarkdown, OfficeFormatError } from "@/lib/office-markdown-server";
 import { parseStoredDocumentPath } from "@/lib/document-generation-server";
+import { DocumentBudgetError, ExtractionBudget } from "@/lib/extraction-budget-server";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, ExtractionBusyError, bodyTooLargeBody,
   createRouteDeadline, deadlineFailureBody, documentExtractionGate,
@@ -108,12 +109,16 @@ async function extractStoredDocument(
   }
 
   try {
-    // Extraction is synchronous CPU work and cannot be interrupted
-    // mid-parse (Stage 6 owns a worker); the gate bounds how much
-    // is admitted and the deadline is honoured before/after.
+    // Extraction is synchronous CPU work; Stage 6 bounds it with an
+    // aggregate budget (actual inflated bytes, XML nodes, text, wall
+    // time checked cooperatively) inside the Stage 3 gate. The time
+    // budget never exceeds what is left of the route deadline.
+    const budget = new ExtractionBudget({
+      maxMs: Math.max(1_000, Math.min(20_000, deadline.remainingMs())),
+    });
     const extraction = stored.kind === "pdf"
-      ? extractPdfMarkdown(bytes)
-      : extractOfficeMarkdown(stored.kind, bytes);
+      ? extractPdfMarkdown(bytes, undefined, budget)
+      : extractOfficeMarkdown(stored.kind, bytes, undefined, budget);
     const comparison = tokenComparison(extraction.markdown, extraction.documentMarkdown.sourceTokenEstimate);
     logServerEvent("info", "document_markdown.extracted", {
       route: "/api/document-markdown",
@@ -140,6 +145,9 @@ async function extractStoredDocument(
     }
     if (error instanceof OfficeFormatError) {
       return NextResponse.json({ error: error.userMessage }, { status: 400 });
+    }
+    if (error instanceof DocumentBudgetError) {
+      return NextResponse.json({ error: error.userMessage, code: error.code }, { status: 413 });
     }
     return NextResponse.json(
       { error: stored.kind === "pdf"

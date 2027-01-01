@@ -25,6 +25,7 @@ import {
   deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
   readJsonBody, type RouteDeadline,
 } from "@/lib/api-reliability";
+import { validatePhotoHeader } from "@/lib/image-dimensions";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -121,6 +122,14 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!/^[A-Za-z0-9+/=\s]+$/.test(input.image.data) || !hasImageSignature(input.image.data, input.image.mimeType)) {
     return NextResponse.json({ error: "That file doesn’t look like a valid photo. Choose a JPG, PNG or WebP image." }, { status: 400 });
   }
+  // Actual header dimensions + pixel cap, verified BEFORE charging:
+  // claimed width/height alone would allow a decompression bomb.
+  const headerBytes = Buffer.from(input.image.data.slice(0, 400_000), "base64");
+  const header = validatePhotoHeader(headerBytes, input.image.mimeType, {
+    width: input.image.width,
+    height: input.image.height,
+  });
+  if (!header.ok) return NextResponse.json({ error: header.error }, { status: 400 });
 
   const route = photoRouteDecision({ council: input.council, councilMarkdownConsent: input.councilMarkdownConsent });
   if (!route.ok) return NextResponse.json({ error: route.error }, { status: 400 });
