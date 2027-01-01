@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  AGENT_TOOLS, agentChargeDecision, councilTopicCopiesDocument, memoryTextIsInstruction,
+  AGENT_TOOLS, agentChargeDecision, agentSettingsResult, councilTopicCopiesDocument,
+  classifyAgentModelError, detectAgentCoreIntent, detectAgentSettingsIntent, memoryTextIsInstruction,
   runAgentHarness, type AgentModel, type AgentProposal, type AgentSnapshot,
 } from "./agent";
 import {
   approvalIdempotencyKey, canonicalJson, computeApprovalHash, sha256Hex, verifyApproval,
 } from "./agent-approval";
 import {
-  EMPTY_AGENT_MEMORY, exportAgentMemory, memoryPromptSummary, recordOutcomes,
+  EMPTY_AGENT_MEMORY, exportAgentMemory, memoryPromptSummary, parseAgentMemory,
+  recordFailurePattern, recordOutcomes,
   recordTaskCompletion, type AgentMemory,
 } from "./agent-memory";
 import { retrieveChunks } from "./agent-rag";
@@ -267,7 +269,10 @@ test("provider down / timeout / abort: honest failure, exact refund decision", a
   assert.equal(agentChargeDecision({ status: "refused-budget", toolSuccesses: 1 }).refundBase, false);
   assert.equal(agentChargeDecision({ status: "completed", toolSuccesses: 0 }).refundBase, false);
   assert.equal(agentChargeDecision({ status: "needs-approval", toolSuccesses: 0 }).refundBase, false);
-  assert.equal(agentChargeDecision({ status: "step-cap", toolSuccesses: 3 }).refundBase, false);
+  assert.equal(agentChargeDecision({ status: "step-cap", toolSuccesses: 3 }).refundBase, true);
+  assert.equal(agentChargeDecision({ status: "completed", toolSuccesses: 0, answer: "  " }).refundBase, true);
+  assert.equal(agentChargeDecision({ status: "settings", toolSuccesses: 0 }).refundBase, true);
+  assert.equal(agentChargeDecision({ status: "refused-budget", toolSuccesses: 0, proposalCount: 1 }).refundBase, false);
 });
 
 test("panel + wiring source pins: exact card, gate, outcome callers", () => {
@@ -282,5 +287,112 @@ test("panel + wiring source pins: exact card, gate, outcome callers", () => {
   assert.match(workspace, /recordTaskCompletion/);
   assert.equal(workspace.split("onOutcomes={logOutcomes}").length - 1, 3);
   const route = readFileSync(new URL("../app/api/agent/route.ts", import.meta.url), "utf8");
-  assert.match(route, /agentChargeDecision\(outcome\)/);
+  assert.match(route, /agentChargeDecision\(\{/);
+  assert.match(route, /refund-failed/);
+  assert.match(route, /detectAgentSettingsIntent\(parsed\.data\.goal\)/);
+});
+
+
+test("audit stage1: settings intent deterministic, zero credits, model never runs", async () => {
+  assert.deepEqual(detectAgentSettingsIntent("turn self-learning consent ON"), { kind: "consent-on" });
+  assert.deepEqual(detectAgentSettingsIntent("Turn self-learning off."), { kind: "consent-off" });
+  assert.deepEqual(detectAgentSettingsIntent("show what Eddy has learned"), { kind: "show-learned" });
+  assert.deepEqual(detectAgentSettingsIntent("forget everything Eddy has learned"), { kind: "forget-guidance" });
+  assert.deepEqual(detectAgentSettingsIntent("where is the consent toggle"), { kind: "settings-help" });
+  // Adversarial near-misses stay study goals, not settings actions.
+  assert.equal(detectAgentSettingsIntent("Explain consent in DBMS transactions"), null);
+  assert.equal(detectAgentSettingsIntent("turn self-learning on and prepare my exam"), null);
+  assert.equal(detectAgentSettingsIntent("forget everything about triggers and reteach me"), null);
+  let called = false;
+  const outcome = await runAgentHarness({
+    model: async () => { called = true; return { text: "x" }; },
+    snapshot, goal: "turn self-learning consent ON", budgetAssistantCredits: 0, now });
+  assert.equal(called, false);
+  assert.equal(outcome.status, "settings");
+  assert.equal(outcome.credits.baseAssistant, 0);
+  assert.match(outcome.answer, /No credits were charged/);
+  assert.equal(agentSettingsResult({ kind: "consent-on" }, true).answer.includes("already on"), true);
+});
+
+test("audit stage1: display credits equal charge decision in every outcome", async () => {
+  const failed = await runAgentHarness({
+    model: async () => { throw new Error("down"); },
+    snapshot, goal: "Explain triggers", budgetAssistantCredits: 2, now });
+  assert.equal(failed.credits.baseAssistant, 0); // refunded, never "2 used"
+  const midBudget = await runAgentHarness({
+    model: scripted([
+      { toolCalls: [{ name: "list_materials", args: {} }] },
+      { toolCalls: [{ name: "council_explain", args: { topic: "triggers" } }] },
+    ]),
+    snapshot, goal: "Explain triggers with council", budgetAssistantCredits: 2, now });
+  assert.equal(midBudget.status, "refused-budget");
+  assert.equal(midBudget.credits.baseAssistant, 2); // charge stands, displayed
+  const capped = await runAgentHarness({
+    model: async () => ({ toolCalls: [{ name: "search_documents", args: { query: 42 } }] }),
+    snapshot, goal: "Loop invalid calls", budgetAssistantCredits: 2, now });
+  assert.equal(capped.status, "step-cap");
+  assert.equal(capped.credits.baseAssistant, 0);
+  assert.match(capped.answer, /base charge is refunded/);
+  const empty = await runAgentHarness({
+    model: scripted([{ text: "" }, { text: "   " }]),
+    snapshot, goal: "Explain triggers", budgetAssistantCredits: 2, now });
+  assert.equal(empty.status, "failed");
+  assert.equal(empty.credits.baseAssistant, 0);
+  assert.match(empty.answer, /couldn't produce an answer/);
+});
+
+test("audit stage1: consent visible, retained controls when off, guide teaches toggle", () => {
+  const panel = readFileSync(new URL("../components/agent-panel.tsx", import.meta.url), "utf8");
+  assert.ok(panel.indexOf("agent-consent-visible") < panel.indexOf("agent-learned\""));
+  assert.match(panel, /detectAgentSettingsIntent\(runGoal\)/);
+  assert.match(panel, /retained below until you download or forget it/);
+  assert.match(panel, /refund could not be confirmed/);
+  const guide = readFileSync(new URL("./eddy-guide.ts", import.meta.url), "utf8");
+  assert.match(guide, /self-learning toggle sits at the top/);
+  assert.match(guide, /GUIDE_VERSION = 3/);
+});
+
+test("audit stage1 live export: failures are diagnostics, cleared and unexported", () => {
+  const polluted: AgentMemory = { ...EMPTY_AGENT_MEMORY, consent: true,
+    failures: Array.from({ length: 9 }, (_, i) => ({
+      id: `f${i}`, pattern: "run failed after 2 steps", at: "2027-01-01T00:00:00.000Z" })) };
+  assert.equal(parseAgentMemory(polluted)?.failures.length, 0);
+  assert.equal(recordFailurePattern(polluted).failures.length, 0);
+  assert.doesNotMatch(exportAgentMemory(polluted), /run failed|failures/);
+  const panel = readFileSync(new URL("../components/agent-panel.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(panel, /recordFailurePattern|Failure patterns for eval/);
+  assert.match(panel, /hasn&rsquo;t learned any patterns yet/);
+});
+
+test("audit stage1 fallback: model garbage/timeout/wrong-tool still answers core intents, refunded", async () => {
+  const garbage = await runAgentHarness({
+    model: scripted([{ text: "" }, { text: "  " }]),
+    snapshot, goal: "Find my weakest topics", budgetAssistantCredits: 2, now });
+  assert.equal(garbage.degraded, true);
+  assert.equal(garbage.credits.baseAssistant, 0);
+  assert.match(garbage.answer, /Degraded mode/);
+  assert.match(garbage.answer, /Drill these first/);
+
+  const timedOut = await runAgentHarness({
+    model: () => new Promise(() => {}),
+    snapshot, goal: "Find triggers in my materials", budgetAssistantCredits: 2, timeoutMs: 20, now });
+  assert.equal(timedOut.degraded, true);
+  assert.equal(timedOut.degradedReason, "timeout");
+  assert.match(timedOut.answer, /DBMS slides — Triggers/);
+  assert.equal(timedOut.citations[0]?.citation, "[DBMS slides — Triggers]");
+
+  const wrongTool = await runAgentHarness({
+    model: async () => ({ toolCalls: [{ name: "delete_everything", args: {} }] }),
+    snapshot, goal: "Prepare me for my DBMS exam on 2027-01-05", budgetAssistantCredits: 5, now });
+  assert.equal(wrongTool.degraded, true);
+  assert.equal(wrongTool.status, "needs-approval");
+  assert.equal(wrongTool.proposals[0]?.kind, "create-tasks");
+  assert.equal(wrongTool.credits.baseAssistant, 0);
+
+  assert.equal(detectAgentCoreIntent("Explain consent in DBMS", snapshot, undefined), null);
+  assert.equal(classifyAgentModelError(Object.assign(new Error("bad"), { status: 400 })).kind, "request-rejected");
+  assert.equal(classifyAgentModelError(Object.assign(new Error("gone"), { status: 404 })).kind, "model-unavailable");
+  const server = readFileSync(new URL("./agent-server.ts", import.meta.url), "utf8");
+  assert.match(server, /enum: \["style", "exam", "correction"\]/);
+  assert.match(server, /one model turn carrying every functionCall/);
 });

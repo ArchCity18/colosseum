@@ -11,12 +11,15 @@ import {
   activeWorkspaceUserId, newId, readWorkspace, writeWorkspace, WORKSPACE_EVENT,
   type WorkspaceData,
 } from "@/lib/local-workspace";
-import { buildAgentSnapshot, type AgentProposal, type AgentRunResult } from "@/lib/agent";
+import {
+  agentSettingsResult, buildAgentSnapshot, detectAgentSettingsIntent,
+  type AgentProposal, type AgentRunResult,
+} from "@/lib/agent";
 import { approvalFingerprint, approvalIdempotencyKey, verifyApproval } from "@/lib/agent-approval";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import {
   EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectiveMastery, exportAgentMemory, forgetAllMemory,
-  forgetMemoryItem, recordFailurePattern, recordFeedback, recordGap, recordPlanAdherence,
+  forgetMemoryItem, recordFeedback, recordGap, recordPlanAdherence,
   type AgentMemory,
 } from "@/lib/agent-memory";
 import { countLabel } from "@/lib/plural";
@@ -68,6 +71,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   }, [result]);
   const courseRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const learnedRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const sync = () => setWorkspace(readWorkspace());
@@ -101,6 +105,25 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   }
 
   async function run(runGoal: string) {
+    // Deterministic settings actions: free, offline-safe, never sent
+    // to the model (Eddy audit Stage 1 — consent is a UI toggle).
+    const settingsIntent = detectAgentSettingsIntent(runGoal);
+    if (settingsIntent && !running) {
+      const ws = readWorkspace();
+      const current = ws.agentMemory ?? EMPTY_AGENT_MEMORY;
+      let nextMemory = current;
+      if (settingsIntent.kind === "consent-on") nextMemory = { ...current, consent: true, updatedAt: new Date().toISOString() };
+      if (settingsIntent.kind === "consent-off") nextMemory = { ...current, consent: false, updatedAt: new Date().toISOString() };
+      if (nextMemory !== current) saveMemory(nextMemory);
+      setError(""); setDecided({}); setFeedbackGiven("");
+      setResult(agentSettingsResult(settingsIntent, current.consent));
+      setGoal("");
+      if (settingsIntent.kind !== "settings-help") {
+        setShowLearned(true);
+        window.setTimeout(() => learnedRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 50);
+      }
+      return;
+    }
     const ownerId = activeWorkspaceUserId();
     if (!ownerId) { setError("Sign in again to ask Eddy."); return; }
     if (!runGoal.trim() || running) return;
@@ -125,10 +148,6 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       const wsAfter = readWorkspace();
       if (outcome.gapTopic && wsAfter.agentMemory?.consent) {
         saveMemory(recordGap(wsAfter.agentMemory, { id: newId(), topic: outcome.gapTopic }));
-      }
-      if (outcome.status === "failed" && wsAfter.agentMemory?.consent) {
-        saveMemory(recordFailurePattern(wsAfter.agentMemory,
-          { id: newId(), pattern: `run failed after ${countLabel(outcome.steps, "step")}` }));
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Eddy couldn't run. Please try again.");
@@ -182,7 +201,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         setDecided((d) => ({ ...d, [proposal.id]: `Done — ${countLabel(tasks.length, "task")} added to your planner. You've got this.` }));
       } else if (proposal.kind === "memory") {
         if (!ws.agentMemory?.consent) {
-          setDecided((d) => ({ ...d, [proposal.id]: "Turn on self-learning below first — nothing was remembered." }));
+          setDecided((d) => ({ ...d, [proposal.id]: "Turn on self-learning above first — nothing was remembered." }));
           return;
         }
         saveMemory(applyApprovedMemoryProposal(ws.agentMemory, proposal.proposal, "approved-proposal", new Date(), newId()));
@@ -251,7 +270,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   }
 
   function feedback(rating: "up" | "down") {
-    if (!memory.consent) { setError("Turn on self-learning below so feedback can be remembered."); return; }
+    if (!memory.consent) { setError("Turn on self-learning above so feedback can be remembered."); return; }
     saveMemory(recordFeedback(memory, { id: newId(), rating }));
     setFeedbackGiven(rating);
     setError("");
@@ -346,14 +365,14 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                if (!running && online && goal.trim()) void run(goal);
+                if (!running && goal.trim() && (online || detectAgentSettingsIntent(goal))) void run(goal);
               }
             }}
             maxLength={3000}
             rows={2}
             placeholder="e.g. Drill my weakest topic from my slides"
           />
-          <button type="button" className="agent-send" disabled={running || !online || !goal.trim()}
+          <button type="button" className="agent-send" disabled={running || !goal.trim() || (!online && !detectAgentSettingsIntent(goal))}
             aria-label="Ask Eddy" onClick={() => void run(goal)}>
             <Send size={17} aria-hidden="true" />
           </button>
@@ -398,7 +417,12 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             <RichText text={result.answer} className="assistant-rich-text agent-answer" />
             <div className="agent-meta-chips">
               <span>{countLabel(result.steps, "step")}</span>
-              <span>{countLabel(result.credits.baseAssistant, "assistant credit")} used</span>
+              {result.degraded && <span>Degraded mode — deterministic fallback</span>}
+              <span>{result.credits.refundStatus === "refunded"
+                ? "0 assistant credits used · base charge refunded"
+                : result.credits.refundStatus === "refund-failed"
+                  ? `${countLabel(result.credits.baseAssistant, "assistant credit")} used · refund could not be confirmed`
+                  : `${countLabel(result.credits.baseAssistant, "assistant credit")} used`}</span>
               {result.proposals.length > 0 && (
                 <span>
                   Proposed: {result.credits.proposedAssistant} assistant + {result.credits.proposedDocument} document credits, only if you approve
@@ -562,14 +586,25 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           <summary>How Eddy works, honestly</summary>
           <p>
             Not fine-tuned: a knowledge pack about Colosseum, tools over your own materials, and a
-            checked harness. It learns your patterns only if you turn that on below — never trained
+            checked harness. It learns your patterns only if you turn that on above — never trained
             on your documents, and documents stay Gemini-only. Every write or spend waits for your
             approval, and every action lands in the audit log.
           </p>
         </details>
       )}
 
-      <div className="agent-learned">
+      <label className="agent-consent agent-consent-visible">
+        <input type="checkbox" checked={memory.consent}
+          onChange={(e) => saveMemory({ ...memory, consent: e.target.checked, updatedAt: new Date().toISOString() })} />
+        <span className="agent-switch" aria-hidden="true"><span /></span>
+        <span className="agent-consent-text">
+          <strong>Let Eddy learn my patterns — self-learning {memory.consent ? "on" : "off"}</strong>
+          Style, topic mastery, exam dates, pacing and corrections. Off by default; off means no
+          learning and no memory read. You can also type “turn self-learning on” above — free.
+        </span>
+      </label>
+
+      <div className="agent-learned" ref={learnedRef}>
         <button type="button" className="agent-learned-toggle" aria-expanded={showLearned}
           onClick={() => setShowLearned((v) => !v)}>
           <span>What Eddy has learned</span>
@@ -578,24 +613,33 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         </button>
         {showLearned && (
           <div className="agent-learned-body">
-            <label className="agent-consent">
-              <input type="checkbox" checked={memory.consent}
-                onChange={(e) => saveMemory({ ...memory, consent: e.target.checked, updatedAt: new Date().toISOString() })} />
-              <span className="agent-switch" aria-hidden="true"><span /></span>
-              <span className="agent-consent-text">
-                <strong>Let Eddy learn my patterns</strong>
-                Style, topic mastery from your quiz and flashcard results, exam dates, plan pacing
-                and corrections. Stored in your synced workspace, included in account export,
-                deleted with your account. Not trained on your documents; never shared across
-                students. Off means no learning and no memory read.
-              </span>
-            </label>
-            {memory.consent ? (
+            {!memory.consent && (
+              <p className="agent-note">
+                Self-learning is off, so Eddy starts fresh every run and does not read these patterns.
+                Anything learned before is retained below until you download or forget it — turning
+                learning off does not delete it.
+              </p>
+            )}
+            <>
               <>
-                <p className="agent-note">
-                  Pacing factor {memory.pacing.factor} ({memory.pacing.completed} of {countLabel(memory.pacing.planned, "planned task")} completed) ·
-                  mastery fades toward unknown over about 45 days so stale topics stop steering plans.
-                </p>
+                {memory.pacing.planned > 0 ? (
+                  <p className="agent-note">
+                    Pacing factor {memory.pacing.factor} ({memory.pacing.completed} of {countLabel(memory.pacing.planned, "planned task")} completed) ·
+                    mastery fades toward unknown over about 45 days so stale topics stop steering plans.
+                  </p>
+                ) : (
+                  <p className="agent-note">
+                    No pacing pattern yet — that comes from completing planner tasks Eddy proposed.
+                  </p>
+                )}
+                {!memory.style && memory.topics.length === 0 && memory.exams.length === 0 &&
+                  memory.corrections.length === 0 && memory.gaps.length === 0 &&
+                  memory.feedback.length === 0 && (
+                  <p className="agent-note">
+                    Eddy hasn&rsquo;t learned any patterns yet. Finish a quiz or flashcard
+                    session and topic mastery will appear here — nothing is invented in the meantime.
+                  </p>
+                )}
                 {memory.style && (
                   <div className="agent-learned-row">
                     <span>Explanation style: {memory.style}</span>
@@ -637,9 +681,6 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                 {memory.gaps.length > 0 && (
                   <p className="agent-note">Knowledge gaps logged (Eddy said don&rsquo;t-know): {memory.gaps.map((g) => g.topic).join("; ")}</p>
                 )}
-                {memory.failures.length > 0 && (
-                  <p className="agent-note">Failure patterns for eval review (no document content): {memory.failures.map((f) => f.pattern).join("; ")}</p>
-                )}
                 <p className="agent-note">{countLabel(memory.feedback.length, "feedback rating")} remembered.</p>
                 <button type="button" className="agent-forget-all"
                   onClick={() => {
@@ -656,9 +697,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                   Forget everything Eddy has learned
                 </button>
               </>
-            ) : (
-              <p className="agent-note">Self-learning is off. Eddy still works — it just starts fresh every run, like a tutor meeting you for the first time.</p>
-            )}
+            </>
           </div>
         )}
       </div>

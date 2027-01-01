@@ -5,7 +5,10 @@ import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError, logServerEvent } from "@/lib/observability";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
-import { agentChargeDecision, agentEnabled, parseAgentSnapshot, runAgentHarness } from "@/lib/agent";
+import {
+  agentChargeDecision, agentEnabled, agentSettingsResult, detectAgentSettingsIntent,
+  parseAgentSnapshot, runAgentHarness,
+} from "@/lib/agent";
 import { parseAgentMemory } from "@/lib/agent-memory";
 import { geminiAgentModel } from "@/lib/agent-server";
 import { accountCreditLimitBody } from "@/lib/ai-credits";
@@ -81,6 +84,14 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   // Consent off = no memory read: drop it server-side even if sent.
   const usableMemory = memory?.consent ? memory : undefined;
 
+  // Settings intent is a free UI action: never charge, never claim
+  // an idempotency key, never reach the model/propose_memory.
+  const settingsIntent = detectAgentSettingsIntent(parsed.data.goal);
+  if (settingsIntent) {
+    return NextResponse.json(agentSettingsResult(settingsIntent, memory?.consent),
+      { headers: { "Cache-Control": "private, no-store" } });
+  }
+
   if (parsed.data.budgetAssistantCredits < AGENT_PRICING.baseRunAssistantCredits) {
     return NextResponse.json({
       status: "refused-budget",
@@ -134,32 +145,65 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     // Exact accounting: one decision function (agent.ts) governs
     // refund vs charge-stands for failure/timeout/abort/escalation/
     // budget refusal, so route behaviour and student copy agree.
-    const decision = agentChargeDecision(outcome);
+    const decision = agentChargeDecision({
+      status: outcome.status, toolSuccesses: outcome.toolSuccesses,
+      proposalCount: outcome.proposals.length, answer: outcome.answer, degraded: outcome.degraded,
+    });
+    let refundConfirmed = false;
     if (decision.refundBase) {
       const refunded = await refundAiRequestUnits(
         supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits, charge.reservationId);
-      logServerEvent("warn", "agent.refunded", { route: "/api/agent", refunded, status: outcome.status });
+      refundConfirmed = refunded >= AGENT_PRICING.baseRunAssistantCredits;
+      logServerEvent("warn", refundConfirmed ? "agent.refunded" : "agent.refund_failed",
+        { route: "/api/agent", refunded, status: outcome.status });
+      if (refundConfirmed) {
+        outcome.credits.baseAssistant = 0;
+        outcome.credits.refundStatus = "refunded";
+      } else {
+        // Never claim a refund the database did not confirm.
+        outcome.credits.baseAssistant = AGENT_PRICING.baseRunAssistantCredits;
+        outcome.credits.refundStatus = "refund-failed";
+        outcome.answer = outcome.answer
+          .replace(/the base charge is refunded/gi, "the base charge could not be refunded automatically")
+          .replace(/nothing was charged/gi, "the base charge still stands")
+          + `\n\nThe ${AGENT_PRICING.baseRunAssistantCredits}-credit base charge could not be refunded automatically, so it still stands. Please contact support with this run's time if it does not clear.`;
+        void reportServerError("agent.refund_failed", new Error("agent refund not confirmed"),
+          { route: "/api/agent", status: outcome.status });
+      }
+    } else {
+      outcome.credits.refundStatus = "not-needed";
     }
     // Observability without content: status/steps/costs only.
     logServerEvent("info", "agent.run", {
       route: "/api/agent", status: outcome.status, steps: outcome.steps,
-      proposals: outcome.proposals.length,
+      proposalCount: outcome.proposals.length,
       proposedDocument: outcome.credits.proposedDocument,
     });
-    // A refunded run delivered nothing, so an honest retry reusing the
-    // idempotency key may run; a delivered run settles as completed.
-    await settleClaim(!decision.refundBase);
+    // A confirmed-refunded run delivered nothing, so an honest retry
+    // reusing the key may run. If the refund failed, settle completed
+    // so a retry cannot charge a second time for the same attempt.
+    await settleClaim(!decision.refundBase || !refundConfirmed);
     return NextResponse.json(outcome, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    await settleClaim(false);
-    await refundAiRequestUnits(supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits, charge.reservationId);
+    const refunded = await refundAiRequestUnits(
+      supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits, charge.reservationId);
+    const refundConfirmed = refunded >= AGENT_PRICING.baseRunAssistantCredits;
+    // Unconfirmed refund: settle completed so retrying the same key
+    // cannot double-charge; confirmed refund frees an honest retry.
+    await settleClaim(!refundConfirmed);
     void reportServerError("agent.failed", error, { route: "/api/agent" });
+    const chargeNote = refundConfirmed
+      ? "The base charge was refunded."
+      : `The ${AGENT_PRICING.baseRunAssistantCredits}-credit base charge could not be refunded automatically, so it still stands. Please contact support with this run's time if it does not clear.`;
     if (deadline.signal.aborted) {
-      const failure = deadlineFailureBody(deadline, "The base charge was refunded.");
-      return NextResponse.json(failure.body, { status: failure.status });
+      const failure = deadlineFailureBody(deadline, chargeNote);
+      return NextResponse.json(
+        { ...failure.body, refundStatus: refundConfirmed ? "refunded" : "refund-failed" },
+        { status: failure.status });
     }
     return NextResponse.json(
-      { error: "Eddy couldn’t run, so the base charge was refunded. Please try again in a moment." },
+      { error: `Eddy couldn’t run. ${chargeNote} Please try again in a moment.`,
+        refundStatus: refundConfirmed ? "refunded" : "refund-failed" },
       { status: 502 });
   }
 }
