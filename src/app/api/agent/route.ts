@@ -11,9 +11,12 @@ import { geminiAgentModel } from "@/lib/agent-server";
 import { accountCreditLimitBody } from "@/lib/ai-credits";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
-  deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
+  deadlineFailureBody,
   readJsonBody, type RouteDeadline,
 } from "@/lib/api-reliability";
+import {
+  claimDurableIdempotency, idempotencyRefusal,
+} from "@/lib/durable-idempotency";
 
 export const runtime = "nodejs";
 
@@ -90,26 +93,32 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
 
   // Duplicate submission guard (in-memory, single instance): a
   // retry reusing the same Idempotency-Key never charges twice.
-  const claim = generationIdempotencyGuard().claim(
-    "agent", data.user.id, request.headers.get("idempotency-key"));
-  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
-    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  const claim = await claimDurableIdempotency(
+    supabase, "agent", data.user.id, request.headers.get("idempotency-key"));
+  const idempotencyBlock = idempotencyRefusal(claim);
+  if (idempotencyBlock) {
+    return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
-  const settleClaim = (delivered: boolean) => {
-    if (claim.state === "claimed") claim.settle(delivered);
+  const settleClaim = async (
+    delivered: boolean, status?: number, code?: string,
+  ) => {
+    if (claim.state === "claimed" || claim.state === "no_key") {
+      await claim.settle(delivered, { status, code });
+    }
   };
   if (deadline.signal.aborted) {
-    settleClaim(false);
+    await settleClaim(false);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
   const charge = await consumeAiRequestUnits(supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits);
+  if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
   if (charge.result === "limited") {
-    settleClaim(false);
+    await settleClaim(false);
     return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
   }
   if (charge.result === "unavailable") {
-    settleClaim(false);
+    await settleClaim(false);
     return NextResponse.json({ error: "Eddy is temporarily unavailable. Please try again shortly." }, { status: 503 });
   }
 
@@ -139,10 +148,10 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     });
     // A refunded run delivered nothing, so an honest retry reusing the
     // idempotency key may run; a delivered run settles as completed.
-    settleClaim(!decision.refundBase);
+    await settleClaim(!decision.refundBase);
     return NextResponse.json(outcome, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    settleClaim(false);
+    await settleClaim(false);
     await refundAiRequestUnits(supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits, charge.reservationId);
     void reportServerError("agent.failed", error, { route: "/api/agent" });
     if (deadline.signal.aborted) {

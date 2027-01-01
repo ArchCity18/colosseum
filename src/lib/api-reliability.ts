@@ -7,13 +7,11 @@
  * module owns the counting/semaphore/deadline logic so it can be
  * unit-tested with synthetic streams (api-reliability.test.ts).
  *
- * Single-instance limits, stated plainly: the extraction gate and
- * the idempotency guard live in process memory. They bound one
- * Render instance (the current deployment); they are NOT a
- * distributed lock or a durable idempotency store. A durable
- * idempotency key needs a migration (see
- * docs/engineering-hardening-stage3.md) — this guard only stops a
- * same-instance duplicate submission from double-charging.
+ * Single-instance limit, stated plainly: the extraction gate
+ * lives in process memory and bounds one Render instance. The
+ * idempotency guard below is now only the pre-migration fallback:
+ * durable claims live in Postgres (migration 0029,
+ * src/lib/durable-idempotency.ts) once Archilles applies it.
  */
 
 /* ------------------------------------------------------------------ */
@@ -557,7 +555,7 @@ export function extractionBusyBody(error: ExtractionBusyError) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Partial idempotency guard (in-memory, single instance)              */
+/* Idempotency guard (in-memory fallback, single instance)           */
 /* ------------------------------------------------------------------ */
 
 export type IdempotencyClaim =
@@ -574,9 +572,10 @@ export type IdempotencyClaim =
  * replay is refused with 409 instead of a second charge. The
  * response body is never cached (it may contain document markdown).
  *
- * NOT durable: a restart, a second instance, or a retry after the
- * window can still double-charge. The durable fix is a migration
- * binding the key to the credit reservation; see the Stage 3 doc.
+ * NOT durable by itself: a restart, a second instance, or a retry
+ * after the window can still double-charge. Routes claim durably
+ * via claimDurableIdempotency (0029) and use this guard only when
+ * that migration has not been applied yet.
  */
 export class IdempotencyGuard {
   private entries = new Map<string, { state: "in_flight" | "completed"; expiresAt: number }>();

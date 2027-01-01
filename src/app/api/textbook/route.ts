@@ -10,9 +10,12 @@ import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits"
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, ExtractionBusyError, abortableSleep,
   bodyTooLargeBody, createRouteDeadline, deadlineFailureBody,
-  documentExtractionGate, duplicateRequestBody, extractionBusyBody,
-  generationIdempotencyGuard, readJsonBody, type RouteDeadline,
+  documentExtractionGate, extractionBusyBody,
+  readJsonBody, type RouteDeadline,
 } from "@/lib/api-reliability";
+import {
+  claimDurableIdempotency, idempotencyRefusal,
+} from "@/lib/durable-idempotency";
 import { documentSizeError, generationSource, parseStoredDocumentPath } from "@/lib/document-generation-server";
 import { withModelFallback } from "@/lib/gemini";
 import { isProgrammeId, type ProgrammeSelection } from "@/lib/programme";
@@ -143,22 +146,28 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
 
   // Atomic charge, only after the document is known valid and (for
   // Office files) its markdown passed the quality gate.
-  const claim = generationIdempotencyGuard().claim(
-    "textbook", authData.user.id, request.headers.get("idempotency-key"));
-  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
-    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  const claim = await claimDurableIdempotency(
+    supabase, "textbook", authData.user.id, request.headers.get("idempotency-key"));
+  const idempotencyBlock = idempotencyRefusal(claim);
+  if (idempotencyBlock) {
+    return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
-  const settleClaim = (delivered: boolean) => {
-    if (claim.state === "claimed") claim.settle(delivered);
+  const settleClaim = async (
+    delivered: boolean, status?: number, code?: string,
+  ) => {
+    if (claim.state === "claimed" || claim.state === "no_key") {
+      await claim.settle(delivered, { status, code });
+    }
   };
   if (deadline.signal.aborted) {
-    settleClaim(false);
+    await settleClaim(false);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
   const charge = await consumeAiRequestUnits(supabase, "textbook_pdf", TEXTBOOK_CREDIT_COST);
-  if (charge.result === "unavailable") { settleClaim(false); return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 }); }
-  if (charge.result === "limited") { settleClaim(false); return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 }); }
+  if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
+  if (charge.result === "unavailable") { await settleClaim(false); return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { await settleClaim(false); return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 }); }
   let creditsCharged = charge.charged;
   // Every failure path below refunds down to the 1-credit gate price
   // and reports only what actually landed.
@@ -190,19 +199,19 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       }, { timeout: deadline.attemptTimeoutMs(timeoutMs), maxRetries: 0, signal: deadline.signal }), deadline.signal);
       let output: unknown;
       try { output = JSON.parse(interaction.output_text || ""); } catch {
-        settleClaim(false);
+        await settleClaim(false);
         await refundDownToGate();
         return NextResponse.json({ error: "The chapter couldn’t be formatted this time. Try the PDF again." }, { status: 502 });
       }
       const parsedChapter = textbookSchemaFor(plan).safeParse(output);
       if (!parsedChapter.success) {
-        settleClaim(false);
+        await settleClaim(false);
         await refundDownToGate();
         return NextResponse.json({ error: "The chapter came back incomplete. Retry with a different PDF or a shorter chapter." }, { status: 502 });
       }
       const chapter = parsedChapter.data;
       if (!fitsTextbookStorage(chapter)) {
-        settleClaim(false);
+        await settleClaim(false);
         await refundDownToGate();
         return NextResponse.json({ error: "That chapter came back too large to save in this browser. Try a shorter PDF." }, { status: 502 });
       }
@@ -211,7 +220,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
         if (extra.result !== "allowed") break;
         creditsCharged += extra.charged;
       }
-      settleClaim(true);
+      await settleClaim(true);
       return NextResponse.json(
         {
           chapter,
@@ -250,7 +259,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       });
     }
     if (remoteFile.state !== "ACTIVE") {
-      settleClaim(false);
+      await settleClaim(false);
       await refundDownToGate();
       return NextResponse.json({ error: "Gemini couldn’t prepare that PDF. Try again or choose a shorter chapter." }, { status: 422 });
     }
@@ -271,19 +280,19 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     try {
       output = JSON.parse(interaction.output_text || "");
     } catch {
-      settleClaim(false);
+      await settleClaim(false);
         await refundDownToGate();
       return NextResponse.json({ error: "The chapter couldn’t be formatted this time. Try the PDF again." }, { status: 502 });
     }
     const parsedChapter = textbookSchemaFor(plan).safeParse(output);
     if (!parsedChapter.success) {
-      settleClaim(false);
+      await settleClaim(false);
         await refundDownToGate();
       return NextResponse.json({ error: "The chapter came back incomplete. Retry with a different PDF or a shorter chapter." }, { status: 502 });
     }
     const chapter = parsedChapter.data;
     if (!fitsTextbookStorage(chapter)) {
-      settleClaim(false);
+      await settleClaim(false);
         await refundDownToGate();
       return NextResponse.json({ error: "That chapter came back too large to save in this browser. Try a shorter PDF." }, { status: 502 });
     }
@@ -299,7 +308,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       creditsCharged += extra.charged;
     }
 
-    settleClaim(true);
+    await settleClaim(true);
     return NextResponse.json(
       {
         chapter,
@@ -318,7 +327,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
-    settleClaim(false);
+    await settleClaim(false);
     const status = statusOf(error);
     if (deadline.signal.aborted) {
       await refundDownTo(0);

@@ -22,9 +22,12 @@ import {
 } from "@/lib/document-markdown";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
-  deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
+  deadlineFailureBody,
   readJsonBody, type RouteDeadline,
 } from "@/lib/api-reliability";
+import {
+  claimDurableIdempotency, idempotencyRefusal,
+} from "@/lib/durable-idempotency";
 import { validatePhotoHeader } from "@/lib/image-dimensions";
 
 export const runtime = "nodejs";
@@ -144,23 +147,29 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     );
   }
 
-  const claim = generationIdempotencyGuard().claim(
-    "assistant-photo", authData.user.id, request.headers.get("idempotency-key"));
-  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
-    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  const claim = await claimDurableIdempotency(
+    supabase, "assistant-photo", authData.user.id, request.headers.get("idempotency-key"));
+  const idempotencyBlock = idempotencyRefusal(claim);
+  if (idempotencyBlock) {
+    return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
-  const settleClaim = (delivered: boolean) => {
-    if (claim.state === "claimed") claim.settle(delivered);
+  const settleClaim = async (
+    delivered: boolean, status?: number, code?: string,
+  ) => {
+    if (claim.state === "claimed" || claim.state === "no_key") {
+      await claim.settle(delivered, { status, code });
+    }
   };
   if (deadline.signal.aborted) {
-    settleClaim(false);
+    await settleClaim(false);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
   const price = input.council ? 3 : 1;
   const charge = await consumeAiRequestUnits(supabase, "assistant", price);
-  if (charge.result === "unavailable") { settleClaim(false); return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
-  if (charge.result === "limited") { settleClaim(false); return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 }); }
+  if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
+  if (charge.result === "unavailable") { await settleClaim(false); return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { await settleClaim(false); return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 }); }
   let creditsCharged = charge.charged;
   const refundDownTo = async (net: number) => {
     if (creditsCharged > net) {
@@ -190,7 +199,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     extraction = parseVisionExtraction(JSON.parse(result.text || "{}"));
     if (!extraction) throw Object.assign(new Error("Vision returned no usable markdown"), { status: 502 });
   } catch (error) {
-    settleClaim(false);
+    await settleClaim(false);
     await refundDownTo(0);
     if (deadline.signal.aborted) {
       const failure = deadlineFailureBody(
@@ -246,7 +255,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
 
   // --- Confidence gate: do not teach from an unreadable diagram. ---
   if (confidenceBand(extraction.confidence) === "unusable") {
-    settleClaim(true);
+    await settleClaim(true);
     await refundDownTo(1);
     return NextResponse.json(
       {
@@ -288,7 +297,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       abortGateCredits: 1,
     });
     if (outcome.kind === "aborted") {
-      settleClaim(true); // markdown was delivered; the 1-credit gate stands
+      await settleClaim(true); // markdown was delivered; the 1-credit gate stands
       const failure = deadlineFailureBody(
         deadline, "The markdown from your photo is below, and the 1-credit gate stands.");
       return NextResponse.json(
@@ -297,7 +306,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       );
     }
     if (outcome.kind !== "ok") {
-      settleClaim(true);
+      await settleClaim(true);
       // runCouncil already refunded down to the gate on member failure;
       // limited/unavailable cannot happen with a pre-charge, but stay honest.
       void reportServerError("assistant_photo.council_failed", null, { route: "/api/assistant/photo", kind: outcome.kind });
@@ -320,7 +329,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
         { status: 502, headers: { "Cache-Control": "private, no-store" } },
       );
     }
-    settleClaim(true);
+    await settleClaim(true);
     return NextResponse.json(
       { answer: outcome.result.answer, council: outcome.result.council, extraction: extractionPayload, creditsCharged: outcome.result.council.creditsCharged },
       { headers: { "Cache-Control": "private, no-store" } },
@@ -331,13 +340,13 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     const answer = await askGeminiText(
       geminiApiKey, messages, systemInstruction, deadline.signal,
       deadline.attemptTimeoutMs(25_000));
-    settleClaim(true);
+    await settleClaim(true);
     return NextResponse.json(
       { answer, extraction: extractionPayload, creditsCharged },
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
-    settleClaim(true); // markdown delivered; gate stands per existing pricing
+    await settleClaim(true); // markdown delivered; gate stands per existing pricing
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("assistant_photo.answer_failed", error, { route: "/api/assistant/photo", status });
     if (deadline.signal.aborted) {

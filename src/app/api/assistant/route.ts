@@ -12,9 +12,12 @@ import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits"
 import { assistantModeInstruction, parseAssistantStudyMode, type AssistantStudyMode } from "@/lib/learning";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
-  deadlineFailureBody, duplicateRequestBody, generationIdempotencyGuard,
+  deadlineFailureBody,
   readJsonBody, type RouteDeadline,
 } from "@/lib/api-reliability";
+import {
+  claimDurableIdempotency, idempotencyRefusal,
+} from "@/lib/durable-idempotency";
 
 export const runtime = "nodejs";
 const SYSTEM_INSTRUCTION = "You are Colosseum’s study tutor. Help the student understand and practice academic ideas with clear, age-appropriate explanations. Break difficult topics into steps, ask guiding questions when useful, and encourage the student to do their own work. Be supportive and respectful. Do not claim to have seen course files, grades, or school records unless they are included in the current conversation. If unsure, say so.";
@@ -87,16 +90,21 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     return NextResponse.json({ error: "Please send a new question with a shorter conversation." }, { status: 400 });
   }
 
-  const claim = generationIdempotencyGuard().claim(
-    "assistant", data.user.id, request.headers.get("idempotency-key"));
-  if (claim.state === "duplicate_in_flight" || claim.state === "duplicate_completed") {
-    return NextResponse.json(duplicateRequestBody(claim.state), { status: 409 });
+  const claim = await claimDurableIdempotency(
+    supabase, "assistant", data.user.id, request.headers.get("idempotency-key"));
+  const idempotencyBlock = idempotencyRefusal(claim);
+  if (idempotencyBlock) {
+    return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
-  const settleClaim = (delivered: boolean) => {
-    if (claim.state === "claimed") claim.settle(delivered);
+  const settleClaim = async (
+    delivered: boolean, status?: number, code?: string,
+  ) => {
+    if (claim.state === "claimed" || claim.state === "no_key") {
+      await claim.settle(delivered, { status, code });
+    }
   };
   if (deadline.signal.aborted) {
-    settleClaim(false);
+    await settleClaim(false);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
@@ -119,7 +127,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       signal: deadline.signal,
     });
     if (outcome.kind === "aborted") {
-      settleClaim(false);
+      await settleClaim(false);
       const failure = deadlineFailureBody(
         deadline,
         outcome.creditsCharged === 0
@@ -129,15 +137,15 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       return NextResponse.json(failure.body, { status: failure.status });
     }
     if (outcome.kind === "limited") {
-      settleClaim(false);
+      await settleClaim(false);
       return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
     }
     if (outcome.kind === "unavailable") {
-      settleClaim(false);
+      await settleClaim(false);
       return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
     }
     if (outcome.kind === "all-members-failed") {
-      settleClaim(false);
+      await settleClaim(false);
       void reportServerError("assistant.council_failed", null, { route: "/api/assistant", errors: outcome.errors.length });
       if (outcome.providerRateLimited) {
         // Council refunds down to the 1-credit gate when every member fails.
@@ -147,7 +155,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       }
       return NextResponse.json({ error: "The AI Council couldn’t reply right now. Please try again in a moment, or turn AI Council off." }, { status: 502 });
     }
-    settleClaim(true);
+    await settleClaim(true);
     return NextResponse.json(outcome.result, { headers: { "Cache-Control": "private, no-store" } });
   }
 
@@ -155,15 +163,16 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   // answer is delivered can be refunded; provider failures keep the
   // existing pricing (the credit stands, disclosed below).
   const charge = await consumeAiRequestUnits(supabase, "assistant", 1);
-  if (charge.result === "unavailable") { settleClaim(false); return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
-  if (charge.result === "limited") { settleClaim(false); return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 }); }
+  if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
+  if (charge.result === "unavailable") { await settleClaim(false); return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { await settleClaim(false); return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 }); }
 
   try {
     if (!apiKey) throw Object.assign(new Error("Gemini is not configured"), { status: 503 });
     const answer = await askGeminiText(
       apiKey, messages, systemInstruction, deadline.signal,
       deadline.attemptTimeoutMs(25_000));
-    settleClaim(true);
+    await settleClaim(true);
     return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     // Invisible provider switch: Gemini quota/availability failures retry on
@@ -174,13 +183,13 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
           apiKey: groqApiKey, messages, systemInstruction,
           signal: deadline.signal, timeoutMs: deadline.attemptTimeoutMs(30_000),
         });
-        settleClaim(true);
+        await settleClaim(true);
         return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
       } catch (groqError) {
         void reportServerError("assistant.groq_fallback_failed", groqError, { route: "/api/assistant" });
       }
     }
-    settleClaim(false);
+    await settleClaim(false);
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("assistant.failed", error, { route: "/api/assistant", status });
     if (deadline.signal.aborted) {
