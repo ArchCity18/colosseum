@@ -38,3 +38,19 @@ failure fixed above; any remaining provider failures surface via
 refundStatus. Topics empty despite consent is a Stage 4 diagnosis
 item: verify quiz/flashcard outcome wiring fires on real
 completions and that consent was on when they happened.
+
+Model-failure root cause + fallback (Archilles: "model not doing
+what supposed in every aspect"): repeated 2-step failures traced to
+(1) settings goals reaching propose_memory, (2) tool-call/result
+transcript emitted as alternating single-part turns instead of one
+model turn + one response turn, (3) unknown tool names entering the
+provider transcript, (4) enum-free tool schemas, (5) model text
+discarded beside tool calls, (6) error classification collapsing
+400/404/5xx/timeout into one generic failure. Knowledge prompt is
+~3k chars and snapshot never enters the prompt, so prompt size was
+not the cause; model chain stays gemini-3.5-flash-lite ->
+gemini-3.1-flash-lite with fallback on 404/429/5xx.
+Core intents (weakest topics, find in materials, exam-plan
+skeleton; settings already deterministic) now fall back to local
+deterministic answers on model failure/garbage/wrong-tool/step-cap,
+labelled degraded, base charge refunded.

@@ -417,6 +417,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             <RichText text={result.answer} className="assistant-rich-text agent-answer" />
             <div className="agent-meta-chips">
               <span>{countLabel(result.steps, "step")}</span>
+              {result.degraded && <span>Degraded mode — deterministic fallback</span>}
               <span>{result.credits.refundStatus === "refunded"
                 ? "0 assistant credits used · base charge refunded"
                 : result.credits.refundStatus === "refund-failed"

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   AGENT_TOOLS, agentChargeDecision, agentSettingsResult, councilTopicCopiesDocument,
-  detectAgentSettingsIntent, memoryTextIsInstruction,
+  classifyAgentModelError, detectAgentCoreIntent, detectAgentSettingsIntent, memoryTextIsInstruction,
   runAgentHarness, type AgentModel, type AgentProposal, type AgentSnapshot,
 } from "./agent";
 import {
@@ -362,4 +362,37 @@ test("audit stage1 live export: failures are diagnostics, cleared and unexported
   const panel = readFileSync(new URL("../components/agent-panel.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(panel, /recordFailurePattern|Failure patterns for eval/);
   assert.match(panel, /hasn&rsquo;t learned any patterns yet/);
+});
+
+test("audit stage1 fallback: model garbage/timeout/wrong-tool still answers core intents, refunded", async () => {
+  const garbage = await runAgentHarness({
+    model: scripted([{ text: "" }, { text: "  " }]),
+    snapshot, goal: "Find my weakest topics", budgetAssistantCredits: 2, now });
+  assert.equal(garbage.degraded, true);
+  assert.equal(garbage.credits.baseAssistant, 0);
+  assert.match(garbage.answer, /Degraded mode/);
+  assert.match(garbage.answer, /Drill these first/);
+
+  const timedOut = await runAgentHarness({
+    model: () => new Promise(() => {}),
+    snapshot, goal: "Find triggers in my materials", budgetAssistantCredits: 2, timeoutMs: 20, now });
+  assert.equal(timedOut.degraded, true);
+  assert.equal(timedOut.degradedReason, "timeout");
+  assert.match(timedOut.answer, /DBMS slides — Triggers/);
+  assert.equal(timedOut.citations[0]?.citation, "[DBMS slides — Triggers]");
+
+  const wrongTool = await runAgentHarness({
+    model: async () => ({ toolCalls: [{ name: "delete_everything", args: {} }] }),
+    snapshot, goal: "Prepare me for my DBMS exam on 2027-01-05", budgetAssistantCredits: 5, now });
+  assert.equal(wrongTool.degraded, true);
+  assert.equal(wrongTool.status, "needs-approval");
+  assert.equal(wrongTool.proposals[0]?.kind, "create-tasks");
+  assert.equal(wrongTool.credits.baseAssistant, 0);
+
+  assert.equal(detectAgentCoreIntent("Explain consent in DBMS", snapshot, undefined), null);
+  assert.equal(classifyAgentModelError(Object.assign(new Error("bad"), { status: 400 })).kind, "request-rejected");
+  assert.equal(classifyAgentModelError(Object.assign(new Error("gone"), { status: 404 })).kind, "model-unavailable");
+  const server = readFileSync(new URL("./agent-server.ts", import.meta.url), "utf8");
+  assert.match(server, /enum: \["style", "exam", "correction"\]/);
+  assert.match(server, /one model turn carrying every functionCall/);
 });

@@ -147,7 +147,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     // budget refusal, so route behaviour and student copy agree.
     const decision = agentChargeDecision({
       status: outcome.status, toolSuccesses: outcome.toolSuccesses,
-      proposalCount: outcome.proposals.length, answer: outcome.answer,
+      proposalCount: outcome.proposals.length, answer: outcome.answer, degraded: outcome.degraded,
     });
     let refundConfirmed = false;
     if (decision.refundBase) {

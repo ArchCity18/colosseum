@@ -187,6 +187,9 @@ export type AgentRunResult = {
     refundStatus?: "not-needed" | "refunded" | "refund-failed";
   };
   settingsAction?: AgentSettingsIntent | null;
+  /** Deterministic fallback delivered after model failure (Stage 1). */
+  degraded?: boolean;
+  degradedReason?: string;
   gapTopic: string | null;
   deepLinks: { label: string; href: string }[];
   /** RAG citations actually retrieved this run (document — section). */
@@ -282,8 +285,9 @@ export function memoryTextIsInstruction(text: string): boolean {
  */
 export function agentChargeDecision(outcome: {
   status: AgentRunResult["status"]; toolSuccesses: number;
-  proposalCount?: number; answer?: string;
+  proposalCount?: number; answer?: string; degraded?: boolean;
 }): { refundBase: boolean; reason: string } {
+  if (outcome.degraded) return { refundBase: true, reason: "deterministic fallback after model failure; no model value delivered" };
   if (outcome.status === "settings") return { refundBase: true, reason: "deterministic settings action; no model ran and no charge applies" };
   if (outcome.status === "escalated") return { refundBase: true, reason: "escalation asks the student to decide; no model ran" };
   if (outcome.status === "step-cap") {
@@ -431,7 +435,7 @@ function audit(action: string, detail: string, now: Date,
 export function classifyAgentRequest(goal: string): { kind: string; risk: "low" | "consequential" } {
   const text = goal.toLowerCase();
   if (detectAgentSettingsIntent(goal)) return { kind: "settings", risk: "low" };
-  if (/prepare me for my exam|exam prep|revision plan/.test(text)) return { kind: "exam-prep", risk: "consequential" };
+  if (/prepare me for (?:my )?.*exam|exam prep|revision plan/.test(text)) return { kind: "exam-prep", risk: "consequential" };
   if (/generate|create|make/.test(text)) return { kind: "generation", risk: "consequential" };
   if (/find|where|search|explain|what|why|how/.test(text)) return { kind: "question", risk: "low" };
   return { kind: "general", risk: "low" };
@@ -462,6 +466,49 @@ export function examEscalation(
   };
 }
 
+/** Model failure classification for honest copy + audit (Stage 1). */
+export function classifyAgentModelError(error: unknown): { kind: string; status: number | null } {
+  const status = error && typeof error === "object" && "status" in error &&
+    typeof (error as { status: unknown }).status === "number"
+    ? (error as { status: number }).status : null;
+  const name = error instanceof Error ? error.name : "";
+  if (isProviderRateLimit(error)) return { kind: "provider-limit", status };
+  if (name === "TimeoutError") return { kind: "timeout", status };
+  if (name === "AbortError") return { kind: "aborted", status };
+  if (status === 404) return { kind: "model-unavailable", status };
+  if (status === 400) return { kind: "request-rejected", status };
+  if (status !== null && status >= 500) return { kind: "provider-error", status };
+  return { kind: "unknown", status };
+}
+
+export type AgentCoreIntent =
+  | { kind: "weakest" } | { kind: "find-materials"; query: string }
+  | { kind: "exam-plan"; course: string; examDate: string };
+
+export function detectAgentCoreIntent(
+  goal: string, snapshot: AgentSnapshot, memory: AgentMemory | undefined,
+): AgentCoreIntent | null {
+  const text = goal.trim();
+  if (/weakest|weak topics|what (?:should i|to) drill/i.test(text)) return { kind: "weakest" };
+  const find = text.match(/^(?:find|search|where is|where are)\s+(.+?)(?:\s+in my materials|\s+explained.*)?$/i);
+  if (find && /material|slides|document|explained|find|search/i.test(text)) {
+    const query = find[1].replace(/^(?:where|what)\s+/i, "").trim();
+    if (query.length >= 2) return { kind: "find-materials", query: query.slice(0, 200) };
+  }
+  if (classifyAgentRequest(text).kind === "exam-prep") {
+    const date = text.match(/\d{4}-\d{2}-\d{2}/)?.[0] ??
+      (memory?.consent ? memory.exams[0]?.date : undefined);
+    const courseNames = [...snapshot.courses.map((c) => c.name),
+      ...snapshot.documents.map((d) => d.course).filter(Boolean)];
+    const course = courseNames.find((name) => name && text.toLowerCase().includes(name.toLowerCase())) ??
+      text.match(/course:\s*([^.]+)/i)?.[1]?.trim() ??
+      text.match(/\bmy\s+(.+?)\s+exam\b/i)?.[1]?.trim() ??
+      (memory?.consent ? memory.exams[0]?.course : undefined);
+    if (date && course) return { kind: "exam-plan", course, examDate: date };
+  }
+  return null;
+}
+
 export async function runAgentHarness(input: {
   model: AgentModel;
   snapshot: AgentSnapshot;
@@ -487,6 +534,7 @@ export async function runAgentHarness(input: {
   const citations: AgentRunResult["citations"] = [];
   let escalation: AgentRunResult["escalation"] = null;
   let reflections = 0;
+  const toolSuccessesRef = { value: 0 };
   const result = (status: AgentRunResult["status"], answer: string,
     proposals: AgentProposal[] = [], steps = 0, toolSuccesses = 0,
     deepLinks: AgentRunResult["deepLinks"] = [], deliveredProposals = proposals.length): AgentRunResult => ({
@@ -503,6 +551,51 @@ export async function runAgentHarness(input: {
     settingsAction: null,
     gapTopic: /i don'?t know/i.test(answer) ? input.goal.slice(0, 120) : null,
   });
+
+  const coreIntent = detectAgentCoreIntent(input.goal, input.snapshot, input.memory);
+  const degradedFallback = (reason: string, steps: number): AgentRunResult | null => {
+    if (!coreIntent) return null;
+    entries.push(audit("degraded-fallback", `${coreIntent.kind}: ${reason}`, now));
+    loop.push({ iteration: steps, phase: "reflect",
+      detail: `model ${reason} — deterministic ${coreIntent.kind} fallback, base charge refunded` });
+    const label = "Degraded mode: the model couldn't finish, so Eddy answered deterministically from your own data and the base charge is refunded.\n\n";
+    let out: AgentRunResult;
+    if (coreIntent.kind === "weakest") {
+      const weak = dueAndWeak(input.snapshot, input.memory, now);
+      const lines = [
+        ...weak.weakTopics.map((t) => `- ${t.topic}: ${t.mastery}% mastery`),
+        ...weak.weakCards.slice(0, 5).map((c) => `- ${c.deck} (${c.course || "unsorted"}): “${c.front}” — ${c.lapses} lapses`),
+      ];
+      out = result("completed", label + (lines.length
+        ? `Drill these first today:\n${lines.join("\n")}\n\n${weak.dueCount} cards are due; ${weak.certainWrong} certain-but-wrong answers are your highest-value reviews.`
+        : "No weak topics or due lapse-heavy cards are recorded yet. Finish a quiz or flashcard session and this will rank real evidence."),
+        [], steps, Math.max(toolSuccessesRef.value, 1),
+        [{ label: "Start flashcards", href: "/flashcards" }, { label: "Start quizzes", href: "/quizzes" }]);
+    } else if (coreIntent.kind === "find-materials") {
+      const found = searchDocuments(input.snapshot, coreIntent.query);
+      for (const hit of found.hits) {
+        if (!citations.some((c) => c.citation === hit.citation)) {
+          citations.push({ citation: hit.citation, document: hit.document, section: hit.section, score: hit.score });
+        }
+      }
+      out = result("completed", label + (found.hits.length
+        ? found.hits.map((h) => `[${h.document} — ${h.section}] ${h.excerpt.slice(0, 400)}`).join("\n\n")
+        : `I don't know — no section in your materials matched “${coreIntent.query}”. Try the exact term from your slides.`),
+        [], steps, Math.max(toolSuccessesRef.value, 1), []);
+    } else {
+      const proposal = toProposal("propose_exam_plan",
+        { course: coreIntent.course, examDate: coreIntent.examDate } as never,
+        input.snapshot, input.memory, now, "goal");
+      if (!proposal) return null;
+      out = result("needs-approval",
+        label + `Here is a dated revision-plan skeleton for ${coreIntent.course} before ${coreIntent.examDate}. Nothing runs until you approve it.`,
+        [proposal], steps, Math.max(toolSuccessesRef.value, 1), []);
+    }
+    out.degraded = true;
+    out.degradedReason = reason;
+    out.credits.baseAssistant = 0;
+    return out;
+  };
 
   const settingsIntent = detectAgentSettingsIntent(input.goal);
   if (settingsIntent) return agentSettingsResult(settingsIntent, input.memory?.consent);
@@ -571,7 +664,13 @@ export async function runAgentHarness(input: {
         if (onAbort) input.signal?.removeEventListener("abort", onAbort);
       }
     } catch (error) {
-      entries.push(audit("model-failed", `step ${step}`, now));
+      const failure = classifyAgentModelError(error);
+      entries.push(audit("model-failed", `step ${step} ${failure.kind}${failure.status ? ` ${failure.status}` : ""}`, now));
+      const fallback = degradedFallback(failure.kind, step);
+      if (fallback) {
+        if (failure.kind === "provider-limit") fallback.code = AI_LIMIT_CODES.provider;
+        return fallback;
+      }
       if (isProviderRateLimit(error)) {
         // Shared provider ceiling, not the student's credits. The route
         // refunds the base charge only when no tool succeeded yet.
@@ -608,6 +707,8 @@ export async function runAgentHarness(input: {
       }
       if (!answer) {
         entries.push(audit("empty-answer", `steps ${step}`, now));
+        const fallback = degradedFallback("empty-answer", step);
+        if (fallback) return fallback;
         return result("failed",
           "Eddy couldn't produce an answer, so the base charge is refunded. Try again in a moment.",
           [], step, toolSuccesses, deepLinks);
@@ -620,7 +721,18 @@ export async function runAgentHarness(input: {
     if (calls.length > 4) {
       entries.push(audit("tool-calls-capped", `${calls.length} calls requested, 4 allowed per step`, now));
     }
+    if (turn.text?.trim()) transcript.push({ role: "model", content: turn.text.trim().slice(0, 2_000) });
+    let validCalls = 0;
     for (const call of calls.slice(0, 4)) {
+      // Unknown tool names never enter the provider transcript: a
+      // functionCall/functionResponse pair Gemini does not recognise
+      // can 400 the next turn (repeated 2-step failure root cause).
+      if (!argsSchemas[call.name]) {
+        entries.push(audit("tool-invalid", call.name, now));
+        transcript.push({ role: "user", content: `Tool "${call.name.slice(0, 60)}" does not exist. Use only the declared tools, or answer without tools.` });
+        continue;
+      }
+      validCalls += 1;
       transcript.push({ role: "tool-call", name: call.name, args: call.args ?? {} });
       const schema = argsSchemas[call.name];
       const parsed = schema?.safeParse(call.args ?? {});
@@ -652,6 +764,7 @@ export async function runAgentHarness(input: {
       try {
         const output = runReadTool(call.name, args, input.snapshot, input.memory, now, deepLinks);
         toolSuccesses += 1;
+        toolSuccessesRef.value = toolSuccesses;
         ingestedMaterials = true;
         loop.push({ iteration: step, phase: "observe", detail: `${call.name} returned evidence` });
         if (call.name === "search_documents") {
@@ -676,6 +789,10 @@ export async function runAgentHarness(input: {
       }
     }
 
+    if (proposals.length === 0 && validCalls === 0) {
+      const fallback = degradedFallback("wrong-tool", step);
+      if (fallback) return fallback;
+    }
     if (proposals.length > 0) {
       const docCost = proposals.reduce((n, p) => n + p.costDocument, 0);
       const assistantCost = proposals.reduce((n, p) => n + p.costAssistant, 0);
@@ -693,6 +810,8 @@ export async function runAgentHarness(input: {
   }
 
   entries.push(audit("step-cap", `max ${maxSteps} steps`, now));
+  const capFallback = degradedFallback("step-cap", maxSteps);
+  if (capFallback) return capFallback;
   return result("step-cap",
     `Eddy hit the ${maxSteps}-step cap without a final answer or proposal, so the base charge is refunded and nothing was written or spent. Ask a narrower question to continue.`,
     [], maxSteps, toolSuccesses, deepLinks);
