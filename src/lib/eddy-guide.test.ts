@@ -47,7 +47,7 @@ test("guide: established-workspace detection", () => {
 
 test("guide: steps cover the navigation complaints, plainly worded", () => {
   const ids = GUIDE_STEPS.map((step) => step.id);
-  for (const id of ["welcome", "overview", "upload", "study-tools", "assistant", "courses", "offline-sync", "credits", "ask-eddy"]) {
+  for (const id of ["welcome", "overview", "upload", "flashcards", "quizzes", "assistant", "courses", "offline-sync", "credits", "ask-eddy"]) {
     assert.ok(ids.includes(id), `missing step ${id}`);
   }
   assert.match(GUIDE_STEPS[0].title, /Hello, this is Eddy\. Welcome to Colosseum\./);
@@ -103,4 +103,47 @@ test("shell: no close X beside the Colosseum logo", () => {
   assert.match(shell, /aria-label=\{menuOpen \? "Close navigation" : "Open navigation"\}/);
   assert.match(shell, /mobile-scrim/);
   assert.match(shell, /event\.key === "Escape"[\s\S]*setMenuOpen\(false\)/);
+});
+
+test("guide: every step has a visual scene, flashcards show flashcards", async () => {
+  const { SECTION_GUIDES } = await import("./eddy-guide");
+  const visual = readFileSync("src/components/eddy-guide-visual.tsx", "utf8");
+  const scenes = new Set([...visual.matchAll(/case "([a-z-]+)":/g)].map((m) => m[1]));
+  for (const id of ["welcome","overview","upload","flashcards","quizzes","assistant","courses","offline-sync","credits","ask-eddy","academic","planner","groups","settings","textbook"]) {
+    assert.ok(scenes.has(id), `missing visual scene ${id}`);
+  }
+  for (const step of GUIDE_STEPS) assert.ok(scenes.has(step.visual ?? step.id), `main step ${step.id} has no visual`);
+  assert.match(visual, /aria-hidden="true"/);
+  assert.match(visual, /Again|Hard|Good|Easy/);
+  const css = readFileSync("src/app/eddy-guide.css", "utf8");
+  assert.match(css, /prefers-reduced-motion: reduce[\s\S]*gv-flip-inner/);
+  for (const guide of Object.values(SECTION_GUIDES)) {
+    assert.ok(guide.steps.length >= 3 && guide.steps.length <= 5, `${guide.id} steps`);
+    for (const step of guide.steps) assert.ok(scenes.has(step.visual ?? step.id), `${guide.id}/${step.id} visual`);
+  }
+});
+
+test("guide: contextual section guides, once per section, replayable", async () => {
+  const lib = await import("./eddy-guide");
+  for (const path of ["/flashcards","/quizzes","/academic","/textbook","/assistant","/courses","/planner","/groups","/settings"]) {
+    assert.ok(lib.sectionGuideForPath(path), `missing section guide ${path}`);
+  }
+  assert.equal(lib.decideSectionGuide(undefined, "flashcards"), "offer");
+  const seen = lib.guideStateWithSection(undefined, "flashcards", "dismissed", new Date("2027-01-01T00:00:00.000Z"));
+  assert.equal(lib.decideSectionGuide(seen, "flashcards"), "none");
+  assert.equal(lib.decideSectionGuide(seen, "quizzes"), "offer");
+  // Main-tour persistence must not wipe section state, and vice versa.
+  const main = lib.guideStateFor("completed", new Date(), seen);
+  assert.equal(lib.decideSectionGuide(main, "flashcards"), "none");
+  const parsed = lib.parseGuideState(JSON.parse(JSON.stringify(seen)));
+  assert.deepEqual(parsed?.sections?.flashcards.status, "dismissed");
+  assert.equal(lib.parseGuideState({ status: "completed", version: 2, updatedAt: "x", sections: { "bad key!": { status: "completed", version: 1, updatedAt: "x" } } })?.sections, undefined);
+  const component = readFileSync("src/components/eddy-guide.tsx", "utf8");
+  assert.match(component, /eddy-guide-replay/);
+  assert.match(component, /Eddy guide for/);
+  // Academic guide teaches the actual GPA workflow.
+  const academic = lib.SECTION_GUIDES["/academic"].steps.map((s) => `${s.title} ${s.body}`).join(" ");
+  assert.match(academic, /credits and grade/);
+  assert.match(academic, /CGPA/);
+  assert.match(academic, /FGPA weighted 1:1:2:2/);
 });

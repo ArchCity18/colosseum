@@ -58,6 +58,7 @@ const guideTargetByHref: Record<string, string> = {
   "/courses": "nav-courses",
   "/textbook": "nav-textbook",
   "/flashcards": "nav-flashcards",
+  "/quizzes": "nav-quizzes",
   "/assistant": "nav-assistant",
 };
 
