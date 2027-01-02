@@ -88,7 +88,7 @@
 }
 
 /* Progress eases to the true value; success settles once (peak-end). */
-.exam-progress span, .ai-cgpa-progress span, .learning-review-bar span,
+.exam-progress span, .learning-review-bar span,
 .eddy-guide-progress span {
   transition: width 600ms var(--motion-ease);
 }
@@ -118,7 +118,7 @@
   .button, .subtle-button, .icon-button, .quick-action-chip, .nav-item,
   .sidebar-create, .google-auth-button, .welcome-primary,
   .item-card, .stat-card, .learning-tile, .inline-arrow,
-  .exam-progress span, .ai-cgpa-progress span, .learning-review-bar span,
+  .exam-progress span, .learning-review-bar span,
   .eddy-guide-progress span {
     transition: none;
   }
@@ -148,4 +148,18 @@
   .flashcard-scene, .flashcard-rating-panel.is-visible { animation: none; }
   .flashcard-object, .flashcard-rating, .flashcard-progress-track span { transition: none; }
   .flashcard-rating:active:not(:disabled) { transform: none; }
+}
+
+/* Academic Intelligence (UI Stage 3): detail reveals rise once on the
+   shared token, scale fill eases to the true value, tabs press-confirm.
+   Psychology: progressive disclosure, immediate feedback, no urgency. */
+.ai-tabs button { transition: transform var(--motion-press) var(--motion-ease), background-color var(--motion-close) ease, color var(--motion-close) ease; }
+.ai-tabs button:active { transform: scale(0.97); }
+.ai-scale-fill { transition: width 600ms var(--motion-ease); }
+.ai-detail[open] > div, .ai-breakdown[open] > div { animation: colosseum-rise var(--motion-open) var(--motion-ease) both; }
+.ai-summary-hero { animation: colosseum-settle var(--motion-open) var(--motion-ease) both; }
+@media (prefers-reduced-motion: reduce) {
+  .ai-detail[open] > div, .ai-breakdown[open] > div, .ai-summary-hero { animation: none; }
+  .ai-tabs button, .ai-scale-fill { transition: none; }
+  .ai-tabs button:active { transform: none; }
 }
