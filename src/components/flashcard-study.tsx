@@ -98,26 +98,9 @@ export function FlashcardStudy({ deck, onDeckChange, onClose, onOutcomes }: {
     setFlipped((value) => !value);
     setIsAnimating(true);
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    animationTimer.current = window.setTimeout(() => setIsAnimating(false), reducedMotion ? 30 : 680);
+    animationTimer.current = window.setTimeout(() => setIsAnimating(false), reducedMotion ? 30 : 520);
   }, [card, flipped, isAnimating, isComplete]);
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (isTypingTarget(event.target) || !card || isComplete) return;
-      if (event.code === "Space") {
-        event.preventDefault();
-        flipCard();
-      } else if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        moveTo(cardIndex - 1);
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        moveTo(cardIndex + 1);
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [card, cardIndex, flipCard, isComplete, moveTo]);
 
   function startSession(ids: string[]) {
     setQueueIds(ids);
@@ -127,7 +110,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose, onOutcomes }: {
     setIsAnimating(false);
   }
 
-  function rateCard(rating: FlashcardRating) {
+  const rateCard = useCallback((rating: FlashcardRating) => {
     if (!card || !flipped || isAnimating || ratings[card.id]) return;
     const now = new Date();
     const schedule = scheduleCard(migrateSrsState(card.review, now), rating, now);
@@ -152,7 +135,28 @@ export function FlashcardStudy({ deck, onDeckChange, onClose, onOutcomes }: {
       setFlipped(false);
       setCardIndex(nextUnrated);
     }
-  }
+  }, [card, confidence, deck, flipped, isAnimating, onDeckChange, queueIds, ratings]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (isTypingTarget(event.target) || !card || isComplete) return;
+      if (event.code === "Space") {
+        event.preventDefault();
+        flipCard();
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        moveTo(cardIndex - 1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        moveTo(cardIndex + 1);
+      } else if (flipped && ["1", "2", "3", "4"].includes(event.key)) {
+        event.preventDefault();
+        rateCard(ratingOptions[Number(event.key) - 1].value);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [card, cardIndex, flipCard, flipped, isComplete, moveTo, rateCard]);
 
   const nearestDue = useMemo(() => {
     let nearest: string | undefined;
@@ -175,7 +179,7 @@ export function FlashcardStudy({ deck, onDeckChange, onClose, onOutcomes }: {
   }
 
   if (isComplete) {
-    return <div className="flashcard-study-empty flashcard-session-complete"><div className="flashcard-study-empty-icon"><Check size={18}/></div><span className="flashcard-eyebrow">SESSION COMPLETE</span><h3>Good work. That’s {ratedCount} {ratedCount === 1 ? "card" : "cards"} reviewed.</h3><div className="flashcard-session-stats"><div><strong>{ratedCount}</strong><span>Reviewed</span></div><div><strong>{rememberedCount}</strong><span>Remembered</span></div><div><strong>{difficultIds.length}</strong><span>More practice</span></div></div><CalibrationSummary entries={calibrationEntries} /><p>Spaced repetition scheduled each card from your grade — Again returns in 10 minutes, Easy pushes furthest. Ratings sync to your account, so your schedule follows you between devices.</p><div className="flashcard-complete-actions">{difficultIds.length > 0 && <button className="button button-primary" onClick={() => startSession(difficultIds)}><RotateCcw size={15}/> Review difficult cards</button>}<button className="button button-secondary" onClick={onClose}>Back to decks</button></div></div>;
+    return <div className="flashcard-study-empty flashcard-session-complete"><div className="flashcard-study-empty-icon"><Check size={18}/></div><span className="flashcard-eyebrow">SESSION COMPLETE</span><h3>Good work. That’s {ratedCount} {ratedCount === 1 ? "card" : "cards"} reviewed.</h3><div className="flashcard-session-stats"><div><strong>{ratedCount}</strong><span>Reviewed</span></div><div><strong>{rememberedCount}</strong><span>Remembered</span></div><div><strong>{difficultIds.length}</strong><span>More practice</span></div></div><div className="flashcard-rating-breakdown" aria-label="Rating breakdown">{ratingOptions.map((o) => <span key={o.value} className={`flashcard-breakdown-${o.value}`}>{o.label} <strong>{Object.values(ratings).filter((r) => r === o.value).length}</strong></span>)}</div><CalibrationSummary entries={calibrationEntries} /><p>Spaced repetition scheduled each card from your grade — Again returns in 10 minutes, Easy pushes furthest. Ratings sync to your account, so your schedule follows you between devices.</p><div className="flashcard-complete-actions">{difficultIds.length > 0 && <button className="button button-primary" onClick={() => startSession(difficultIds)}><RotateCcw size={15}/> Review difficult cards</button>}<button className="button button-secondary" onClick={onClose}>Back to decks</button></div></div>;
   }
 
   return <div className="flashcard-study">
@@ -184,10 +188,10 @@ export function FlashcardStudy({ deck, onDeckChange, onClose, onOutcomes }: {
       <div className="flashcard-session-count"><strong>{ratedCount}</strong><span>of {queueIds.length} reviewed</span></div>
     </div>
     <div className="flashcard-progress-track" role="progressbar" aria-label="Session progress" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }}/></div>
-    <div className="flashcard-topic-line"><span>{deck.course || "Deck review"}</span><span>Card {cardIndex + 1} of {queueIds.length}</span></div>
+    <p className="sr-only" role="status">{ratedCount} of {queueIds.length} reviewed. Card {cardIndex + 1}.</p><div className="flashcard-topic-line"><span>{deck.course || "Deck review"}</span><span>Card {cardIndex + 1} of {queueIds.length} · {queueIds.length - ratedCount} to go</span></div>
 
     {card && !flipped && !seenAnswers[card.id] && !ratings[card.id] && <ConfidencePicker value={confidence[card.id] ?? null} onChange={(value) => setConfidence((c) => ({ ...c, [card.id]: value }))} />}
-    {card && <div className="flashcard-scene">
+    {card && <div className="flashcard-scene" key={`scene-${card.id}`}>
       <div
         key={card.id}
         role="button"
@@ -229,13 +233,13 @@ export function FlashcardStudy({ deck, onDeckChange, onClose, onOutcomes }: {
 
     <div className="flashcard-study-navigation">
       <button className="button button-secondary" onClick={() => moveTo(cardIndex - 1)} disabled={cardIndex === 0 || isAnimating}><ChevronLeft size={16}/>Previous</button>
-      <div className="flashcard-shortcuts"><span><kbd>Space</kbd> flip</span><span><kbd>←</kbd> previous</span><span><kbd>→</kbd> next</span></div>
+      <div className="flashcard-shortcuts"><span><kbd>Space</kbd> flip</span><span><kbd>←</kbd> previous</span><span><kbd>→</kbd> next</span>{flipped && <span><kbd>1–4</kbd> rate</span>}</div>
       <button className="button button-secondary" onClick={() => moveTo(cardIndex + 1)} disabled={cardIndex === queueIds.length - 1 || isAnimating}>Next<ChevronRight size={16}/></button>
     </div>
 
     <div className={`flashcard-rating-panel${flipped ? " is-visible" : ""}`} aria-live="polite" aria-hidden={!flipped}>
       <div className="flashcard-rating-heading"><strong>{ratings[card?.id ?? ""] ? "Reviewed for this session" : "How well did you remember?"}</strong><span>{ratings[card?.id ?? ""] ? "Your rating is saved." : "Your next review will be scheduled from your answer."}</span></div>
-      <div className="flashcard-rating-options">{ratingOptions.map((option) => <button key={option.value} className={`flashcard-rating flashcard-rating-${option.value}`} onClick={() => rateCard(option.value)} disabled={!flipped || isAnimating || Boolean(ratings[card?.id ?? ""])}><strong>{option.label}</strong><span>{option.detail}</span>{card && <small className="flashcard-interval">{intervalLabel(migrateSrsState(card.review), option.value)}</small>}</button>)}</div>
+      <div className="flashcard-rating-options">{ratingOptions.map((option) => <button key={option.value} className={`flashcard-rating flashcard-rating-${option.value}`} onClick={() => rateCard(option.value)} disabled={!flipped || isAnimating || Boolean(ratings[card?.id ?? ""])}><strong>{option.label} <kbd aria-hidden="true">{ratingOptions.indexOf(option) + 1}</kbd></strong><span>{option.detail}</span>{card && <small className="flashcard-interval">{intervalLabel(migrateSrsState(card.review), option.value)}</small>}</button>)}</div>
       {ratings[card?.id ?? ""] && <div className="flashcard-rated-note"><Check size={14}/> Saved. Choose another card or close this session.</div>}
     </div>
     <div className="flashcard-study-footnote"><ArrowLeft size={13}/><span>Ratings sync to your account with this deck.</span><ArrowRight size={13}/></div>
