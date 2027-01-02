@@ -145,7 +145,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     return NextResponse.json(failure.body, { status: failure.status });
   }
   let fileBuffer: ArrayBuffer;
-  let source: ReturnType<typeof generationSource>;
+  let source: Awaited<ReturnType<typeof generationSource>>;
   let pdfPlan: ReturnType<typeof resolveTextbookPlan> | null;
   try {
   const { data: file, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
@@ -158,13 +158,14 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   fileBuffer = await file.arrayBuffer();
   const fileBytes = new Uint8Array(fileBuffer);
   pdfPlan = stored.kind === "pdf" ? resolveTextbookPlan(fileBytes) : null;
-  source = generationSource({
+  source = await generationSource({
     kind: stored.kind,
     bytes: fileBytes,
     clientMarkdown: parsedRequest.data.markdown,
     clientConfidence: parsedRequest.data.markdownConfidence,
     pdfUnits: pdfPlan?.pages,
     pdfUnitsEstimated: pdfPlan?.pagesEstimated,
+    signal: deadline.signal,
   });
   if (!source.ok) { await settleClaim(false); return NextResponse.json({ error: source.error }, { status: source.status }); }
   } finally {

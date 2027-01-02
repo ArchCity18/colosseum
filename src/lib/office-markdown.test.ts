@@ -253,8 +253,8 @@ test("batch: mixed types accepted, duplicates by name and content hash, credits 
   });
 });
 
-test("generation source: office markdown wins, weak office markdown refused pre-charge, PDF fallback kept", () => {
-  const good = generationSource({ kind: "pptx", bytes: pptxFixture() });
+test("generation source: office markdown wins, weak office markdown refused pre-charge, PDF fallback kept", async () => {
+  const good = await generationSource({ kind: "pptx", bytes: pptxFixture() });
   assert.equal(good.ok, true, JSON.stringify(good));
   if (good.ok) {
     assert.match(good.markdown ?? "", /Cellular Respiration/);
@@ -266,21 +266,21 @@ test("generation source: office markdown wins, weak office markdown refused pre-
     { name: "ppt/_rels/presentation.xml.rels", data: `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Type="x/slide" Target="slides/slide1.xml"/></Relationships>` },
     { name: "ppt/slides/slide1.xml", data: slideXml("Hi", []) },
   ]);
-  const weak = generationSource({ kind: "pptx", bytes: emptyDeck });
+  const weak = await generationSource({ kind: "pptx", bytes: emptyDeck });
   assert.equal(weak.ok, false);
   if (!weak.ok) {
     assert.equal(weak.status, 422);
     assert.match(weak.error, /No credits were charged/);
   }
   // Student-corrected markdown rescues a weak extraction.
-  const corrected = generationSource({
+  const corrected = await generationSource({
     kind: "pptx",
     bytes: emptyDeck,
     clientMarkdown: `# Corrected notes\n\n${"Photosynthesis converts light energy into chemical energy stored in glucose. ".repeat(12)}`,
     clientConfidence: 0.9,
   });
   assert.equal(corrected.ok, true);
-  const pdf = generationSource({ kind: "pdf", bytes: new TextEncoder().encode("%PDF-1.7 fake"), pdfUnits: 9, pdfUnitsEstimated: false });
+  const pdf = await generationSource({ kind: "pdf", bytes: new TextEncoder().encode("%PDF-1.7 fake"), pdfUnits: 9, pdfUnitsEstimated: false });
   assert.equal(pdf.ok, true);
   if (pdf.ok) assert.equal(pdf.markdown, null); // caller falls back to Gemini PDF route
 });

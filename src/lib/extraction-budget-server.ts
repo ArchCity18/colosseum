@@ -6,9 +6,15 @@
  * touches: actual inflated bytes (verified against the zip directory,
  * never the declared sizes alone), XML nodes, extracted text and wall
  * time. Checks are cooperative — between parts, streams, slides, rows
- * and token batches — because extraction is synchronous CPU work on
- * the request thread; every single inflate is additionally capped by
+ * and token batches. Since red-team Stage B extraction runs in a
+ * killable worker thread with a hard heap cap and timeout (see
+ * parser-isolation-server); this budget is the inner, cooperative
+ * bound and every single inflate is additionally capped by
  * maxOutputLength so no one call can allocate past the budget.
+ * Limits are sized for Render free tier (~512 MiB, gate allows 2
+ * concurrent workers): 48 MiB inflated / 8M text chars / 600k XML
+ * nodes per document keeps two workers plus the main process
+ * inside the instance.
  *
  * A refusal is honest and pre-charge: callers surface userMessage and
  * charge nothing (document-markdown is free; generation refuses
@@ -35,10 +41,10 @@ export type ExtractionBudgetLimits = {
 };
 
 export const EXTRACTION_BUDGET_LIMITS: ExtractionBudgetLimits = {
-  maxMs: 20_000,
-  maxInflatedBytes: 96 * 1024 * 1024,
-  maxXmlNodes: 1_200_000,
-  maxTextChars: 32 * 1024 * 1024,
+  maxMs: 15_000,
+  maxInflatedBytes: 48 * 1024 * 1024,
+  maxXmlNodes: 600_000,
+  maxTextChars: 8 * 1024 * 1024,
 };
 
 const TOO_BIG =
