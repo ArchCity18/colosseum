@@ -167,3 +167,17 @@ test("UI Stage 6: 44px stragglers, touch hover, finite skeleton", () => {
   assert.match(read("docs/ci/ci.yml"), /node-version: 24/);
   assert.match(read("package.json"), /"node": ">=20\.19\.0"/);
 });
+
+test("button borders: one width/colour system, danger reads danger", () => {
+  const globals = read("src/app/globals.css");
+  const motion = read("src/app/motion.css");
+  assert.match(globals, /--btn-border-width: 1px/);
+  assert.match(globals, /--btn-border: #7d8f80/);
+  assert.match(globals, /--btn-border: #64766a/);
+  assert.match(motion, /Button borders \(UI Stage 6 follow-up/);
+  assert.match(motion, /\.button\.danger-button \{[\s\S]*?color: var\(--danger\)/);
+  assert.match(motion, /\.ai-tabs button\.is-active \{[\s\S]*?border-color: var\(--btn-border\)/);
+  // Council chips no longer carry their own 1.5px border weight.
+  const study = read("src/app/study-ui.css");
+  assert.doesNotMatch(study, /\.council-chip \{[^}]*1\.5px/);
+});
