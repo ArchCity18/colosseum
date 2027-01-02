@@ -49,21 +49,21 @@ declare
   token uuid;
 begin
   -- Tab 1 claims the local approval before executing.
-  v := public.claim_api_idempotency('eddy-approval', h);
+  v := public.claim_api_idempotency('eddy-approval', h, repeat('f', 64));
   if v ->> 'state' <> 'claimed' or (v ->> 'claim_token') is null then
     raise exception 'smoke: eddy-approval claim failed: %', v;
   end if;
   token := (v ->> 'claim_token')::uuid;
 
   -- Tab 2 / second device, same approval: refused in-flight.
-  v := public.claim_api_idempotency('eddy-approval', h);
+  v := public.claim_api_idempotency('eddy-approval', h, repeat('f', 64));
   if v ->> 'state' <> 'duplicate_in_flight' then
     raise exception 'smoke: cross-tab duplicate not refused: %', v;
   end if;
 
   -- Wrong fencing token settles nothing.
   v := public.settle_api_idempotency(
-    'eddy-approval', h, gen_random_uuid(), 'completed', 200, 'approved', null);
+    'eddy-approval', h, gen_random_uuid(), 'delivered', 200, 'approved', null, 0);
   if v ->> 'ok' <> 'false' or v ->> 'reason' <> 'stale_token' then
     raise exception 'smoke: stale token settled: %', v;
   end if;
@@ -71,11 +71,11 @@ begin
   -- Tab 1 executed and settles completed; replay is refused with
   -- status/code only, even after the client audit log evicts it.
   v := public.settle_api_idempotency(
-    'eddy-approval', h, token, 'completed', 200, 'approved', null);
+    'eddy-approval', h, token, 'delivered', 200, 'approved', null, 0);
   if v ->> 'ok' <> 'true' then
     raise exception 'smoke: settle completed failed: %', v;
   end if;
-  v := public.claim_api_idempotency('eddy-approval', h);
+  v := public.claim_api_idempotency('eddy-approval', h, repeat('f', 64));
   if v ->> 'state' <> 'duplicate_completed'
      or (v ->> 'response_status')::int <> 200
      or v ->> 'response_code' <> 'approved' then
@@ -83,21 +83,21 @@ begin
   end if;
 
   -- Definite no-effect failure releases the same card for retry.
-  v := public.claim_api_idempotency('eddy-approval', h2);
+  v := public.claim_api_idempotency('eddy-approval', h2, repeat('f', 64));
   token := (v ->> 'claim_token')::uuid;
   v := public.settle_api_idempotency(
-    'eddy-approval', h2, token, 'failed', 200, 'released', null);
+    'eddy-approval', h2, token, 'released', 200, 'released', null, 0);
   if v ->> 'ok' <> 'true' then
     raise exception 'smoke: failed settle refused: %', v;
   end if;
-  v := public.claim_api_idempotency('eddy-approval', h2);
+  v := public.claim_api_idempotency('eddy-approval', h2, repeat('f', 64));
   if v ->> 'state' <> 'claimed' then
     raise exception 'smoke: released approval not reclaimable: %', v;
   end if;
 
   -- The scope allowlist did not open up generally.
   begin
-    perform public.claim_api_idempotency('eddy-approval-2', h);
+    perform public.claim_api_idempotency('eddy-approval-2', h, repeat('f', 64));
     raise exception 'smoke: unknown scope accepted';
   exception when others then
     if sqlerrm not like '%Unknown idempotency scope%' then raise; end if;
@@ -118,7 +118,7 @@ select pg_temp.act_as_eddy('e2222222-2222-2222-2222-222222222222', 'aal1');
 do $$
 begin
   begin
-    perform public.claim_api_idempotency('eddy-approval', repeat('b', 64));
+    perform public.claim_api_idempotency('eddy-approval', repeat('b', 64), repeat('f', 64));
     raise exception 'smoke: aal1 with verified factor claimed';
   exception when insufficient_privilege then
     null;
@@ -130,7 +130,7 @@ do $$
 declare v jsonb;
 begin
   -- Same scope+hash as A, but B's own row: claimed, not duplicate.
-  v := public.claim_api_idempotency('eddy-approval', repeat('b', 64));
+  v := public.claim_api_idempotency('eddy-approval', repeat('b', 64), repeat('f', 64));
   if v ->> 'state' <> 'claimed' then
     raise exception 'smoke: cross-user isolation failed: %', v;
   end if;

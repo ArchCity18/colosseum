@@ -17,7 +17,8 @@ import {
   readJsonBody, providerGate, ExtractionBusyError, extractionBusyBody, type RouteDeadline,
 } from "@/lib/api-reliability";
 import {
-  claimDurableIdempotency, idempotencyRefusal,
+  claimDurableIdempotency, hashIdempotencyPayload, idempotencyKeyRefusal,
+  idempotencyRefusal, type IdempotencyOutcome,
 } from "@/lib/durable-idempotency";
 
 export const runtime = "nodejs";
@@ -51,6 +52,8 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
+  const keyRefusal = idempotencyKeyRefusal(request.headers.get("idempotency-key"));
+  if (keyRefusal) return NextResponse.json(keyRefusal.body, { status: keyRefusal.status });
   // Eddy kill switch revokes issued spend proposals (Stage 5):
   // an approval-carrying request is refused before claim/charge
   // while Eddy is off. Direct (non-Eddy) use is unaffected.
@@ -98,20 +101,28 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   }
 
   const claim = await claimDurableIdempotency(
-    supabase, "assistant", data.user.id, request.headers.get("idempotency-key"));
+    supabase, "assistant", request.headers.get("idempotency-key"),
+    hashIdempotencyPayload("assistant", {
+      messages,
+      programme: parsed.data.programme ?? null,
+      council: parsed.data.council,
+      studyMode: parsed.data.studyMode,
+      approval: request.headers.get(EDDY_APPROVAL_HEADER),
+    }));
   const idempotencyBlock = idempotencyRefusal(claim);
   if (idempotencyBlock) {
     return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
   const settleClaim = async (
-    delivered: boolean, status?: number, code?: string,
+    outcome: IdempotencyOutcome, status?: number, code?: string,
+    netCreditsCharged?: number,
   ) => {
-    if (claim.state === "claimed" || claim.state === "no_key") {
-      await claim.settle(delivered, { status, code });
+    if (claim.state === "claimed") {
+      await claim.settle(outcome, { status, code, netCreditsCharged });
     }
   };
   if (deadline.signal.aborted) {
-    await settleClaim(false);
+    await settleClaim("released", undefined, "aborted_before_charge", 0);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
@@ -120,6 +131,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     // Council needs both providers; refuse clearly rather than silently
     // downgrading to a single model the student did not ask for.
     if (!apiKey || !groqApiKey) {
+      await settleClaim("released", 503, "council_not_configured", 0);
       return NextResponse.json(
         { error: "AI Council isn't available right now because one of its models isn't configured. Turn AI Council off to ask with a single model." },
         { status: 503 }
@@ -133,8 +145,13 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       systemInstruction,
       signal: deadline.signal,
     });
+    if (claim.state === "claimed" && outcome.kind !== "limited" && outcome.kind !== "unavailable") {
+      claim.bindReservation(outcome.reservationId);
+    }
     if (outcome.kind === "aborted") {
-      await settleClaim(false);
+      await settleClaim(
+        outcome.creditsCharged > 0 ? "failed_charge_stands" : "released",
+        undefined, "aborted", outcome.creditsCharged);
       const failure = deadlineFailureBody(
         deadline,
         outcome.creditsCharged === 0
@@ -144,15 +161,21 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       return NextResponse.json(failure.body, { status: failure.status });
     }
     if (outcome.kind === "limited") {
-      await settleClaim(false);
+      await settleClaim("released", 429, "credit_limited", 0);
       return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
     }
     if (outcome.kind === "unavailable") {
-      await settleClaim(false);
+      await settleClaim("released", 503, "charge_unavailable", 0);
       return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 });
     }
     if (outcome.kind === "all-members-failed") {
-      await settleClaim(false);
+      // Council refunded down to the 1-credit gate: that gate stands,
+      // so the key must stay terminal — releasing it would let a
+      // retry charge the gate again for the same attempt.
+      await settleClaim(
+        outcome.creditsCharged > 0 ? "failed_charge_stands" : "released",
+        outcome.providerRateLimited ? 429 : 502, "council_failed",
+        outcome.creditsCharged);
       void reportServerError("assistant.council_failed", null, { route: "/api/assistant", errors: outcome.errors.length });
       if (outcome.providerRateLimited) {
         // Council refunds down to the 1-credit gate when every member fails.
@@ -162,7 +185,10 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       }
       return NextResponse.json({ error: "The AI Council couldn’t reply right now. Please try again in a moment, or turn AI Council off." }, { status: 502 });
     }
-    await settleClaim(true);
+    await settleClaim(
+      outcome.result.council.creditsCharged < 3
+        ? "partial_charge_stands" : "delivered",
+      200, "ok", outcome.result.council.creditsCharged);
     return NextResponse.json(outcome.result, { headers: { "Cache-Control": "private, no-store" } });
   }
 
@@ -171,15 +197,15 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   // existing pricing (the credit stands, disclosed below).
   const charge = await consumeAiRequestUnits(supabase, "assistant", 1);
   if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
-  if (charge.result === "unavailable") { await settleClaim(false); return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
-  if (charge.result === "limited") { await settleClaim(false); return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 }); }
+  if (charge.result === "unavailable") { await settleClaim("released", 503, "charge_unavailable", 0); return NextResponse.json({ error: "The assistant is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { await settleClaim("released", 429, "credit_limited", 0); return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 }); }
 
   try {
     if (!apiKey) throw Object.assign(new Error("Gemini is not configured"), { status: 503 });
     const answer = await askGeminiText(
       apiKey, messages, systemInstruction, deadline.signal,
       deadline.attemptTimeoutMs(25_000));
-    await settleClaim(true);
+    await settleClaim("delivered", 200, "ok", 1);
     return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     // Invisible provider switch: Gemini quota/availability failures retry on
@@ -190,23 +216,28 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
           apiKey: groqApiKey, messages, systemInstruction,
           signal: deadline.signal, timeoutMs: deadline.attemptTimeoutMs(30_000),
         });
-        await settleClaim(true);
+        await settleClaim("delivered", 200, "ok", 1);
         return NextResponse.json({ answer }, { headers: { "Cache-Control": "private, no-store" } });
       } catch (groqError) {
         void reportServerError("assistant.groq_fallback_failed", groqError, { route: "/api/assistant" });
       }
     }
-    await settleClaim(false);
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("assistant.failed", error, { route: "/api/assistant", status });
     if (deadline.signal.aborted) {
       const refunded = await refundAiRequestUnits(supabase, "assistant", 1, charge.reservationId);
+      await settleClaim(
+        refunded > 0 ? "released" : "failed_charge_stands",
+        undefined, "aborted", refunded > 0 ? 0 : 1);
       const failure = deadlineFailureBody(
         deadline,
         refunded > 0 ? "Your credit was refunded." : "The 1 assistant credit for this attempt was used.",
       );
       return NextResponse.json(failure.body, { status: failure.status });
     }
+    // Provider failure: the 1 credit stands (disclosed below), so
+    // the key stays terminal and a same-key retry cannot re-charge.
+    await settleClaim("failed_charge_stands", status ?? 502, "provider_error", 1);
     if (status === 429) {
       // Single questions consume 1 credit up front with no refund path.
       return NextResponse.json(

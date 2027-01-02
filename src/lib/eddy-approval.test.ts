@@ -13,8 +13,8 @@ import {
   type AgentMemory,
 } from "./agent-memory";
 import {
-  claimDurableIdempotency, settleDurableIdempotency,
-  type IdempotencyRpc,
+  claimDurableIdempotency, hashIdempotencyPayload,
+  settleDurableIdempotency, type IdempotencyRpc,
 } from "./durable-idempotency";
 import { parseWorkspaceData } from "./local-workspace";
 
@@ -29,6 +29,7 @@ import { parseWorkspaceData } from "./local-workspace";
  */
 
 const now = new Date("2027-01-02T02:00:00.000Z");
+const PAYLOAD = hashIdempotencyPayload("eddy-approval", { approvalHash: "x" });
 const snapshot: AgentSnapshot = {
   ownerId: "user-1",
   courses: [{ name: "DBMS", code: "IT301" }],
@@ -83,12 +84,16 @@ test("stage3: provenance is bound into the v2 hash — stripping the warning fai
 
 /** Fake Postgres: one row per (scope, key_hash), fencing token. */
 function fakeIdempotencyServer() {
-  const rows = new Map<string, { state: string; token: string }>();
+  const rows = new Map<string, { state: string; token: string; payload: unknown }>();
   let seq = 0;
   const rpc: IdempotencyRpc = async (name, args) => {
     const id = `${args.p_scope}:${args.p_key_hash}`;
     if (name === "claim_api_idempotency") {
       const row = rows.get(id);
+      if (row && (row.state === "claimed" || row.state === "completed")
+          && row.payload !== args.p_payload_hash) {
+        return { data: { state: "payload_conflict" }, error: null };
+      }
       if (row?.state === "claimed") {
         return { data: { state: "duplicate_in_flight" }, error: null };
       }
@@ -100,20 +105,21 @@ function fakeIdempotencyServer() {
       }
       seq += 1;
       const token = `11111111-2222-3333-4444-${String(seq).padStart(12, "0")}`;
-      rows.set(id, { state: "claimed", token });
+      rows.set(id, { state: "claimed", token, payload: args.p_payload_hash });
       return { data: { state: "claimed", claim_token: token }, error: null };
     }
     const row = rows.get(id);
     if (!row || row.token !== args.p_claim_token) {
       return { data: { ok: false, reason: "stale_token" }, error: null };
     }
-    if (row.state === args.p_outcome) {
+    const mapped = args.p_outcome === "released" ? "failed" : "completed";
+    if (row.state === mapped) {
       return { data: { ok: true, already_settled: true }, error: null };
     }
     if (row.state !== "claimed") {
       return { data: { ok: false, reason: "already_settled" }, error: null };
     }
-    row.state = String(args.p_outcome);
+    row.state = mapped;
     return { data: { ok: true }, error: null };
   };
   return rpc;
@@ -127,21 +133,21 @@ test("stage3: cross-tab replay — second claim refused in-flight and after comp
   // Both tabs pass local verification (neither has an audit entry).
   assert.equal(verifyApproval(proposal, "user-1", [], now).ok, true);
   const tabA = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1", key, rpc);
+    {} as never, "eddy-approval", key, PAYLOAD, rpc);
   assert.equal(tabA.state, "claimed");
   if (tabA.state !== "claimed") return;
   assert.equal(tabA.durable, true);
   assert.ok(tabA.claimToken);
   const tabB = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1", key, rpc);
+    {} as never, "eddy-approval", key, PAYLOAD, rpc);
   assert.equal(tabB.state, "duplicate_in_flight");
   // Tab A executes and settles completed from the second request.
   const settled = await settleDurableIdempotency(
-    {} as never, "eddy-approval", key, tabA.claimToken as string, true,
+    {} as never, "eddy-approval", key, tabA.claimToken as string, "delivered",
     { status: 200, code: "approved" }, rpc);
   assert.deepEqual(settled, { ok: true });
   const replay = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1", key, rpc);
+    {} as never, "eddy-approval", key, PAYLOAD, rpc);
   assert.equal(replay.state, "duplicate_completed");
 });
 
@@ -151,10 +157,10 @@ test("stage3: audit eviction cannot replay — server row outlives the capped lo
   const rpc = fakeIdempotencyServer();
   const key = approvalClaimKey(proposal.approvalHash);
   const first = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1", key, rpc);
+    {} as never, "eddy-approval", key, PAYLOAD, rpc);
   if (first.state !== "claimed") assert.fail("expected claim");
   await settleDurableIdempotency(
-    {} as never, "eddy-approval", key, first.claimToken as string, true,
+    {} as never, "eddy-approval", key, first.claimToken as string, "delivered",
     { status: 200, code: "approved" }, rpc);
   // 200 newer audit entries evict the approved entry: the local
   // consumed list is now empty and local verification passes…
@@ -162,7 +168,7 @@ test("stage3: audit eviction cannot replay — server row outlives the capped lo
   assert.equal(verifyApproval(proposal, "user-1", evictedConsumed, now).ok, true);
   // …but the server claim still refuses the replay.
   const replay = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1", key, rpc);
+    {} as never, "eddy-approval", key, PAYLOAD, rpc);
   assert.equal(replay.state, "duplicate_completed");
 });
 
@@ -170,51 +176,45 @@ test("stage3: definite failure releases the claim; stale token settles nothing",
   const rpc = fakeIdempotencyServer();
   const key = approvalClaimKey("a".repeat(64));
   const first = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1", key, rpc);
+    {} as never, "eddy-approval", key, PAYLOAD, rpc);
   if (first.state !== "claimed") assert.fail("expected claim");
   const stale = await settleDurableIdempotency(
     {} as never, "eddy-approval", key,
-    "99999999-8888-7777-6666-555555555555", true, {}, rpc);
+    "99999999-8888-7777-6666-555555555555", "delivered", {}, rpc);
   assert.deepEqual(stale, { ok: false, reason: "refused" });
   const released = await settleDurableIdempotency(
-    {} as never, "eddy-approval", key, first.claimToken as string, false,
+    {} as never, "eddy-approval", key, first.claimToken as string, "released",
     { status: 200, code: "released" }, rpc);
   assert.deepEqual(released, { ok: true });
   const retry = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1", key, rpc);
+    {} as never, "eddy-approval", key, PAYLOAD, rpc);
   assert.equal(retry.state, "claimed");
 });
 
-test("stage3: pre-migration claim is not durable, so the route fails closed", async () => {
-  // Pre-0029: RPC missing -> in-memory fallback, labelled durable:false.
+test("stage3: pre-migration claim fails closed, never in-memory", async () => {
+  // Missing RPC (0031 not applied): unavailable, nothing executes.
   const missingRpc: IdempotencyRpc = async () => ({
     data: null,
-    error: { code: "PGRST202", message: "claim_api_idempotency not found" },
+    error: { code: "PGRST202", message: "function not found" },
   });
   const claim = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1",
-    approvalClaimKey("b".repeat(64)), missingRpc);
-  assert.equal(claim.state, "claimed");
-  if (claim.state === "claimed") {
-    assert.equal(claim.durable, false);
-    assert.equal(claim.claimToken, null);
-    await claim.settle(false);
-  }
-  // Pre-0030 (0029 applied): unknown scope raises -> unavailable.
+    {} as never, "eddy-approval",
+    approvalClaimKey("b".repeat(64)), PAYLOAD, missingRpc);
+  assert.equal(claim.state, "unavailable");
+  // Unknown scope / upgrade stub also refuse pre-execution.
   const unknownScopeRpc: IdempotencyRpc = async () => ({
     data: null,
-    error: { code: "P0001", message: "Unknown idempotency scope" },
+    error: { code: "55000", message: "Idempotency upgrade required" },
   });
   const refused = await claimDurableIdempotency(
-    {} as never, "eddy-approval", "user-1",
-    approvalClaimKey("c".repeat(64)), unknownScopeRpc);
+    {} as never, "eddy-approval",
+    approvalClaimKey("c".repeat(64)), PAYLOAD, unknownScopeRpc);
   assert.equal(refused.state, "unavailable");
-  // Route source pin: non-durable claims are refused, never executed.
   const route = readFileSync(
     new URL("../app/api/agent/approval/route.ts", import.meta.url), "utf8");
-  assert.match(route, /!claim\.durable \|\| !claim\.claimToken/);
   assert.match(route, /approval_claim_unavailable/);
   assert.match(route, /"eddy-approval"/);
+  assert.match(route, /payload_conflict/);
   assert.match(route, /isAllowedApiOrigin\(request\)/);
   assert.match(route, /requestBearerNeedsMfa\(request, data\.user\)/);
   assert.match(route, /API_BODY_CAPS\.agentApproval/);

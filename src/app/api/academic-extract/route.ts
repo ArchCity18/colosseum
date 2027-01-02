@@ -14,7 +14,8 @@ import {
   readFormDataBody, type RouteDeadline,
 } from "@/lib/api-reliability";
 import {
-  claimDurableIdempotency, idempotencyRefusal,
+  claimDurableIdempotency, hashIdempotencyContent, hashIdempotencyPayload,
+  idempotencyKeyRefusal, idempotencyRefusal, type IdempotencyOutcome,
 } from "@/lib/durable-idempotency";
 
 export const runtime = "nodejs";
@@ -95,6 +96,8 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       { status: 403 }
     );
   }
+  const keyRefusal = idempotencyKeyRefusal(request.headers.get("idempotency-key"));
+  if (keyRefusal) return NextResponse.json(keyRefusal.body, { status: keyRefusal.status });
 
   const supabase = await createClient(request);
   if (!supabase) {
@@ -201,28 +204,42 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     );
   }
 
+  // Payload-bound claim: hash of the file bytes / pasted text only;
+  // transcript content itself never reaches the database. (The free
+  // local-parse paths above return before claiming: no charge, and
+  // the mandatory-key check at the top already ran.)
+  const contentHash = file instanceof File
+    ? hashIdempotencyContent(new Uint8Array(await file.arrayBuffer()))
+    : hashIdempotencyContent(pastedText);
   const claim = await claimDurableIdempotency(
-    supabase, "academic-extract", user.id, request.headers.get("idempotency-key"));
+    supabase, "academic-extract", request.headers.get("idempotency-key"),
+    hashIdempotencyPayload("academic-extract", {
+      contentHash,
+      mimeType: validatedMimeType || null,
+      defaultTerm,
+      scaleMax,
+    }));
   const idempotencyBlock = idempotencyRefusal(claim);
   if (idempotencyBlock) {
     return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
   const settleClaim = async (
-    delivered: boolean, status?: number, code?: string,
+    outcome: IdempotencyOutcome, status?: number, code?: string,
+    netCreditsCharged?: number,
   ) => {
-    if (claim.state === "claimed" || claim.state === "no_key") {
-      await claim.settle(delivered, { status, code });
+    if (claim.state === "claimed") {
+      await claim.settle(outcome, { status, code, netCreditsCharged });
     }
   };
   if (deadline.signal.aborted) {
-    await settleClaim(false);
+    await settleClaim("released", undefined, "aborted_before_charge", 0);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
   const charge = await consumeAiRequestUnits(supabase, "transcript_extract", 1);
   if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
-  if (charge.result === "unavailable") { await settleClaim(false); return NextResponse.json({ error: "Transcript extraction is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
-  if (charge.result === "limited") { await settleClaim(false); return NextResponse.json(accountCreditLimitBody("transcript extractions"), { status: 429 }); }
+  if (charge.result === "unavailable") { await settleClaim("released", 503, "charge_unavailable", 0); return NextResponse.json({ error: "Transcript extraction is temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { await settleClaim("released", 429, "credit_limited", 0); return NextResponse.json(accountCreditLimitBody("transcript extractions"), { status: 429 }); }
 
   try {
     const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: deadline.attemptTimeoutMs(45_000) } });
@@ -265,26 +282,30 @@ Never invent courses, grades, credits, or grade points that are not present or d
     const validated = responseSchema.parse(json);
     const outOfScale = validated.rows.find((row) => row.points > scaleMax);
     if (outOfScale) {
-      await settleClaim(false);
+      await settleClaim("failed_charge_stands", 422, "out_of_scale", 1);
       return NextResponse.json({ error: `Gemini returned a grade point above your ${scaleMax} point scale. Try structured text or review your grading settings.` }, { status: 422 });
     }
-    await settleClaim(true);
+    await settleClaim("delivered", 200, "ok", 1);
     return NextResponse.json({
       rows: validated.rows,
       note: "Extracted automatically. Verify every grade, credit, and point value before saving.",
     });
   } catch (error) {
-    await settleClaim(false);
     const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : null;
     void reportServerError("academic_extract.failed", error, { route: "/api/academic-extract", status });
     if (deadline.signal.aborted) {
       const refunded = await refundAiRequestUnits(supabase, "transcript_extract", 1, charge.reservationId);
+      await settleClaim(
+        refunded > 0 ? "released" : "failed_charge_stands",
+        undefined, "aborted", refunded > 0 ? 0 : 1);
       const failure = deadlineFailureBody(
         deadline,
         refunded > 0 ? "Your transcript extraction credit was refunded." : "The 1 transcript extraction for this attempt was used.",
       );
       return NextResponse.json(failure.body, { status: failure.status });
     }
+    // Provider failure: the 1 extraction stands, key stays terminal.
+    await settleClaim("failed_charge_stands", status ?? 422, "provider_error", 1);
     if (status === 429) {
       // Transcript extraction consumes 1 extraction up front, no refund.
       return NextResponse.json(

@@ -1,37 +1,44 @@
 /**
- * Durable API idempotency (migration 0029): the Stage 3 in-memory
- * guard, made restart- and instance-proof.
+ * Mandatory, payload-bound, durable API idempotency (migration 0031,
+ * red-team Stage C; originally 0029).
  *
- * Every charged route claims its Idempotency-Key in Postgres before
- * charging. The raw key never reaches the database -- only its
- * SHA-256 hex. A duplicate during the 15-minute claim lease is
- * refused duplicate_in_flight; a replay within 24 hours of a
- * delivered result is refused duplicate_completed carrying the
- * original HTTP status/code (response bodies are never stored:
- * they may contain document markdown). A failed/refunded attempt
- * settles 'failed' and releases the key so an honest retry runs.
- * Settling binds the outcome to the credit reservation that paid.
+ * Every spend route requires an Idempotency-Key, claims it in
+ * Postgres before charging, and binds the claim to a SHA-256 hash of
+ * the canonical request payload (scope + cost-relevant fields; the
+ * raw payload, document content and secrets never reach the
+ * database). Same key + different payload is a 409 conflict before
+ * any charge. Same key + same payload while in flight, or within
+ * 24 hours of a terminal charged/delivered outcome, is refused
+ * duplicate (409, original status/code only — response bodies are
+ * never stored, they may contain document markdown).
  *
- * Pre-migration degradation, stated plainly: if the RPC does not
- * exist yet (0029 not applied), claim falls back to the Stage 3
- * in-memory guard -- same-instance protection only, exactly as
- * before this change. Any other RPC error is 'unavailable' and
- * the route refuses BEFORE charging: when we cannot prove a
- * request is not a duplicate, we do not take credits for it.
+ * Settling distinguishes money outcomes, because releasing a key
+ * after a charge stands would let a retry charge twice:
+ *   delivered              work delivered, full/partial price stands
+ *   partial_charge_stands  part delivered (e.g. photo markdown),
+ *                          refunded down to a gate that stands
+ *   failed_charge_stands   nothing delivered but a gate/partial
+ *                          charge (or an unconfirmed refund) stands
+ *   released               nothing charged net (pre-charge failure
+ *                          or confirmed full refund): the key is
+ *                          freed so an honest retry may run
+ * Only `released` frees the key. Every terminal route path settles.
  *
- * Eddy approvals already send a deterministic key derived from
- * the approval hash, so a double-tapped approval replays into
- * the same durable row and cannot charge twice. Local Eddy
- * approvals (create-tasks/memory) claim scope 'eddy-approval'
- * (migration 0030) before executing in the browser and settle
- * afterwards from a second request, so the claim token is
- * exposed to that route's caller and settleDurableIdempotency
- * settles by token. The token only fences the owner's own row;
- * the RPC scopes every statement to auth.uid().
+ * Fail closed, no downgrade: a missing key is 400, a malformed key
+ * is 400, and if the claim RPC is missing (0031 not applied) or
+ * errors, the request is refused 503 before charging. There is no
+ * in-memory fallback any more — apply 0031 before merging this
+ * client (see docs/redteam-stage-c-idempotency-money.md).
+ *
+ * Eddy approvals send a deterministic key derived from the approval
+ * hash, so a double-tapped approval replays into the same row.
+ * Local Eddy approvals claim scope 'eddy-approval' before executing
+ * in the browser and settle afterwards from a second request, so
+ * the claim token is exposed to that route's caller. The token only
+ * fences the owner's own row; the RPC scopes to auth.uid().
  */
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { generationIdempotencyGuard } from "./api-reliability";
 
 export const IDEMPOTENCY_SCOPES = [
   "agent",
@@ -44,25 +51,31 @@ export const IDEMPOTENCY_SCOPES = [
 ] as const;
 export type IdempotencyScope = (typeof IDEMPOTENCY_SCOPES)[number];
 
+export type IdempotencyOutcome =
+  | "delivered"
+  | "partial_charge_stands"
+  | "failed_charge_stands"
+  | "released";
+
 export type IdempotencySettleOptions = {
   /** HTTP status of the response actually returned. */
   status?: number;
   /** Machine code of that response (^[a-z0-9_]{1,64}$). */
   code?: string;
+  /** Net credits still charged after any refund (>= 0). */
+  netCreditsCharged?: number;
 };
 
 export type DurableIdempotencyClaim =
   | {
-      state: "claimed" | "no_key";
-      /** True when the claim lives in Postgres, false on the
-       *  pre-0029 in-memory fallback (or no key at all). */
-      durable: boolean;
+      state: "claimed";
+      durable: true;
       /** Fencing token for settling from a later request (Eddy
-       *  approval claim); null on the in-memory fallback/no key. */
-      claimToken: string | null;
+       *  approval claim). */
+      claimToken: string;
       bindReservation: (reservationId: string | null | undefined) => void;
       settle: (
-        delivered: boolean,
+        outcome: IdempotencyOutcome,
         options?: IdempotencySettleOptions,
       ) => Promise<void>;
     }
@@ -72,6 +85,8 @@ export type DurableIdempotencyClaim =
       originalStatus: number | null;
       originalCode: string | null;
     }
+  | { state: "payload_conflict" }
+  | { state: "missing_key" }
   | { state: "invalid_key" }
   | { state: "rate_limited" }
   | { state: "forbidden" }
@@ -79,11 +94,51 @@ export type DurableIdempotencyClaim =
 
 const KEY_PATTERN = /^[A-Za-z0-9._-]{8,128}$/;
 const CODE_PATTERN = /^[a-z0-9_]{1,64}$/;
+const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const TOKEN_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function hashIdempotencyKey(key: string): string {
   return createHash("sha256").update(key, "utf8").digest("hex");
+}
+
+/**
+ * Canonical JSON: object keys sorted, undefined dropped, arrays in
+ * order. Two payloads that differ only in key order hash the same;
+ * any cost-relevant difference hashes differently. Callers pass
+ * validated fields only (never headers, timestamps or request ids)
+ * and may pass pre-hashed content (e.g. markdown/photo hashes) —
+ * either way only the final SHA-256 leaves the server.
+ */
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(canonical).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries
+    .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)
+    .join(",")}}`;
+}
+
+export function hashIdempotencyPayload(
+  scope: IdempotencyScope,
+  payload: unknown,
+): string {
+  return createHash("sha256")
+    .update(`colosseum-idempotency-v1\n${scope}\n${canonical(payload)}`, "utf8")
+    .digest("hex");
+}
+
+/** SHA-256 hex of raw content (photo/file/markdown) for payloads. */
+export function hashIdempotencyContent(
+  content: string | Uint8Array,
+): string {
+  return createHash("sha256").update(content).digest("hex");
 }
 
 type RpcResult = {
@@ -95,16 +150,6 @@ export type IdempotencyRpc = (
   args: Record<string, unknown>,
 ) => PromiseLike<RpcResult>;
 
-function isMissingFunction(error: { code?: string; message?: string }): boolean {
-  return (
-    error.code === "PGRST202" ||
-    error.code === "42883" ||
-    /claim_api_idempotency|settle_api_idempotency|schema cache/i.test(
-      error.message ?? "",
-    )
-  );
-}
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   const row = Array.isArray(value) ? value[0] : value;
   return row && typeof row === "object"
@@ -112,31 +157,55 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-const noopClaim = (
-  state: "claimed" | "no_key",
-  durable: boolean,
-): DurableIdempotencyClaim => ({
-  state,
-  durable,
-  claimToken: null,
-  bindReservation: () => {},
-  settle: async () => {},
-});
+/**
+ * Early mandatory-key check for spend routes: run before body
+ * parsing, extraction or any other work so a missing/malformed key
+ * is an honest 400 with nothing charged and nothing burned.
+ * Returns the refusal to send, or null when the key is usable.
+ */
+export function idempotencyKeyRefusal(
+  key: string | null | undefined,
+): { status: number; body: Record<string, unknown> } | null {
+  if (!key) {
+    return {
+      status: 400,
+      body: {
+        error:
+          "That request was missing its safety key, so it was not run and no credits were charged. Refresh and try again.",
+        code: "missing_idempotency_key",
+      },
+    };
+  }
+  if (!KEY_PATTERN.test(key)) {
+    return {
+      status: 400,
+      body: {
+        error: "That request key was not valid. Please try again.",
+        code: "invalid_idempotency_key",
+      },
+    };
+  }
+  return null;
+}
 
 /**
- * Claim `key` for `scope` on behalf of the signed-in user behind
- * `supabase`. `userId` is used only for the in-memory fallback
- * key; the RPC scopes itself to auth.uid() and takes no user id.
+ * Claim `key` for `scope`, bound to `payloadHash`, on behalf of the
+ * signed-in user behind `supabase`. The RPC scopes itself to
+ * auth.uid() and takes no user id. Any RPC failure — including the
+ * function not existing yet — is `unavailable` (503, pre-charge):
+ * when we cannot prove a request is not a duplicate, we do not
+ * take credits for it.
  */
 export async function claimDurableIdempotency(
   supabase: SupabaseClient,
   scope: IdempotencyScope,
-  userId: string,
   key: string | null | undefined,
+  payloadHash: string,
   rpcOverride?: IdempotencyRpc,
 ): Promise<DurableIdempotencyClaim> {
-  if (!key) return noopClaim("no_key", false);
+  if (!key) return { state: "missing_key" };
   if (!KEY_PATTERN.test(key)) return { state: "invalid_key" };
+  if (!HASH_PATTERN.test(payloadHash)) return { state: "unavailable" };
 
   const rpc: IdempotencyRpc =
     rpcOverride ??
@@ -147,38 +216,9 @@ export async function claimDurableIdempotency(
   const { data, error } = await rpc("claim_api_idempotency", {
     p_scope: scope,
     p_key_hash: keyHash,
+    p_payload_hash: payloadHash,
   });
   if (error) {
-    if (isMissingFunction(error)) {
-      // 0029 not applied yet: Stage 3 behaviour, honestly labelled
-      // durable:false. Never a silent free pass beyond that.
-      const fallback = generationIdempotencyGuard().claim(scope, userId, key);
-      if (fallback.state === "duplicate_in_flight") {
-        return { state: "duplicate_in_flight" };
-      }
-      if (fallback.state === "duplicate_completed") {
-        return {
-          state: "duplicate_completed",
-          originalStatus: null,
-          originalCode: null,
-        };
-      }
-      if (fallback.state === "claimed") {
-        let settled = false;
-        return {
-          state: "claimed",
-          durable: false,
-          claimToken: null,
-          bindReservation: () => {},
-          settle: async (delivered) => {
-            if (settled) return;
-            settled = true;
-            fallback.settle(delivered);
-          },
-        };
-      }
-      return noopClaim("no_key", false);
-    }
     if (error.code === "42501") return { state: "forbidden" };
     console.error("Idempotency claim failed", { scope, code: error.code });
     return { state: "unavailable" };
@@ -191,6 +231,9 @@ export async function claimDurableIdempotency(
   }
   if (row.state === "duplicate_in_flight") {
     return { state: "duplicate_in_flight" };
+  }
+  if (row.state === "payload_conflict") {
+    return { state: "payload_conflict" };
   }
   if (row.state === "duplicate_completed") {
     const status = Number(row.response_status);
@@ -229,11 +272,11 @@ export async function claimDurableIdempotency(
         reservationId = id;
       }
     },
-    settle: async (delivered, options) => {
+    settle: async (outcome, options) => {
       if (settled) return;
       settled = true;
       await settleDurableIdempotency(
-        supabase, scope, key, claimToken, delivered,
+        supabase, scope, key, claimToken, outcome,
         { ...options, reservationId }, rpc);
     },
   };
@@ -244,23 +287,20 @@ export type DurableIdempotencySettleResult =
   | { ok: false; reason: "invalid" | "unavailable" | "refused" };
 
 /**
- * Settle a previously claimed key by fencing token, from a later
- * request than the claim (Eddy local-approval consumption: claim
- * before browser execution, settle completed/failed after).
- * One retry: a lost settle leaves the key claimed until its
- * lease expires, refusing honest retries as in-flight. The
- * settle RPC itself is idempotent for same token+outcome.
+ * Settle a previously claimed key by fencing token. One retry: a
+ * lost settle leaves the key claimed until its lease expires,
+ * refusing honest retries as in-flight (never a double charge).
+ * The settle RPC itself is idempotent for same token+outcome.
  * `refused` = stale token / outcome flip (nothing settled);
  * `unavailable` = RPC error or pre-migration (nothing settled,
- * but the claim lease still blocks replay until it expires,
- * which outlives an Eddy proposal's TTL).
+ * but the claim lease still blocks replay until it expires).
  */
 export async function settleDurableIdempotency(
   supabase: SupabaseClient,
   scope: IdempotencyScope,
   key: string,
   claimToken: string,
-  delivered: boolean,
+  outcome: IdempotencyOutcome,
   options?: IdempotencySettleOptions & { reservationId?: string | null },
   rpcOverride?: IdempotencyRpc,
 ): Promise<DurableIdempotencySettleResult> {
@@ -272,38 +312,42 @@ export async function settleDurableIdempotency(
     ((name, args) =>
       supabase.rpc(name, args) as PromiseLike<RpcResult>);
   const keyHash = hashIdempotencyKey(key);
-  const status = options?.status ?? (delivered ? 200 : 500);
+  const status = options?.status ?? (outcome === "delivered" ? 200 : 500);
   const code =
     options?.code && CODE_PATTERN.test(options.code)
       ? options.code
-      : delivered
+      : outcome === "delivered"
         ? "ok"
-        : "failed";
+        : outcome;
   const reservationId =
     options?.reservationId && TOKEN_PATTERN.test(options.reservationId)
       ? options.reservationId
+      : null;
+  const netCreditsCharged =
+    Number.isInteger(options?.netCreditsCharged) &&
+    (options?.netCreditsCharged ?? -1) >= 0 &&
+    (options?.netCreditsCharged ?? 99) <= 40
+      ? options?.netCreditsCharged
       : null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const result = await rpc("settle_api_idempotency", {
       p_scope: scope,
       p_key_hash: keyHash,
       p_claim_token: claimToken,
-      p_outcome: delivered ? "completed" : "failed",
+      p_outcome: outcome,
       p_response_status:
         Number.isInteger(status) && status >= 100 && status <= 599
           ? status
           : null,
       p_response_code: code,
       p_reservation_id: reservationId,
+      p_net_credits_charged: netCreditsCharged,
     });
     if (!result.error) {
       const row = asRecord(result.data);
       return row?.ok === true
         ? { ok: true }
         : { ok: false, reason: "refused" };
-    }
-    if (isMissingFunction(result.error)) {
-      return { ok: false, reason: "unavailable" };
     }
     if (attempt === 1) {
       console.error("Idempotency settle failed", {
@@ -322,8 +366,11 @@ export function idempotencyRefusal(
 ): { status: number; body: Record<string, unknown> } | null {
   switch (claim.state) {
     case "claimed":
-    case "no_key":
       return null;
+    case "missing_key":
+      return idempotencyKeyRefusal(null);
+    case "invalid_key":
+      return idempotencyKeyRefusal("!");
     case "duplicate_in_flight":
       return {
         status: 409,
@@ -348,12 +395,13 @@ export function idempotencyRefusal(
             : {}),
         },
       };
-    case "invalid_key":
+    case "payload_conflict":
       return {
-        status: 400,
+        status: 409,
         body: {
-          error: "That request key was not valid. Please try again.",
-          code: "invalid_idempotency_key",
+          error:
+            "That request key was already used for a different request, so this one was not run and no credits were charged. Send it again as a new request.",
+          code: "idempotency_payload_conflict",
         },
       };
     case "rate_limited":

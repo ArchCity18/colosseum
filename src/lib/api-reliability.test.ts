@@ -5,7 +5,6 @@ import {
   API_BODY_CAPS,
   ExtractionBusyError,
   ExtractionGate,
-  IdempotencyGuard,
   abortableSleep,
   createRouteDeadline,
   readBodyBytes,
@@ -228,29 +227,6 @@ test("extraction gate throttles one user without blocking others", async () => {
   await assert.rejects(gate.acquire("user-a", undefined, { throttle: true }), ExtractionBusyError);
   now += 61_000;
   (await gate.acquire("user-a", undefined, { throttle: true }))();
-});
-
-test("idempotency guard: duplicate in flight and completed are refused, failure releases", () => {
-  let now = 0;
-  const guard = new IdempotencyGuard(60_000, () => now);
-  const first = guard.claim("study-set", "user-a", "key-12345678");
-  assert.equal(first.state, "claimed");
-  assert.equal(guard.claim("study-set", "user-a", "key-12345678").state, "duplicate_in_flight");
-  // Same key, different user or route: independent.
-  assert.equal(guard.claim("study-set", "user-b", "key-12345678").state, "claimed");
-  assert.equal(guard.claim("textbook", "user-a", "key-12345678").state, "claimed");
-  if (first.state === "claimed") first.settle(true);
-  assert.equal(guard.claim("study-set", "user-a", "key-12345678").state, "duplicate_completed");
-  now += 61_000;
-  assert.equal(guard.claim("study-set", "user-a", "key-12345678").state, "claimed");
-
-  const failing = guard.claim("assistant", "user-a", "key-abcdefgh");
-  assert.equal(failing.state, "claimed");
-  if (failing.state === "claimed") failing.settle(false);
-  assert.equal(guard.claim("assistant", "user-a", "key-abcdefgh").state, "claimed");
-  // Missing/malformed keys never block a request.
-  assert.equal(guard.claim("assistant", "user-a", null).state, "no_key");
-  assert.equal(guard.claim("assistant", "user-a", "x").state, "no_key");
 });
 
 test("every API route reads bodies through the bounded reader (source pin)", () => {

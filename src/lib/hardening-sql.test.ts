@@ -238,7 +238,12 @@ test("0026 P1: every definer group/admin/deletion RPC checks MFA before mutating
     const entry = [...latest.entries()].find(([signature]) =>
       signature.startsWith(`${name}(`));
     assert.ok(entry, `${name} must exist`);
-    assert.match(entry[1].file, /^0026/, `${name} latest body must be the 0026 one`);
+    // refund_ai_request_units was recreated in 0031 (rate limits);
+    // it must keep the 0026 MFA gate asserted below.
+    assert.match(
+      entry[1].file,
+      name === "refund_ai_request_units" ? /^(0026|0031)/ : /^0026/,
+      `${name} latest body must be the 0026 one`);
     const body = entry[1].body;
     const mfaAt = body.indexOf("public.mfa_satisfied()");
     assert.ok(mfaAt >= 0, `${name} must check mfa_satisfied()`);

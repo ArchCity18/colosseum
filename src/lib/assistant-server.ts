@@ -51,8 +51,7 @@ export async function runAssistantCouncil(input: {
    * Photo questions charge the full 3 credits up front (vision is
    * included in the price), so the council's own charge call returns
    * this pre-charge instead of charging again. Refunds still go
-   * against the real reservation. Staged-fallback top-ups (units=1)
-   * delegate to the real charger.
+   * against the real reservation.
    */
   precharged?: AiUnitsResult;
   signal?: AbortSignal;
@@ -102,7 +101,7 @@ export async function runAssistantCouncil(input: {
       },
     ],
     consumeCredits: (units: number) =>
-      input.precharged && units > 1
+      input.precharged
         ? Promise.resolve(input.precharged)
         : consumeAiRequestUnits(supabase, "assistant", units),
     refundCredits: (units: number, reservationId: string | null) =>

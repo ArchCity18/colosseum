@@ -4,48 +4,19 @@ import { parseAiCreditsStatus, type AiCreditsStatus, type AiFeature } from "./ai
 export type { AiFeature } from "./ai-credits";
 export type AiLimitResult = "allowed" | "limited" | "unavailable";
 
-export async function consumeAiRequest(
-  supabase: SupabaseClient,
-  feature: AiFeature
-): Promise<AiLimitResult> {
-  const { data, error } = await supabase.rpc("consume_ai_request", { p_feature: feature });
-  if (error) {
-    // Avoid logging user content, credentials, or database response bodies.
-    console.error("AI rate limit check failed", { feature, code: error.code });
-    return "unavailable";
-  }
-  return data === true ? "allowed" : "limited";
-}
-
 /**
  * Result of an atomic multi-credit charge (migration 0021).
  * `reservationId` is the refund handle: it must stay server-side and
  * never be returned to the browser, or a student could refund a
  * generation they actually received. It is null when the charge was
- * refused, and also when the pre-0021 fallback path charged staged
- * single credits (those cannot be refunded).
+ * refused.
  */
 export type AiUnitsResult = {
   result: AiLimitResult;
   reservationId: string | null;
   /** Credits actually charged (0 when limited/unavailable). */
   charged: number;
-  /**
-   * True only on the pre-0021 fallback path, where `charged` may be
-   * less than the requested units (staged single credits, at least
-   * the 1-credit gate). Callers top up the remainder later, exactly
-   * as staged charging did before 0021.
-   */
-  staged: boolean;
 };
-
-function isMissingFunction(error: { code?: string; message?: string }): boolean {
-  return (
-    error.code === "PGRST202" ||
-    error.code === "42883" ||
-    /consume_ai_request_units|refund_ai_request_units|schema cache/i.test(error.message ?? "")
-  );
-}
 
 /**
  * Charge `units` credits all-or-nothing via consume_ai_request_units
@@ -55,12 +26,11 @@ function isMissingFunction(error: { code?: string; message?: string }): boolean 
  * near the hourly cap could hand out a verdict/chapter for fewer
  * credits than the price.
  *
- * If migration 0021 has not been applied yet, fall back to staged
- * single-credit charges so the feature keeps working exactly as
- * before (with the old race, and no refunds) instead of breaking
- * until the operator applies the migration. The fallback is only for
- * a missing function; any other error is "unavailable", never a
- * silent free pass.
+ * Fail closed (red-team Stage C): if the atomic-charge RPC is
+ * missing (migration drift) or errors, the result is "unavailable"
+ * and the route refuses before charging. There is no staged
+ * single-credit fallback any more — it silently downgraded atomic
+ * charging and made refunds impossible.
  */
 export async function consumeAiRequestUnits(
   supabase: SupabaseClient,
@@ -68,45 +38,33 @@ export async function consumeAiRequestUnits(
   units: number
 ): Promise<AiUnitsResult> {
   if (!Number.isInteger(units) || units < 1) {
-    return { result: "unavailable", reservationId: null, charged: 0, staged: false };
+    return { result: "unavailable", reservationId: null, charged: 0 };
   }
   const { data, error } = await supabase.rpc("consume_ai_request_units", {
     p_feature: feature,
     p_units: units,
   });
   if (error) {
-    if (!isMissingFunction(error)) {
-      console.error("AI rate limit check failed", { feature, code: error.code });
-      return { result: "unavailable", reservationId: null, charged: 0, staged: false };
-    }
-    // Pre-0021 fallback: staged singles. If at least the gate credit
-    // landed, proceed as staged charging always did and let the
-    // caller top up; charging partial credits and then refusing
-    // generation would take credits for nothing.
-    let charged = 0;
-    for (let index = 0; index < units; index += 1) {
-      const single = await consumeAiRequest(supabase, feature);
-      if (single !== "allowed") {
-        if (charged === 0) return { result: single, reservationId: null, charged, staged: true };
-        break;
-      }
-      charged += 1;
-    }
-    return { result: "allowed", reservationId: null, charged, staged: true };
+    console.error("AI rate limit check failed", { feature, code: error.code });
+    return { result: "unavailable", reservationId: null, charged: 0 };
   }
   const row = (Array.isArray(data) ? data[0] : data) as
-    | { allowed?: unknown; reservation_id?: unknown }
+    | { allowed?: unknown; reservation_id?: unknown; rate_limited?: unknown }
     | null;
   if (!row || typeof row.allowed !== "boolean") {
     console.error("AI rate limit check failed", { feature, code: "bad-shape" });
-    return { result: "unavailable", reservationId: null, charged: 0, staged: false };
+    return { result: "unavailable", reservationId: null, charged: 0 };
   }
-  if (!row.allowed) return { result: "limited", reservationId: null, charged: 0, staged: false };
+  // DB RPC rate limit (0031): not a credit limit — refuse as
+  // unavailable before charging rather than claim credits ran out.
+  if (row.rate_limited === true) {
+    return { result: "unavailable", reservationId: null, charged: 0 };
+  }
+  if (!row.allowed) return { result: "limited", reservationId: null, charged: 0 };
   return {
     result: "allowed",
     reservationId: typeof row.reservation_id === "string" ? row.reservation_id : null,
     charged: units,
-    staged: false,
   };
 }
 
@@ -115,9 +73,9 @@ export async function consumeAiRequestUnits(
  * consumeAiRequestUnits. The database caps the refund at what that
  * reservation charged and has not yet refunded, so this can never
  * mint credit. Returns how many units were actually refunded; 0 for
- * a missing reservation (including the pre-0021 fallback path) or
- * any error -- a failed refund overcharges the student by at most
- * the units at stake, it never blocks delivering finished work.
+ * a missing reservation or any error — a failed refund means the
+ * charge stands, and callers must settle idempotency accordingly
+ * (never release the key).
  */
 export async function refundAiRequestUnits(
   supabase: SupabaseClient,
@@ -132,9 +90,7 @@ export async function refundAiRequestUnits(
     p_reservation_id: reservationId,
   });
   if (error) {
-    if (!isMissingFunction(error)) {
-      console.error("AI credit refund failed", { feature, code: error.code });
-    }
+    console.error("AI credit refund failed", { feature, code: error.code });
     return 0;
   }
   const refunded = Number(data);

@@ -16,6 +16,7 @@ import {
   type AgentProposal, type AgentRunResult,
 } from "@/lib/agent";
 import { buildAgentSnapshot } from "@/lib/agent-snapshot";
+import { LogicalOperationKeys, operationSignature } from "@/lib/idempotency-client";
 import { AgentApprovalCard } from "@/components/agent-approval-card";
 import {
   approvalIdempotencyKey, proposalAuditDetail, verifyApproval,
@@ -74,6 +75,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   const courseRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const learnedRef = useRef<HTMLDivElement>(null);
+  const operationKeys = useRef(new LogicalOperationKeys());
 
   useEffect(() => {
     const sync = () => setWorkspace(readWorkspace());
@@ -130,10 +132,13 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
     if (!ownerId) { setError("Sign in again to ask Eddy."); return; }
     if (!runGoal.trim() || running) return;
     setRunning(true); setError(""); setResult(null); setDecided({}); setFeedbackGiven("");
+    // Logical operation = goal + budget; a lost-response retry
+    // reuses the key (snapshot drift then 409s honestly, no charge).
+    const operation = operationSignature(["agent", runGoal.trim(), budget]);
     try {
       const ws = readWorkspace();
       const response = await fetch("/api/agent", {
-        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": operationKeys.current.keyFor(operation) },
         body: JSON.stringify({
           goal: runGoal.trim(),
           budgetAssistantCredits: budget,
@@ -142,6 +147,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           memory: ws.agentMemory?.consent ? ws.agentMemory : undefined,
         }),
       });
+      operationKeys.current.responseReceived(operation);
       const body = await response.json().catch(() => ({}));
       if (body.agentDisabled) setAgentDisabled(true);
       if (!response.ok) throw new Error(body.error || "Eddy couldn't run.");

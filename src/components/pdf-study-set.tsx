@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, CloudOff, FileText, Layers3, LoaderCircle, Sparkles, Trash2, X } from "lucide-react";
 import { OFFLINE_DISABLED_REASON } from "@/lib/offline";
+import { LogicalOperationKeys, operationSignature } from "@/lib/idempotency-client";
 import { useOnline } from "@/components/offline-provider";
 import type { LocalDeck, LocalQuiz, LocalTextbook, QuizFormat } from "@/lib/local-workspace";
 import type { TextbookChapter } from "@/lib/textbook";
@@ -81,6 +82,7 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previe
   const [batchDone, setBatchDone] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const cancelBatch = useRef(false);
+  const operationKeys = useRef(new LogicalOperationKeys());
   const online = useOnline();
   const { state: creditsState, refresh: refreshCredits } = useAiCredits("textbook_pdf");
   // Real remaining credits when known; the full hourly allowance only as a
@@ -263,7 +265,9 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previe
     const createdAt = new Date().toISOString();
     if (batchOutput === "textbook") {
       const md = await markdownForGeneration(storedPath);
-      const response = await fetch("/api/textbook", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ storagePath: storedPath, programme: programme ?? undefined, ...md }) });
+      const operation = operationSignature(["textbook", item.id, storedPath, programme ?? null]);
+      const response = await fetch("/api/textbook", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": operationKeys.current.keyFor(operation) }, body: JSON.stringify({ storagePath: storedPath, programme: programme ?? undefined, ...md }) });
+      operationKeys.current.responseReceived(operation);
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "The textbook chapter couldn’t be created.");
       const generatedChapter = result as GeneratedTextbook;
@@ -273,7 +277,9 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previe
       return "textbook";
     }
     const md = await markdownForGeneration(storedPath);
-    const response = await fetch("/api/study-set", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ storagePath: storedPath, quizFormat, programme: programme ?? undefined, ...md }) });
+    const operation = operationSignature(["study-set", item.id, storedPath, quizFormat, programme ?? null]);
+    const response = await fetch("/api/study-set", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": operationKeys.current.keyFor(operation) }, body: JSON.stringify({ storagePath: storedPath, quizFormat, programme: programme ?? undefined, ...md }) });
+    operationKeys.current.responseReceived(operation);
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
     const set = result as GeneratedSet;
@@ -325,22 +331,26 @@ export function PdfStudySet({ courses, onSave, onSaveTextbook, fixedMode, previe
       }
       if (mode === "textbook") {
         const md = await markdownForGeneration(stored.path);
+        const operation = operationSignature(["textbook", stored.path, programme ?? null]);
         const response = await fetch("/api/textbook", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+          headers: { "Content-Type": "application/json", "Idempotency-Key": operationKeys.current.keyFor(operation) },
           body: JSON.stringify({ storagePath: stored.path, programme: programme ?? undefined, ...md }),
         });
+        operationKeys.current.responseReceived(operation);
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "The textbook chapter couldn’t be created.");
         setGeneratedTextbook(result as GeneratedTextbook);
         return;
       }
       const md = await markdownForGeneration(stored.path);
+      const operation = operationSignature(["study-set", stored.path, quizFormat, programme ?? null]);
       const response = await fetch("/api/study-set", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": operationKeys.current.keyFor(operation) },
         body: JSON.stringify({ storagePath: stored.path, quizFormat, programme: programme ?? undefined, ...md }),
       });
+      operationKeys.current.responseReceived(operation);
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The study set couldn’t be created.");
       setGenerated(result as GeneratedSet);
