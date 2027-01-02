@@ -47,3 +47,8 @@ test("falls back to delimited lines", () => {
 test("returns nothing for unrelated text", () => {
   assert.deepEqual(parseTranscriptText("hello world, no grades here", "Current term"), []);
 });
+
+test("Stage A: transcript rows/lines bounded", () => {
+  const many = Array.from({ length: 5000 }, (_, i) => `Fall, C${i}, Course ${i}, 3, A, 4.0`).join("\n");
+  assert.ok(parseTranscriptText(many, "T").length <= 200);
+});

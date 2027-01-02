@@ -3,7 +3,7 @@ import { AGENT_DISABLED_BODY, EDDY_APPROVAL_HEADER, eddyApprovalRevoked } from "
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
-import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
+import { consumeAiRequestUnits, peekAiCredits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { logServerEvent, reportServerError } from "@/lib/observability";
 import { MAX_DOCUMENT_MARKDOWN_CHARS } from "@/lib/document-markdown";
@@ -11,7 +11,7 @@ import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits"
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, ExtractionBusyError, abortableSleep,
   bodyTooLargeBody, createRouteDeadline, deadlineFailureBody,
-  documentExtractionGate, extractionBusyBody,
+  documentExtractionGate, documentGenerationGate, extractionBusyBody,
   readJsonBody, type RouteDeadline,
 } from "@/lib/api-reliability";
 import {
@@ -87,7 +87,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
 
-  const read = await readJsonBody(request, API_BODY_CAPS.textbook);
+  const read = await readJsonBody(request, API_BODY_CAPS.textbook, deadline.signal);
   if (!read.ok) {
     if (read.kind === "too_large") {
       return NextResponse.json(bodyTooLargeBody("That request is too large.", read.maxBytes), { status: 413 });
@@ -110,10 +110,31 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "The study assistant is not configured yet." }, { status: 503 });
 
+  // Stage A: claim + credit peek BEFORE download/extraction, so
+  // duplicates and exhausted accounts burn no document work.
+  const claim = await claimDurableIdempotency(
+    supabase, "textbook", authData.user.id, request.headers.get("idempotency-key"));
+  const idempotencyBlock = idempotencyRefusal(claim);
+  if (idempotencyBlock) {
+    return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
+  }
+  const settleClaim = async (
+    delivered: boolean, status?: number, code?: string,
+  ) => {
+    if (claim.state === "claimed" || claim.state === "no_key") {
+      await claim.settle(delivered, { status, code });
+    }
+  };
+  const peek = await peekAiCredits(supabase, "textbook_pdf");
+  if (peek && peek.remaining < TEXTBOOK_CREDIT_COST) {
+    await settleClaim(false);
+    return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 });
+  }
   let releaseGate: () => void;
   try {
-    releaseGate = await documentExtractionGate().acquire(authData.user.id, deadline.signal);
+    releaseGate = await documentExtractionGate().acquire(authData.user.id, deadline.signal, { throttle: true });
   } catch (error) {
+    await settleClaim(false);
     if (error instanceof ExtractionBusyError) {
       return NextResponse.json(extractionBusyBody(error), {
         status: error.status,
@@ -130,10 +151,10 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   const { data: file, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
   if (downloadError || !file) {
     void reportServerError("textbook.download_failed", downloadError, { route: "/api/textbook" });
-    return NextResponse.json({ error: "Couldn’t read that saved document. Check that it still exists, then try again." }, { status: 404 });
+    await settleClaim(false); return NextResponse.json({ error: "Couldn’t read that saved document. Check that it still exists, then try again." }, { status: 404 });
   }
   const sizeError = documentSizeError(file.size, stored.kind);
-  if (sizeError) return NextResponse.json({ error: sizeError }, { status: 413 });
+  if (sizeError) { await settleClaim(false); return NextResponse.json({ error: sizeError }, { status: 413 }); }
   fileBuffer = await file.arrayBuffer();
   const fileBytes = new Uint8Array(fileBuffer);
   pdfPlan = stored.kind === "pdf" ? resolveTextbookPlan(fileBytes) : null;
@@ -145,27 +166,15 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     pdfUnits: pdfPlan?.pages,
     pdfUnitsEstimated: pdfPlan?.pagesEstimated,
   });
-  if (!source.ok) return NextResponse.json({ error: source.error }, { status: source.status });
+  if (!source.ok) { await settleClaim(false); return NextResponse.json({ error: source.error }, { status: source.status }); }
   } finally {
     releaseGate();
   }
+  if (source.markdown) fileBuffer = new ArrayBuffer(0);
   const plan = stored.kind === "pdf" && pdfPlan ? pdfPlan : textbookPlanForPages(source.units, source.unitsEstimated);
 
   // Atomic charge, only after the document is known valid and (for
   // Office files) its markdown passed the quality gate.
-  const claim = await claimDurableIdempotency(
-    supabase, "textbook", authData.user.id, request.headers.get("idempotency-key"));
-  const idempotencyBlock = idempotencyRefusal(claim);
-  if (idempotencyBlock) {
-    return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
-  }
-  const settleClaim = async (
-    delivered: boolean, status?: number, code?: string,
-  ) => {
-    if (claim.state === "claimed" || claim.state === "no_key") {
-      await claim.settle(delivered, { status, code });
-    }
-  };
   if (deadline.signal.aborted) {
     await settleClaim(false);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
@@ -377,9 +386,20 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
 
 export async function POST(request: NextRequest) {
   const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.textbook);
+  let release: (() => void) | undefined;
   try {
+    const gateClient = await createClient(request);
+    const gateUser = gateClient ? (await gateClient.auth.getUser()).data.user : null;
+    if (gateUser) release = await documentGenerationGate().acquire(gateUser.id, deadline.signal, { throttle: true });
     return await handlePost(request, deadline);
+  } catch (error) {
+    if (error instanceof ExtractionBusyError) {
+      return NextResponse.json(extractionBusyBody(error), { status: error.status, headers: { "Retry-After": String(error.retryAfterSeconds) } });
+    }
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
   } finally {
+    release?.();
     deadline.dispose();
   }
 }

@@ -45,7 +45,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (requestBearerNeedsMfa(request, authData.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
-  const read = await readJsonBody(request, API_BODY_CAPS.documentMarkdown);
+  const read = await readJsonBody(request, API_BODY_CAPS.documentMarkdown, deadline.signal);
   if (!read.ok) {
     if (read.kind === "too_large") {
       return NextResponse.json(bodyTooLargeBody("That request is too large.", read.maxBytes), { status: 413 });

@@ -17,8 +17,12 @@ export type ParsedTranscriptRow = {
  * table may arrive as one pasted paragraph. Grade points are derived
  * as weighted points / credits, never the weighted column itself.
  */
+export const MAX_TRANSCRIPT_ROWS = 200;
+export const MAX_TRANSCRIPT_LINES = 5_000;
+export const MAX_TRANSCRIPT_TEXT_CHARS = 1_000_000;
+
 export function parseTranscriptTable(raw: string): ParsedTranscriptRow[] {
-  const text = raw.replace(/\s+/g, " ").trim();
+  const text = raw.slice(0, MAX_TRANSCRIPT_TEXT_CHARS).replace(/\s+/g, " ").trim();
   if (!text) return [];
 
   const rowPattern =
@@ -37,6 +41,7 @@ export function parseTranscriptTable(raw: string): ParsedTranscriptRow[] {
     if (!(points >= 0 && points <= 4.3)) continue;
     const course = title.replace(/\s+/g, " ").trim();
     if (course.length < 2 || course.length > 160) continue;
+    if (rows.length >= MAX_TRANSCRIPT_ROWS) break;
     rows.push({
       term: `Level ${level} Sem ${semester}`,
       code: code.toUpperCase(),
@@ -56,15 +61,17 @@ export function parseTranscriptTable(raw: string): ParsedTranscriptRow[] {
  *   Course, Credits, Grade, Points
  */
 export function parseDelimitedTranscript(raw: string, defaultTerm: string): ParsedTranscriptRow[] {
-  const lines = raw
-    .split(/\r?\n/)
+  const lines = raw.slice(0, MAX_TRANSCRIPT_TEXT_CHARS)
+    .split(/\r?\n/, MAX_TRANSCRIPT_LINES)
     .map((line) => line.trim())
     .filter(Boolean);
 
   const rows: ParsedTranscriptRow[] = [];
   for (const line of lines) {
     if (/^(term|semester|course|code)\b/i.test(line) && /,|\t/.test(line)) continue;
-    const parts = line.split(/[\t,|]/).map((part) => part.trim());
+    if (rows.length >= MAX_TRANSCRIPT_ROWS) break;
+    if (line.length > 2_000) continue;
+    const parts = line.split(/[\t,|]/, 12).map((part) => part.trim().slice(0, 500));
     if (parts.length >= 6) {
       const credits = Number(parts[3]);
       const points = Number(parts[5]);
@@ -103,5 +110,5 @@ export function parseTranscriptText(raw: string, defaultTerm: string): ParsedTra
   const delimited = parseDelimitedTranscript(raw, defaultTerm);
   if (!tableRows.length) return delimited;
   const seen = new Set(tableRows.map((r) => `${r.term}|${r.code}|${r.course.toLowerCase()}`));
-  return [...tableRows, ...delimited.filter((r) => !seen.has(`${r.term}|${r.code}|${r.course.toLowerCase()}`))];
+  return [...tableRows, ...delimited.filter((r) => !seen.has(`${r.term}|${r.code}|${r.course.toLowerCase()}`))].slice(0, MAX_TRANSCRIPT_ROWS);
 }

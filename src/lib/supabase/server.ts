@@ -21,6 +21,13 @@ import { parseAuthorizationHeader } from "../api-auth";
  * Routes must still call `auth.getUser()` to validate the credential; this
  * factory only selects which credential the client presents.
  */
+/** Every Supabase call gets a hard 60s ceiling (storage downloads incl.). */
+function timedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const timeout = AbortSignal.timeout(60_000);
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetch(input, { ...init, signal });
+}
+
 export async function createClient(request?: { headers: Headers }) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -31,7 +38,7 @@ export async function createClient(request?: { headers: Headers }) {
     const parsed = parseAuthorizationHeader(authorization);
     const token = parsed.kind === "bearer" ? parsed.token : "invalid";
     return createSupabaseClient(url, key, {
-      global: { headers: { Authorization: `Bearer ${token}` } },
+      global: { headers: { Authorization: `Bearer ${token}` }, fetch: timedFetch },
       auth: {
         persistSession: false,
         autoRefreshToken: false,
@@ -42,6 +49,7 @@ export async function createClient(request?: { headers: Headers }) {
 
   const cookieStore = await cookies();
   return createServerClient(url, key, {
+    global: { fetch: timedFetch },
     cookies: {
       getAll: () => cookieStore.getAll(),
       setAll: (values) => {

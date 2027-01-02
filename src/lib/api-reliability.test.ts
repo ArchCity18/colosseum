@@ -283,3 +283,28 @@ test("every API route reads bodies through the bounded reader (source pin)", () 
   assert.ok(API_BODY_CAPS.assistantPhoto >= 3_500_000);
   assert.ok(API_BODY_CAPS.academicExtract >= 15 * 1024 * 1024);
 });
+
+test("Stage A: slow body hits idle deadline and is cancelled", async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull() { /* never delivers */ },
+    cancel() { cancelled = true; },
+  });
+  const result = await readBodyBytes({ headers: new Headers(), body }, 1024, 20);
+  assert.equal(result.ok, false);
+  assert.equal(cancelled, true);
+});
+
+test("Stage A: claim/peek precede download; generation gate held in POST", () => {
+  for (const route of ["study-set", "textbook"]) {
+    const text = readFileSync(new URL(`../app/api/${route}/route.ts`, import.meta.url), "utf8");
+    assert.ok(text.indexOf("claimDurableIdempotency") < text.indexOf(".download(storagePath)"), route);
+    assert.ok(text.indexOf("peekAiCredits") < text.indexOf(".download(storagePath)"), route);
+    assert.match(text, /documentGenerationGate\(\)\.acquire\(gateUser\.id/);
+    assert.match(text, /if \(source\.markdown\) fileBuffer = new ArrayBuffer\(0\)/);
+  }
+  for (const route of ["assistant", "agent", "assistant/photo"]) {
+    const text = readFileSync(new URL(`../app/api/${route}/route.ts`, import.meta.url), "utf8");
+    assert.match(text, /providerGate\(\)\.acquire\("provider"/, route);
+  }
+});
