@@ -20,7 +20,7 @@ function slug(text: string) {
  */
 export function TextbookReader({ chapter, course, sourcePages }: { chapter: TextbookChapter; course?: string; sourcePages?: number }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const checkpoints = textbookCheckpoints(chapter);
   const words = chapterWordCount(chapter);
@@ -38,10 +38,11 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
   async function copyMarkdown() {
     try {
       await navigator.clipboard.writeText(chapterToMarkdown(chapter, course));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setCopyState("copied");
+      setTimeout(() => setCopyState("idle"), 2500);
     } catch {
-      setCopied(false);
+      // Never fail silently: name the fallback that always works.
+      setCopyState("failed");
     }
   }
 
@@ -57,7 +58,8 @@ export function TextbookReader({ chapter, course, sourcePages }: { chapter: Text
         <div className="textbook-actions">
           <button type="button" className="button button-secondary" onClick={() => window.print()}><Printer size={14} /> Print / save PDF</button>
           <button type="button" className="button button-secondary" onClick={downloadMarkdown}><Download size={14} /> Download .md</button>
-          <button type="button" className="button button-secondary" onClick={() => void copyMarkdown()}>{copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy markdown"}</button>
+          <button type="button" className="button button-secondary" onClick={() => void copyMarkdown()}>{copyState === "copied" ? <Check size={14} /> : <Copy size={14} />} {copyState === "copied" ? "Copied" : "Copy markdown"}</button>
+          <span className="textbook-copy-status" role="status" aria-live="polite">{copyState === "copied" ? "Chapter markdown copied." : copyState === "failed" ? "Copy was blocked by this browser — use Download .md instead." : ""}</span>
         </div>
       </header>
 

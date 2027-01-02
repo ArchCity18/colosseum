@@ -12,7 +12,7 @@
  * pages (dashboard, admin) are never cached.
  */
 
-export const OFFLINE_CACHE_VERSION = "v4";
+export const OFFLINE_CACHE_VERSION = "v5";
 export const SHELL_CACHE = `colosseum-shell-${OFFLINE_CACHE_VERSION}`;
 export const STATIC_CACHE = `colosseum-static-${OFFLINE_CACHE_VERSION}`;
 

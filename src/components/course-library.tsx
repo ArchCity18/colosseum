@@ -19,6 +19,8 @@ import { createClient } from "@/lib/supabase/client";
 import { SavedTextbookReader } from "@/components/textbook-reader";
 import { useFocusTrap } from "@/components/use-focus-trap";
 import { countLabel } from "@/lib/plural";
+import { filterStudyItems } from "@/lib/study-search";
+import { SectionLoading, StudySearch } from "@/components/study-search";
 import { DocumentMarkdownPanel } from "@/components/document-markdown-panel";
 import { documentMarkdownFor, upsertDocumentMarkdown, type DocumentMarkdown } from "@/lib/document-markdown";
 import { DOCUMENT_KIND_SHORT, documentKindFromName, isSupportedDocumentName } from "@/lib/document-types";
@@ -44,6 +46,8 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(previewSelected ?? null);
   const [query, setQuery] = useState("");
+  const [shelfQuery, setShelfQuery] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [viewing, setViewing] = useState<(StoredDocument & { displayName: string; course: string }) | null>(null);
   const [activeTextbook, setActiveTextbook] = useState<string | null>(null);
   const textbookDialogRef = useFocusTrap<HTMLElement>(Boolean(activeTextbook), () => setActiveTextbook(null));
@@ -123,7 +127,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
     }
     void load();
     return () => { active = false; };
-  }, [previewDocuments, online]);
+  }, [previewDocuments, online, loadAttempt]);
 
   const shelves = useMemo(() => buildCourseShelves(data, documents), [data, documents]);
   const shelf = selected ? shelves.find((item) => item.name.toLowerCase() === selected.toLowerCase()) : undefined;
@@ -220,13 +224,16 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
     onNotice(`Deleted “${doc.displayName}”.`);
   }
 
+  const visibleShelves = filterStudyItems(shelves, shelfQuery, (item) => [item.name, item.code, item.description]);
+
   if (!shelf) {
     return <div className="course-library">
       <div className="privacy-callout"><FolderOpen size={16}/><span>Every document you put into Colosseum lives here, organised by course. Documents are <strong>private to your account</strong> — reading links are temporary signed links, never public.</span></div>
       {!online && <p className="offline-note"><CloudOff size={15}/><span>You&rsquo;re offline — shelves are built from this device. Documents with an <strong>Available offline</strong> badge read now; the rest need a connection.</span></p>}
-      {loading && <p className="form-footnote"><LoaderCircle size={14} className="pdf-spinner"/> Loading your documents…</p>}
-      {error && <p className="assistant-error" role="alert">{error}</p>}
-      {shelves.length ? <div className="workspace-grid">{shelves.map((item) => {
+      {loading && <SectionLoading label="Loading your documents…" />}
+      {error && !loading && <div className="assistant-error study-error" role="alert"><span>{error}</span><button type="button" className="button button-secondary" onClick={() => { setError(""); setLoading(true); setLoadAttempt((attempt) => attempt + 1); }}><RefreshCw size={14}/> Try again</button></div>}
+      {shelves.length > 0 && <StudySearch label="Search courses" placeholder="Search courses by name or code…" value={shelfQuery} onChange={setShelfQuery} resultCount={visibleShelves.length} totalCount={shelves.length} noun="course" />}
+      {shelves.length ? (visibleShelves.length ? <div className="workspace-grid">{visibleShelves.map((item) => {
         const course = data.courses.find((c) => c.name.toLowerCase() === item.name.toLowerCase());
         return <article className="item-card course-card" key={item.name}>
           <div className="item-card-top"><BookOpen size={18}/>{course && <button className="delete-button" aria-label={`Delete course ${item.name}`} onClick={() => onDeleteCourse(course.id)}><Trash2 size={14}/></button>}</div>
@@ -243,7 +250,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
             <span className="course-open-link">Open course <ArrowRight size={14}/></span>
           </button>
         </article>;
-      })}</div> : !loading && <div className="section-empty"><div className="empty-state-icon"><BookOpen size={18}/></div><h2>Add a course to get organized.</h2><p>Create a course, then upload its documents (PDF, PPTX or XLSX) from Textbook or Flashcards — they’ll appear here under the course, ready to read in Colosseum.</p><button type="button" className="button button-primary" onClick={onCreateCourse}>Create a course</button></div>}
+      })}</div> : <div className="section-empty"><div className="empty-state-icon"><Search size={18}/></div><h2>No courses match that search.</h2><p>Try a shorter course name or code, or clear the search to see every course again.</p><button type="button" className="button button-secondary" onClick={() => setShelfQuery("")}>Clear search</button></div>) : !loading && !error && <div className="section-empty"><div className="empty-state-icon"><BookOpen size={18}/></div><h2>Add a course to get organized.</h2><p>Create a course, then upload its documents (PDF, PPTX or XLSX) from Textbook or Flashcards — they’ll appear here under the course, ready to read in Colosseum.</p><button type="button" className="button button-primary" onClick={onCreateCourse}>Create a course</button></div>}
     </div>;
   }
 
@@ -260,9 +267,10 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
         </> : <span className="offline-note"><CloudOff size={15}/><span>Uploads and generation need a connection — reading what&rsquo;s on this device still works.</span></span>}
       </div>
     </div>
-    <label className="course-search"><Search size={15}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search in ${shelf.name}…`} aria-label={`Search in ${shelf.name}`}/></label>
+    <StudySearch label={`Search in ${shelf.name}`} placeholder={`Search in ${shelf.name}…`} value={query} onChange={setQuery} resultCount={visible.total} totalCount={shelf.total} noun="item" />
+    {query.trim() && visible.total === 0 && <div className="section-empty"><div className="empty-state-icon"><Search size={18}/></div><h2>Nothing in {shelf.name} matches that search.</h2><p>Try a shorter document, chapter, deck or quiz title, or clear the search to see everything in this course again.</p><button type="button" className="button button-secondary" onClick={() => setQuery("")}>Clear search</button></div>}
 
-    <section className="course-shelf-group" aria-label="Documents">
+    {!(query.trim() && visible.total === 0) && <section className="course-shelf-group" aria-label="Documents">
       <h3><FileText size={16}/> Documents</h3>
       {visible.documents.length ? <div className="item-list">{visible.documents.map((doc) => {
         const offlineCopy = offlineByPath.get(doc.path);
@@ -272,6 +280,7 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
         <div className="list-main"><strong>{doc.displayName}</strong><span><span className="offline-badge">{DOCUMENT_KIND_SHORT[documentKindFromName(doc.displayName) ?? "pdf"]}</span> {formatBytes(doc.size)}{doc.createdAt ? ` · ${formatDate(doc.createdAt)}` : ""} · private to your account{offlineCopy ? <> · <span className="offline-badge"><Check size={11}/>{offlineCopy.pinned ? "Available offline" : "On this device"}</span></> : null}{!online && !readableOffline ? " · needs a connection to read" : ""}{documentMarkdownFor(data.documentMeta, doc.path) ? <> · <span className="offline-badge"><FileText size={11}/>Markdown ready</span></> : null}</span></div>
         <div className="course-document-actions">
           <button type="button" className="button button-primary" disabled={!online && !readableOffline} title={!online && !readableOffline ? OFFLINE_DISABLED_REASON : undefined} onClick={() => (documentKindFromName(doc.displayName) ?? "pdf") === "pdf" ? setViewing({ ...doc, course: shelf.name }) : setMarkdownDoc(doc)}>{(documentKindFromName(doc.displayName) ?? "pdf") === "pdf" ? "Read" : "Read markdown"}</button>
+          <details className="course-doc-more"><summary>Markdown, offline &amp; more</summary><div className="course-doc-more-actions">
           <button type="button" className="button button-secondary" onClick={() => setMarkdownDoc(doc)} title="View, edit or create the canonical markdown generation reads"><FileText size={13}/> Markdown</button>
           {(documentKindFromName(doc.displayName) ?? "pdf") !== "pdf" && <button type="button" className="button button-secondary" onClick={() => void downloadOriginal(doc)} title="Download the original file unchanged"><Download size={13}/> Original</button>}
           <span className="offline-doc-actions">
@@ -288,10 +297,11 @@ export function CourseLibrary({ data, onCreateCourse, onDeleteCourse, onNotice, 
           </label>
           <button type="button" className="icon-button" aria-label={`Rename ${doc.displayName}`} onClick={() => rename(doc.path, doc.displayName)}><Pencil size={14}/></button>
           <button type="button" className="delete-button" aria-label={`Delete ${doc.displayName}`} disabled={!online} title={!online ? OFFLINE_DISABLED_REASON : undefined} onClick={() => void removeDocument(doc)}><Trash2 size={14}/></button>
+          </div></details>
         </div>
       </div>;})}
-      </div> : <p className="course-empty-note">{query ? "No documents match your search." : "No documents yet — upload a PDF, PowerPoint or Excel file and it will appear here. PDFs read in Colosseum; PPTX/XLSX read as markdown with the original downloadable."}</p>}
-    </section>
+      </div> : <p className="course-empty-note">{query ? "No documents match your search — chapters, decks or quizzes below may still match." : "No documents yet — upload a PDF, PowerPoint or Excel file and it will appear here. PDFs read in Colosseum; PPTX/XLSX read as markdown with the original downloadable."}</p>}
+    </section>}
 
     {visible.textbooks.length > 0 && <section className="course-shelf-group" aria-label="Textbook chapters">
       <h3><BookOpenText size={16}/> Textbook chapters</h3>

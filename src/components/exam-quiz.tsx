@@ -101,7 +101,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
   });
   const wordCount = essayText.trim() ? essayText.trim().split(/\s+/).length : 0;
 
-  if (quiz.questions.length === 0) return <div className="item-card quiz-run exam-paper"><button className="back-link" onClick={onExit}>← Back to your quizzes</button><p className="quiz-prompt">This quiz has no questions yet. Generate a study set or add questions first.</p></div>;
+  if (quiz.questions.length === 0) return <div className="item-card quiz-run exam-paper"><button className="back-link" onClick={onExit}>← Back to your quizzes</button><h2>{quiz.title}</h2><p className="quiz-prompt">This quiz has no questions yet, so there is nothing to sit.</p><p className="exam-instructions">Generate a study set from a document, or create a practice quiz with your own questions, then come back to this paper.</p><div className="quiz-run-actions"><button className="button button-primary" onClick={onExit}>Back to quizzes</button></div></div>;
   return (
     <div className="item-card quiz-run exam-paper">
       <button className="back-link" onClick={onExit}>← Back to your quizzes</button>
@@ -125,12 +125,14 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
             You scored {Number.isInteger(earned) ? earned : earned.toFixed(1)} of {totalMarks} marks
             ({totalMarks ? Math.round((earned / totalMarks) * 100) : 0}%).
           </p>
-          <div className={`quiz-feedback ${earned === totalMarks ? "correct" : "incorrect"}`}>
+          <div className={`quiz-feedback ${earned === totalMarks ? "correct" : "review"}`} role="status">
             {earned === totalMarks
               ? "Full marks. Examination ready."
-              : "Review the questions where you dropped marks, then sit the paper again."}
+              : "That is a real attempt on the record. Review the questions where marks were dropped below, then sit the paper again when you are ready."}
           </div>
           <CalibrationSummary entries={calibrationEntries} />
+          <details className="exam-review-details">
+            <summary>Review each question ({quiz.questions.length})</summary>
           <div className="exam-review">
             {quiz.questions.map((question, position) => (
               <article key={position}>
@@ -152,6 +154,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
               </article>
             ))}
           </div>
+          </details>
           <div className="quiz-run-actions">
             <button className="button button-primary" onClick={restart}>Sit the paper again</button>
             <button className="button button-secondary" onClick={onExit}>Back to quizzes</button>
@@ -160,7 +163,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
       ) : item ? (
         <>
           <p className="quiz-progress">
-            Question {index + 1} of {quiz.questions.length}
+            <span>Question {index + 1} of {quiz.questions.length} · {quiz.questions.length - index - 1 === 0 ? "last question" : `${quiz.questions.length - index - 1} to go after this`}</span>
             <span className="exam-question-marks">[{item.marks ?? 1} marks]</span>
           </p>
           <div className="quiz-prompt"><RichText text={item.prompt} /></div>
@@ -177,7 +180,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
                     onChange={(event) => setEssayText(event.target.value)}
                     placeholder="Write as you would in the examination hall…"
                   />
-                  <small>{wordCount} words</small>
+                  <small aria-live="polite">{wordCount} words{wordCount < 10 ? ` · ${10 - wordCount} more to submit` : ""}</small>
                 </label>
                 <button
                   className="button button-primary"
@@ -239,6 +242,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
             )
           ) : (
             <>
+              <div role="radiogroup" aria-label="Answer choices">
               {item.options.map((option, optionIndex) => (
                 <label
                   className={`quiz-option ${choice === optionIndex ? "chosen" : ""} ${
@@ -257,6 +261,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
                   <RichText text={option} className="quiz-option-text" />
                 </label>
               ))}
+              </div>
               {!checked ? (
                 <button
                   className="button button-primary"
@@ -275,7 +280,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
                 </button>
               ) : (
                 <>
-                  <div className={`quiz-feedback ${choice === item.answer ? "correct" : "incorrect"}`}>
+                  <div className={`quiz-feedback ${choice === item.answer ? "correct" : "review"}`} role="status" aria-live="polite">
                     {choice === item.answer
                       ? `Correct — ${item.marks ?? 1} mark${(item.marks ?? 1) === 1 ? "" : "s"} earned.`
                       : <>Not quite. The correct answer is {String.fromCharCode(65 + item.answer)} · <RichText text={item.options[item.answer] ?? ""} /></>}

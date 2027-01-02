@@ -18,7 +18,7 @@
 
 /* ---------- Shared section chrome (all study pages + dashboard) ---------- */
 .section-page { max-width: 1080px; }
-.back-link { min-height: 32px; font-weight: 600; }
+.back-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; }
 .section-heading { gap: 12px; }
 .section-icon {
   width: 44px; height: 44px; border-radius: 14px;
@@ -40,7 +40,7 @@
 /* Buttons: one language. Primary is the single next step. */
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-  min-height: 42px; padding: 0 18px; font-size: 14px; font-weight: 620;
+  min-height: 44px; padding: 0 18px; font-size: 14px; font-weight: 620;
   line-height: 1.25; text-decoration: none; white-space: normal;
 }
 .button-primary { background: var(--green); border: 1px solid var(--green); color: var(--on-accent); }
@@ -49,13 +49,13 @@
 .button-secondary:hover:not(:disabled) { background: var(--green-soft); border-color: var(--green-border); color: var(--ink); }
 .subtle-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 42px; padding: 0 14px; border: 1px solid transparent; background: transparent;
+  min-height: 44px; padding: 0 14px; border: 1px solid transparent; background: transparent;
   color: var(--ink-secondary); font-weight: 620; cursor: pointer;
 }
 .subtle-button:hover:not(:disabled) { background: var(--surface-subtle); color: var(--ink); }
 .delete-button, .icon-button {
   display: inline-grid; place-items: center; flex: none;
-  width: 38px; height: 38px; min-width: 38px; min-height: 38px;
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px;
   border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent;
   color: var(--muted); cursor: pointer;
 }
@@ -128,7 +128,7 @@
 }
 .notice > span { flex: 1; min-width: 0; }
 .notice button {
-  display: inline-grid; place-items: center; flex: none; width: 38px; height: 38px;
+  display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px;
   border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--ink-secondary); cursor: pointer;
 }
 .assistant-error, .assistant-notice {
@@ -371,7 +371,7 @@
 }
 .textbook-meta { margin: 0; font-size: 13.5px; line-height: 1.65; color: var(--muted); }
 .textbook-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 22px; }
-.textbook-actions .button { min-height: 42px; padding: 0 15px; font-size: 13.5px; }
+.textbook-actions .button { min-height: 44px; padding: 0 15px; font-size: 13.5px; }
 .textbook-toc {
   margin-bottom: 30px; padding: 16px 18px; border: 1px solid var(--line);
   border-radius: var(--radius-lg); background: color-mix(in srgb, var(--surface-subtle) 66%, var(--panel));
@@ -478,7 +478,7 @@
 .confidence-picker > span { font-weight: 650; }
 .confidence-picker > div { display: flex; flex-wrap: wrap; gap: 7px; margin-left: auto; }
 .confidence-picker button {
-  min-height: 42px; padding: 0 16px; border-radius: var(--radius-pill);
+  min-height: 44px; padding: 0 16px; border-radius: var(--radius-pill);
   border: 1.5px solid var(--line-strong); background: var(--panel);
   color: var(--ink); font-size: 13.5px; font-weight: 650; cursor: pointer;
 }
@@ -711,9 +711,9 @@
 .course-document-row { flex-wrap: wrap; }
 .course-document-row .list-main { flex: 1 1 230px; }
 .course-document-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: 2 1 430px; }
-.course-document-actions .button { min-height: 42px; padding-inline: 15px; font-size: 13.5px; }
+.course-document-actions .button { min-height: 44px; padding-inline: 15px; font-size: 13.5px; }
 .course-assign select {
-  min-height: 42px; max-width: 168px; padding: 0 12px;
+  min-height: 44px; max-width: 168px; padding: 0 12px;
   border: 1px solid var(--line-strong); border-radius: var(--radius-pill);
   background: var(--panel); color: var(--ink); font-size: 13.5px; font-weight: 600;
 }
@@ -730,7 +730,7 @@
 .pdf-viewer-title strong { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pdf-viewer-title small { font-size: 12.5px; color: var(--muted); white-space: normal; line-height: 1.45; }
 .pdf-viewer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pdf-viewer-actions .button { min-height: 42px; padding-inline: 14px; font-size: 13.5px; }
+.pdf-viewer-actions .button { min-height: 44px; padding-inline: 14px; font-size: 13.5px; }
 .pdf-viewer-frame { flex: 1; width: 100%; border: 0; background: var(--panel); }
 .pdf-viewer-loading, .pdf-viewer-error {
   display: grid; justify-items: center; gap: 14px; padding: 44px 22px; text-align: center;
@@ -745,7 +745,7 @@
 .stat-label { font-size: 11.5px; font-weight: 720; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 .learning-tile { border-radius: var(--radius-xl); padding: 18px; }
 .panel { border-radius: var(--radius-xl); }
-.quick-action-chip { min-height: 42px; border-radius: var(--radius-pill); font-weight: 620; }
+.quick-action-chip { min-height: 44px; border-radius: var(--radius-pill); font-weight: 620; }
 .starter-library { border-radius: var(--radius-xl); padding: 18px; }
 .starter-library-card { border-radius: 14px; padding: 14px; }
 .starter-library-card:hover { border-color: var(--green-border); background: var(--green-soft); }
@@ -951,7 +951,7 @@
 .council-empty { font-size: 13.5px; line-height: 1.6; color: var(--muted); }
 .council-member-tabs { display: flex; flex-wrap: wrap; gap: 7px; }
 .council-member-tabs button {
-  min-height: 42px; padding: 0 15px; border-radius: var(--radius-pill); cursor: pointer;
+  min-height: 44px; padding: 0 15px; border-radius: var(--radius-pill); cursor: pointer;
   border: 1.5px solid var(--line-strong); background: var(--panel);
   color: var(--ink-secondary); font-size: 13px; font-weight: 650;
 }
@@ -980,7 +980,7 @@
 }
 .assistant-composer-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .council-chip {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px;
   border-radius: var(--radius-pill); border: 1.5px solid var(--line-strong); background: var(--panel);
   color: var(--ink-secondary); font-size: 13px; font-weight: 680; cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
@@ -1116,4 +1116,141 @@
     transition: none;
   }
   .item-card:hover, .learning-tile:hover, .flashcard-rating:hover:not(:disabled) { transform: none; }
+}
+
+/* ============================================================
+   UI Stage 5 — other study screens (2027-01-02)
+   Quizzes, courses, textbook, groups, settings: one search
+   pattern, clear grouping, named loading/error/empty states,
+   progressive disclosure, 44px targets. Tokens only, both
+   themes. Psychology: recognition over recall (same search
+   everywhere), cognitive-load cap (grouped lists, secondary
+   document actions disclosed), autonomy (clear-search exits),
+   self-efficacy without shame (neutral quiz review state).
+   ============================================================ */
+
+/* Shared search: identical control on every list screen. */
+.study-search-wrap { display: grid; gap: 6px; }
+.study-list-toolbar { display: grid; gap: 12px; }
+.study-search {
+  display: flex; align-items: center; gap: 9px; width: min(100%, 520px); min-height: 52px;
+  padding: 0 8px 0 16px; border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-pill); background: var(--panel); color: var(--muted);
+}
+.study-search:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+.study-search svg { flex: none; }
+.study-search input {
+  flex: 1; min-width: 0; min-height: 44px; border: 0; outline: 0;
+  background: transparent; color: var(--ink); font-size: 15px;
+}
+.study-search-clear {
+  display: inline-grid; place-items: center; flex: none;
+  width: 44px; height: 44px; border: 0; border-radius: var(--radius-pill);
+  background: transparent; color: var(--ink-secondary); cursor: pointer;
+}
+.study-search-clear:hover { background: var(--surface-subtle); color: var(--ink); }
+.study-search-count { margin: 0; font-size: 13px; font-weight: 620; color: var(--muted); }
+
+/* Grouped lists: course headings carry the organisation. */
+.study-group-block { display: grid; gap: 12px; }
+.study-group-heading {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  margin: 6px 0 0; font-size: 17px; font-weight: 720; color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.study-group-heading span { font-size: 13px; font-weight: 620; color: var(--muted); }
+.section-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin-top: 10px; }
+
+/* Named loading skeleton + error with a way back. */
+.section-loading {
+  display: grid; gap: 12px; padding: 20px;
+  border: 1px solid var(--line); border-radius: var(--radius-xl);
+  background: var(--panel); color: var(--muted);
+  font-size: 14px; font-weight: 620;
+}
+.section-loading-bars { display: grid; gap: 9px; }
+.section-loading-bars i {
+  display: block; height: 14px; border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+}
+.section-loading-bars i:nth-child(2) { width: 72%; }
+.section-loading-bars i:nth-child(3) { width: 48%; }
+.study-error {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.study-error > span { flex: 1; min-width: min(100%, 240px); }
+.study-error .button { flex: none; }
+
+/* Quiz review state: calm, never an error colour for a real attempt. */
+.quiz-feedback.review {
+  background: color-mix(in srgb, var(--gold-soft) 55%, var(--panel));
+  border: 1px solid var(--gold); color: var(--ink);
+}
+.exam-review-details { margin-top: 16px; }
+.exam-review-details > summary,
+.course-doc-more > summary,
+.settings-detail > summary {
+  display: flex; align-items: center; min-height: 44px; padding: 0 6px;
+  font-size: 14px; font-weight: 700; color: var(--green); cursor: pointer;
+}
+.exam-review-details .exam-review { margin-top: 6px; }
+
+/* Course documents: Read is primary; the rest discloses. */
+.course-doc-more { min-width: 0; }
+.course-doc-more-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 0 2px;
+}
+.course-doc-more-actions .button { min-height: 44px; }
+
+/* Textbook reader copy feedback sits beside the actions. */
+.textbook-copy-status { align-self: center; font-size: 13px; font-weight: 620; color: var(--muted); }
+
+/* Settings: jump nav + named groups instead of one flat stack. */
+.settings-jump {
+  display: flex; flex-wrap: wrap; gap: 8px;
+}
+.settings-jump a {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px;
+  border: 1.5px solid var(--line-strong); border-radius: var(--radius-pill);
+  background: var(--panel); color: var(--ink); font-size: 14px; font-weight: 680;
+  text-decoration: none;
+}
+.settings-jump a:hover { border-color: var(--green-border); background: var(--green-soft); }
+.settings-group { display: grid; gap: 14px; scroll-margin-top: 24px; }
+.settings-group > h2 {
+  margin: 10px 0 0; font-family: var(--font-display, Georgia, serif);
+  font-size: 22px; font-weight: 640; letter-spacing: -0.01em; color: var(--ink);
+}
+.settings-group-note { margin: -8px 0 2px; font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+.settings-detail { margin: 4px 0 10px; }
+.settings-detail p { margin: 8px 0; }
+.settings-danger {
+  display: grid; gap: 6px; margin-top: 14px; padding: 16px;
+  border: 1px solid var(--danger-border); border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--panel));
+}
+.settings-danger strong { color: var(--ink); font-size: 14.5px; }
+.settings-danger span { font-size: 13.5px; line-height: 1.6; color: var(--ink-secondary); }
+.settings-danger .button { justify-self: start; margin-top: 6px; }
+.mfa-card-heading h3 { margin: 0; color: var(--ink); font-size: 17px; font-weight: 680; }
+
+@media (max-width: 790px) {
+  .study-search { width: 100%; }
+  .study-search input { font-size: 16px; } /* no iOS focus zoom */
+  .section-empty-actions .button { flex: 1 1 auto; min-height: 48px; }
+  .settings-jump a { flex: 1 1 0; justify-content: center; min-height: 48px; }
+  .settings-danger .button { width: 100%; min-height: 48px; }
+  .study-error .button { width: 100%; min-height: 48px; }
+  .course-doc-more { width: 100%; }
+  .course-doc-more-actions .button { flex: 1 1 auto; }
+  /* Contents become wrap chips on phones instead of a tall list
+     pushing the chapter itself below the fold. */
+  .textbook-toc ol { display: flex; flex-wrap: wrap; gap: 7px; }
+  .textbook-toc li { flex: 0 1 auto; }
+  .textbook-toc a {
+    display: inline-flex; align-items: center; min-height: 44px;
+    padding: 6px 13px; border: 1px solid var(--line);
+    border-radius: var(--radius-pill); background: var(--panel);
+  }
 }

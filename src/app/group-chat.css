@@ -866,3 +866,29 @@
   font-size: 12px;
 }
 .group-load-older { display: flex; justify-content: center; margin: 0 0 12px; }
+
+/* UI Stage 5 — groups: conversation stays dominant (not a social
+   feed), members disclose on request, every control reaches 44px. */
+.group-members-panel { display: block; padding: 4px 16px; }
+.group-members-panel > summary {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  min-height: 44px; cursor: pointer; color: var(--ink);
+  font-size: 14px; list-style-position: inside;
+}
+.group-members-panel > summary span { color: var(--muted); font-size: 13px; font-weight: 500; }
+.group-members-body { display: grid; gap: 10px; padding: 6px 0 14px; }
+.group-members-body > .subtle-button { justify-self: start; min-height: 44px; }
+.group-member-chip { min-height: 44px; padding: 4px 6px 4px 12px; }
+.group-member-chip select { min-height: 44px; padding: 0 10px; font-size: 13px; }
+.group-member-chip .subtle-button { min-height: 44px; }
+.group-reactions button { min-width: 44px; min-height: 44px; padding: 2px 12px; border-radius: var(--radius-pill); cursor: pointer; }
+.group-kind-switch button { min-height: 44px; padding: 5px 14px; border-radius: var(--radius-pill); cursor: pointer; }
+.group-attach-button { min-height: 44px; padding: 0 10px; cursor: pointer; }
+.group-send-button { min-height: 44px; height: auto; padding-inline: 20px; }
+.group-file-chip button { width: 44px; height: 44px; flex: none; cursor: pointer; }
+.group-composer textarea { font-size: 15.5px; }
+.study-group-card:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+@media (max-width: 740px) {
+  .group-composer textarea { font-size: 16px; } /* no iOS focus zoom */
+  .group-send-button { min-height: 48px; }
+}
