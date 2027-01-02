@@ -195,7 +195,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     return NextResponse.json(failure.body, { status: failure.status });
   }
   let fileBuffer: ArrayBuffer;
-  let source: ReturnType<typeof generationSource>;
+  let source: Awaited<ReturnType<typeof generationSource>>;
   let pdfSize: ReturnType<typeof resolveStudySetSize> | null;
   try {
   const { data: file, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
@@ -211,13 +211,14 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   // Size the deck/paper to the document: PDF pages, or slides/sheets
   // (density-adjusted) for Office files — same tiers either way.
   pdfSize = stored.kind === "pdf" ? resolveStudySetSize(fileBytes) : null;
-  source = generationSource({
+  source = await generationSource({
     kind: stored.kind,
     bytes: fileBytes,
     clientMarkdown: parsedRequest.data.markdown,
     clientConfidence: parsedRequest.data.markdownConfidence,
     pdfUnits: pdfSize?.pages,
     pdfUnitsEstimated: pdfSize?.pagesEstimated,
+    signal: deadline.signal,
   });
   if (!source.ok) { await settleClaim(false); return NextResponse.json({ error: source.error }, { status: source.status }); }
   } finally {

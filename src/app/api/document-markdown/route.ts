@@ -4,10 +4,12 @@ import { createClient } from "@/lib/supabase/server";
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { logServerEvent, reportServerError } from "@/lib/observability";
 import { tokenComparison } from "@/lib/document-markdown";
-import { extractPdfMarkdown } from "@/lib/pdf-markdown-server";
-import { extractOfficeMarkdown, OfficeFormatError } from "@/lib/office-markdown-server";
+import { OfficeFormatError } from "@/lib/office-markdown-server";
+import {
+  extractOfficeMarkdownIsolated, extractPdfMarkdownIsolated, ParserIsolationError,
+} from "@/lib/parser-isolation-server";
 import { parseStoredDocumentPath } from "@/lib/document-generation-server";
-import { DocumentBudgetError, ExtractionBudget } from "@/lib/extraction-budget-server";
+import { DocumentBudgetError } from "@/lib/extraction-budget-server";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, ExtractionBusyError, bodyTooLargeBody,
   createRouteDeadline, deadlineFailureBody, documentExtractionGate,
@@ -109,16 +111,14 @@ async function extractStoredDocument(
   }
 
   try {
-    // Extraction is synchronous CPU work; Stage 6 bounds it with an
-    // aggregate budget (actual inflated bytes, XML nodes, text, wall
-    // time checked cooperatively) inside the Stage 3 gate. The time
-    // budget never exceeds what is left of the route deadline.
-    const budget = new ExtractionBudget({
-      maxMs: Math.max(1_000, Math.min(20_000, deadline.remainingMs())),
-    });
+    // Red-team Stage B: parsing runs in a killable worker thread
+    // (hard timeout + heap cap), never on the request thread. The
+    // budget/timeout never exceed what is left of the route deadline.
+    const budgetMs = Math.max(1_000, Math.min(15_000, deadline.remainingMs()));
+    const options = { budget: { maxMs: budgetMs }, timeoutMs: budgetMs + 2_000, signal: deadline.signal };
     const extraction = stored.kind === "pdf"
-      ? extractPdfMarkdown(bytes, undefined, budget)
-      : extractOfficeMarkdown(stored.kind, bytes, undefined, budget);
+      ? await extractPdfMarkdownIsolated(bytes, options)
+      : await extractOfficeMarkdownIsolated(stored.kind, bytes, options);
     const comparison = tokenComparison(extraction.markdown, extraction.documentMarkdown.sourceTokenEstimate);
     logServerEvent("info", "document_markdown.extracted", {
       route: "/api/document-markdown",
@@ -148,6 +148,9 @@ async function extractStoredDocument(
     }
     if (error instanceof DocumentBudgetError) {
       return NextResponse.json({ error: error.userMessage, code: error.code }, { status: 413 });
+    }
+    if (error instanceof ParserIsolationError) {
+      return NextResponse.json({ error: error.userMessage, code: error.code }, { status: error.status });
     }
     return NextResponse.json(
       { error: stored.kind === "pdf"

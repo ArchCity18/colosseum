@@ -6,7 +6,7 @@ import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit
 import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError } from "@/lib/observability";
 import { withModelFallback } from "@/lib/gemini";
-import { parseTranscriptText } from "@/lib/transcript-parse";
+import { parseTranscriptTextIsolated, ParserIsolationError } from "@/lib/parser-isolation-server";
 import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
@@ -171,7 +171,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
         return NextResponse.json({ error: "Transcript text files can be up to 1 MB. Split the file or paste the relevant terms." }, { status: 413 });
       }
       const text = await file.text();
-      const parsedRows = parseTranscriptText(text, defaultTerm).filter((row) => row.points <= scaleMax);
+      const parsedRows = (await parseTranscriptTextIsolated(text, defaultTerm, { signal: deadline.signal })).filter((row) => row.points <= scaleMax);
       if (parsedRows.length > 0) {
         return NextResponse.json({
           rows: parsedRows,
@@ -181,7 +181,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     }
   } else if (pastedText) {
     // Structured lines are parsed on this server and never sent to Gemini.
-    const parsedRows = parseTranscriptText(pastedText, defaultTerm).filter((row) => row.points <= scaleMax);
+    const parsedRows = (await parseTranscriptTextIsolated(pastedText, defaultTerm, { signal: deadline.signal })).filter((row) => row.points <= scaleMax);
     if (parsedRows.length > 0) {
       return NextResponse.json({
         rows: parsedRows,
@@ -315,6 +315,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof ExtractionBusyError) {
       return NextResponse.json(extractionBusyBody(error), { status: error.status, headers: { "Retry-After": String(error.retryAfterSeconds) } });
+    }
+    if (error instanceof ParserIsolationError) {
+      return NextResponse.json({ error: error.userMessage, code: error.code }, { status: error.status });
     }
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });

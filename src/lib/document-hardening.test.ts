@@ -143,9 +143,9 @@ test("xlsx huge grid retains only the shown window, truncation explicit", () => 
   assert.ok(!result.markdown.includes("row 4999 value"), "rows past the window are not retained");
 });
 
-test("generationSource budget refusal is pre-charge shaped (ok:false, honest copy)", () => {
+test("generationSource budget refusal is pre-charge shaped (ok:false, honest copy)", async () => {
   const bytes = pptx(SLIDE("z".repeat(3_000_000)), { deflate: true, declaredUncompressed: 10 });
-  const source = generationSource({ kind: "pptx", bytes });
+  const source = await generationSource({ kind: "pptx", bytes });
   assert.equal(source.ok, false);
   if (!source.ok) assert.ok(source.status >= 400 && source.status < 500);
 });

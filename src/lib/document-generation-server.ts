@@ -1,6 +1,7 @@
 import { markdownQuality } from "./document-markdown";
 import { documentKindFromName, MAX_DOCUMENT_BYTES, type DocumentFileKind } from "./document-types";
-import { effectiveDocumentUnits, extractOfficeMarkdown, OfficeFormatError } from "./office-markdown-server";
+import { effectiveDocumentUnits, OfficeFormatError } from "./office-markdown-server";
+import { extractOfficeMarkdownIsolated, ParserIsolationError } from "./parser-isolation-server";
 import { DocumentBudgetError } from "./extraction-budget-server";
 
 /**
@@ -58,15 +59,16 @@ export type GenerationSource =
  *   otherwise the fresh server extraction is used. If neither passes,
  *   ok:false with a student-readable reason — caller must not charge.
  */
-export function generationSource(input: {
+export async function generationSource(input: {
   kind: DocumentFileKind;
   bytes: Uint8Array;
+  signal?: AbortSignal;
   clientMarkdown?: string;
   clientConfidence?: number;
   /** PDF page sizing from the existing PDF helpers. */
   pdfUnits?: number;
   pdfUnitsEstimated?: boolean;
-}): GenerationSource {
+}): Promise<GenerationSource> {
   const clientMarkdown = input.clientMarkdown?.trim() ?? "";
   const clientConfidence = input.clientConfidence ?? 0;
   const clientOk = clientMarkdown
@@ -90,9 +92,12 @@ export function generationSource(input: {
 
   let extraction;
   try {
-    extraction = extractOfficeMarkdown(input.kind, input.bytes);
+    // Red-team Stage B: Office parsing runs in a killable worker,
+    // never on the request thread; refusal stays pre-charge.
+    extraction = await extractOfficeMarkdownIsolated(input.kind, input.bytes, { signal: input.signal });
   } catch (error) {
     if (error instanceof OfficeFormatError) return { ok: false, error: error.userMessage, status: 400 };
+    if (error instanceof ParserIsolationError) return { ok: false, error: error.userMessage, status: error.status };
     // Budget refusal is pre-charge by construction: caller charges
     // only after generationSource returns ok.
     if (error instanceof DocumentBudgetError) return { ok: false, error: error.userMessage, status: 413 };
