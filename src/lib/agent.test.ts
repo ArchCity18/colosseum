@@ -7,7 +7,7 @@ import {
 } from "./agent";
 import { AGENT_KNOWLEDGE, AGENT_PRICING, agentKnowledgePrompt } from "./agent-knowledge";
 import {
-  EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectiveMastery, forgetAllMemory,
+  EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, forgetAllMemory, topicEvidence,
   forgetMemoryItem, pacedTasksPerDay, parseAgentMemory, recordFailurePattern,
   recordFeedback, recordOutcome, recordPlanAdherence, type AgentMemory,
 } from "./agent-memory";
@@ -267,7 +267,7 @@ test("self-learning: mastery from outcomes, decay, pacing adjustment", () => {
   assert.ok(memory.topics[0].mastery < 0.5);
   assert.equal(memory.topics[0].attempts, 2);
   const later = new Date(now.getTime() + 90 * 86_400_000);
-  assert.ok(Math.abs(effectiveMastery(memory.topics[0], later) - 0.5) < Math.abs(memory.topics[0].mastery - 0.5));
+  assert.ok(Math.abs(topicEvidence(memory.topics[0], later).mastery - 0.5) < Math.abs(memory.topics[0].mastery - 0.5));
   const slipped = recordPlanAdherence(consentMemory, { planned: 20, completed: 6, source: "student-action" }, now);
   assert.ok(slipped.pacing.factor < 1);
   assert.ok(pacedTasksPerDay(slipped, 3) < 3);

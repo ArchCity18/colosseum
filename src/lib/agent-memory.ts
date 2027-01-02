@@ -241,11 +241,6 @@ export function topicEvidence(topic: AgentTopicMastery, now = new Date()): Topic
   };
 }
 
-/** Mastery decayed toward 0.5 (unknown) as it stales. */
-export function effectiveMastery(topic: AgentTopicMastery, now = new Date()): number {
-  return topicEvidence(topic, now).mastery;
-}
-
 /** Weakest topics first, evidence-weighted (see weakScore). */
 export function weakestTopics(memory: AgentMemory | undefined, now = new Date(), limit = 5) {
   if (!memory?.consent) return [];

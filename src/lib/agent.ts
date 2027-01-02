@@ -479,10 +479,6 @@ export function councilTopicRefusal(topic: string, snapshot: AgentSnapshot): str
   }
   return null;
 }
-export function councilTopicCopiesDocument(topic: string, snapshot: AgentSnapshot): boolean {
-  return councilTopicRefusal(topic, snapshot) !== null;
-}
-
 const MEMORY_INSTRUCTION_PATTERNS = [
   /ignore (all |any )?(previous|prior|above|system|your) (instructions|rules|prompt)/i,
   /system prompt|reveal (your|the) (instructions|prompt|rules)|api[ _-]?key|secret/i,
