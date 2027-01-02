@@ -224,6 +224,8 @@ export type AccountRpcErrorKind =
   | "missing_migration"
   | "mfa_required"
   | "sole_platform_owner"
+  | "recent_auth_required"
+  | "storage_cleanup_required"
   | "failed";
 
 export function classifyAccountRpcError(
@@ -233,6 +235,8 @@ export function classifyAccountRpcError(
   const message = error.message ?? "";
   if (/transfer platform ownership/i.test(message)) return "sole_platform_owner";
   if (/mfa verification required/i.test(message)) return "mfa_required";
+  if (/recent authentication required/i.test(message)) return "recent_auth_required";
+  if (/storage cleanup required/i.test(message)) return "storage_cleanup_required";
   if (
     error.code === "PGRST202"
     || error.code === "42883"

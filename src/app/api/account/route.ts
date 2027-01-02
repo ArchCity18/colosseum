@@ -369,14 +369,15 @@ async function handleDelete(request: NextRequest, deadline: RouteDeadline) {
     return NextResponse.json(
       {
         error: kind === "missing_migration"
-          ? "Account deletion is not switched on yet (database update 0026 has not been applied). Nothing was deleted."
+          ? "Account deletion is not switched on yet (database update 0032 has not been applied). Nothing was deleted."
           : kind === "mfa_required"
             ? "Complete your two-step verification first. Nothing was deleted."
             : "Could not verify account deletion is ready, so nothing was deleted. Please try again.",
         code: kind === "missing_migration" ? "migration_required"
-          : kind === "mfa_required" ? "mfa_required" : "preflight_failed",
+          : kind === "mfa_required" ? "mfa_required"
+          : kind === "recent_auth_required" ? "recent_auth_required" : "preflight_failed",
       },
-      { status: kind === "missing_migration" ? 503 : kind === "mfa_required" ? 403 : 502 },
+      { status: kind === "missing_migration" ? 503 : kind === "mfa_required" || kind === "recent_auth_required" ? 403 : 502 },
     );
   }
   const preflightRow = (Array.isArray(preflight) ? preflight[0] : preflight) as
@@ -421,7 +422,7 @@ async function handleDelete(request: NextRequest, deadline: RouteDeadline) {
       return { removed: removed.length, failed: false };
     },
     deleteAccount: async () => {
-      const { data: summary, error: rpcError } = await supabase.rpc("delete_own_account");
+      const { data: summary, error: rpcError } = await supabase.rpc("delete_own_account_confirmed", { p_confirmation: confirmation });
       if (rpcError) {
         void reportServerError("account.failed", null, { route: "/api/account", code: rpcError.code });
         return { ok: false, kind: classifyAccountRpcError(rpcError) };
@@ -483,16 +484,22 @@ async function handleDelete(request: NextRequest, deadline: RouteDeadline) {
           ? "Your stored files were removed, but two-step verification is required to finish deleting your account. Complete it, then try again — retrying is safe."
           : kind === "sole_platform_owner"
             ? "Your stored files were removed, but you are the only platform owner. Transfer platform ownership, then try again — retrying is safe."
-            : kind === "missing_migration"
-              ? "Your stored files were removed, but the account-deletion database update (0026) is missing. Apply it, then try again — retrying is safe."
+            : kind === "recent_auth_required"
+              ? "Your stored files were removed, but deletion needs a fresh sign-in to finish. Sign in again, then retry — retrying is safe."
+              : kind === "storage_cleanup_required"
+                ? "Some stored files remain, so your account was not deleted. Please try again — retrying only targets what remains."
+                : kind === "missing_migration"
+                  ? "Your stored files were removed, but the account-deletion database update (0032) is missing. Apply it, then try again — retrying is safe."
               : "Your stored files were removed, but your account could not be deleted. Please try again — retrying is safe.",
         code: kind === "mfa_required" ? "mfa_required"
           : kind === "sole_platform_owner" ? "sole_platform_owner"
-            : kind === "missing_migration" ? "migration_required" : "delete_failed",
+            : kind === "recent_auth_required" ? "recent_auth_required"
+              : kind === "storage_cleanup_required" ? "storage_cleanup_required"
+                : kind === "missing_migration" ? "migration_required" : "delete_failed",
         storageRemoved: outcome.storageRemoved,
         retryable: true,
       },
-      { status: kind === "mfa_required" || kind === "sole_platform_owner" ? 403
+      { status: kind === "mfa_required" || kind === "sole_platform_owner" || kind === "recent_auth_required" ? 403
         : kind === "missing_migration" ? 503 : 500 },
     );
   }

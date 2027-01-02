@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+
+export const dynamic = "force-dynamic"; // nonce CSP needs per-request rendering
 import { Fraunces, Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
@@ -71,7 +74,8 @@ export const metadata: Metadata = {
   icons: { icon: "/icon.svg", shortcut: "/favicon.ico", apple: "/colosseum-mark.png" },
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" className={`${inter.variable} ${fraunces.variable}`} suppressHydrationWarning>
       <head>
@@ -79,7 +83,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             choice wins, otherwise their system preference. Without this
             the public pages painted dark (or flashed) before AppShell's
             effect ran, so light-mode students met a dark front door. */}
-        <script
+        <script nonce={nonce}
           dangerouslySetInnerHTML={{
             __html:
               "try{var t=localStorage.getItem('colosseum.theme');" +

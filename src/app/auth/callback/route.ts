@@ -2,14 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 import { getRequestAppOrigin } from "@/lib/app-origin";
-
-function safeNextPath(value: string | null) {
-  if (!value) return "/";
-  if (value === "/login?mode=recovery") return value;
-  // Same-site paths only: no protocol-relative or backslash tricks.
-  if (value.startsWith("/") && !value.startsWith("//") && !value.includes("\\")) return value;
-  return "/";
-}
+import { safeNextPath, sessionCookieOptions } from "@/lib/auth-security";
 
 export async function GET(request: NextRequest) {
   const requestUrl=new URL(request.url);
@@ -23,6 +16,7 @@ export async function GET(request: NextRequest) {
   if(!code||!projectUrl||!anonKey) return NextResponse.redirect(new URL("/login?error=callback",baseUrl));
 
   const supabase=createServerClient(projectUrl,anonKey,{
+    cookieOptions: sessionCookieOptions(),
     cookies:{
       getAll:()=>cookieStore.getAll(),
       setAll:(values)=>values.forEach(({name,value,options})=>cookieStore.set(name,value,options)),
