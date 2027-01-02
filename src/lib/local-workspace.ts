@@ -35,6 +35,9 @@ export type LocalTask = {
   dueAt: string;
   completed: boolean;
   createdAt: string;
+  /** "eddy" only for tasks created from an approved Eddy proposal;
+   *  pacing learning counts these and nothing else (Stage 4). */
+  source?: "eddy" | "manual";
 };
 export type LocalCourse = {
   id: string;
@@ -67,6 +70,8 @@ export type LocalDeck = {
     id: string;
     front: string;
     back: string;
+    /** Subtopic for mastery learning (Stage 4), when generated. */
+    topic?: string;
     review?: { intervalDays: number; nextReviewAt: string; ease?: number; reps?: number; lapses?: number; history: LocalFlashcardReview[] };
   }[];
   createdAt: string;
@@ -82,6 +87,10 @@ export type LocalQuizQuestion = {
   marks?: number;
   /** Case-study questions open with a scenario; older quizzes have no kind. */
   kind?: "case-study" | "direct";
+  /** Subtopic for mastery learning (Stage 4), when generated. */
+  topic?: string;
+  /** Origin course for mixed-review questions (Stage 4). */
+  course?: string;
 };
 export type LocalQuiz = {
   id: string;
@@ -177,6 +186,7 @@ const localGroupSchema = z.object({
 const localTaskSchema = z.object({
   id: idField, title: stringField, course: stringField, dueAt: dateField,
   completed: z.boolean(), createdAt: dateField,
+  source: z.enum(["eddy", "manual"]).optional(),
 });
 const localCourseSchema = z.object({
   id: idField, name: stringField, code: stringField, description: stringField, createdAt: dateField,
@@ -194,6 +204,7 @@ const localDeckSchema = z.object({
   id: idField, title: stringField, course: stringField, createdAt: dateField,
   cards: z.array(z.object({
     id: idField, front: stringField, back: stringField,
+    topic: z.string().max(160).optional(),
     review: z.object({
       intervalDays: z.number().finite().min(0).max(36_500),
       nextReviewAt: dateField,
@@ -214,6 +225,8 @@ const localQuizSchema = z.object({
     modelAnswer: stringField.optional(),
     marks: z.number().finite().positive().max(1_000).optional(),
     kind: z.enum(["case-study", "direct"]).optional(),
+    topic: z.string().max(160).optional(),
+    course: z.string().max(200).optional(),
   })).max(1_000),
 });
 const localResultSchema = z.object({

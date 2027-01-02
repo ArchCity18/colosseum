@@ -21,8 +21,8 @@ import {
 } from "@/lib/agent-approval";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import {
-  EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectiveMastery, exportAgentMemory, forgetAllMemory,
-  forgetMemoryItem, recordFeedback, recordGap, recordPlanAdherence,
+  EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectivePacing, exportAgentMemory, forgetAllMemory,
+  forgetMemoryItem, recordFeedback, recordGap, recordPlanAdherence, topicEvidence, topicMemoryKey,
   type AgentMemory,
 } from "@/lib/agent-memory";
 import { countLabel } from "@/lib/plural";
@@ -282,15 +282,25 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         let doneMessage: string;
         if (proposal.kind === "create-tasks") {
           const now = new Date().toISOString();
-          const tasks = proposal.tasks.map((t) => ({
-            id: newId(), title: t.title, course: t.course, dueAt: t.dueAt, completed: false, createdAt: now,
-          }));
+          // Re-dedupe at execution (Stage 4): a task added since the
+          // proposal was issued must not be duplicated, and only
+          // tasks actually added count toward pacing.
+          const existingKeys = new Set(ws.tasks.filter((t) => !t.completed)
+            .map((t) => `${t.course.trim().toLowerCase()}|${t.title.trim().toLowerCase()}`));
+          const tasks = proposal.tasks
+            .filter((t) => !existingKeys.has(`${t.course.trim().toLowerCase()}|${t.title.trim().toLowerCase()}`))
+            .map((t) => ({
+              id: newId(), title: t.title, course: t.course, dueAt: t.dueAt,
+              completed: false, createdAt: now, source: "eddy" as const,
+            }));
           next = { ...ws, tasks: [...ws.tasks, ...tasks] };
-          if (next.agentMemory?.consent) {
+          if (next.agentMemory?.consent && tasks.length) {
             next = { ...next, agentMemory: recordPlanAdherence(next.agentMemory,
               { planned: tasks.length, completed: 0, source: "approved-proposal" }) };
           }
-          doneMessage = `Done — ${countLabel(tasks.length, "task")} added to your planner. You've got this.`;
+          doneMessage = tasks.length
+            ? `Done — ${countLabel(tasks.length, "task")} added to your planner. You've got this.`
+            : "Those tasks are already in your planner, so nothing was duplicated.";
         } else {
           next = { ...ws, agentMemory: applyApprovedMemoryProposal(
             ws.agentMemory as AgentMemory, proposal.proposal, "approved-proposal", new Date(), newId()) };
@@ -330,7 +340,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           save({
             ...fresh,
             decks: [...fresh.decks, { id: newId(), title: body.title, course: proposal.course,
-              cards: (body.flashcards ?? []).map((c: { front: string; back: string }) => ({ id: newId(), ...c })), createdAt }],
+              cards: (body.flashcards ?? []).map((c: { front: string; back: string; topic?: string }) => ({ id: newId(), ...c })), createdAt }],
             quizzes: [...fresh.quizzes, { id: newId(), title: body.quiz.title, course: proposal.course,
               format: body.quiz.format, questions: body.quiz.questions, createdAt }],
           });
@@ -421,7 +431,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             <input ref={courseRef} value={course} onChange={(e) => setCourse(e.target.value)} placeholder="e.g. DBMS" maxLength={120} />
           </label>
           <label>Exam date
-            <input type="date" value={examDate} onChange={(e) => setExamDate(e.target.value)} />
+            <input type="date" value={examDate} min={new Date().toISOString().slice(0, 10)} onChange={(e) => setExamDate(e.target.value)} />
           </label>
         </div>
         <div className="agent-budget">
@@ -513,6 +523,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
               <span className={`agent-confidence is-${result.confidence}`}>{result.confidence} confidence</span>
             </div>
             <RichText text={result.answer} className="assistant-rich-text agent-answer" />
+            {result.snapshotNote && <p className="agent-note">{result.snapshotNote}</p>}
             <div className="agent-meta-chips">
               <span>{countLabel(result.steps, "step")}</span>
               {result.degraded && <span>Degraded mode — deterministic fallback</span>}
@@ -729,9 +740,9 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             )}
             <>
               <>
-                {memory.pacing.planned > 0 ? (
+                {effectivePacing(memory).recent ? (
                   <p className="agent-note">
-                    Pacing factor {memory.pacing.factor} ({memory.pacing.completed} of {countLabel(memory.pacing.planned, "planned task")} completed) ·
+                    Recent pacing factor {effectivePacing(memory).factor} ({effectivePacing(memory).completed} of {countLabel(effectivePacing(memory).planned, "Eddy-planned task")} completed in the last 28 days, recency-weighted) ·
                     mastery fades toward unknown over about 45 days so stale topics stop steering plans.
                   </p>
                 ) : (
@@ -755,17 +766,20 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                 )}
                 {memory.topics.length > 0 && (
                   <ul className="agent-learned-list">
-                    {[...memory.topics].sort((a, b) => effectiveMastery(a) - effectiveMastery(b)).map((t) => {
-                      const pct = Math.round(effectiveMastery(t) * 100);
+                    {[...memory.topics]
+                      .sort((a, b) => topicEvidence(a).weakScore - topicEvidence(b).weakScore)
+                      .map((t) => {
+                      const evidence = topicEvidence(t);
+                      const pct = evidence.displayPct;
                       return (
-                        <li key={t.topic}>
+                        <li key={topicMemoryKey(t.topic, t.course)}>
                           <span className="agent-mastery-text">
-                            <span>{t.topic}</span>
-                            <span className="agent-note">{pct}% mastery · {t.correct} of {countLabel(t.attempts, "attempt")}</span>
+                            <span>{t.topic}{t.course ? ` · ${t.course}` : ""}</span>
+                            <span className="agent-note">~{pct}% mastery · {evidence.confidenceLabel} · {t.correct} of {countLabel(t.attempts, "attempt")} correct{evidence.stale ? " · stale" : ""}</span>
                             <span className="agent-mastery-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>
                           </span>
                           <button type="button" aria-label={`Forget ${t.topic}`}
-                            onClick={() => saveMemory(forgetMemoryItem(memory, "topic", t.topic))}>
+                            onClick={() => saveMemory(forgetMemoryItem(memory, "topic", topicMemoryKey(t.topic, t.course)))}>
                             <Trash2 size={15} aria-hidden="true" />
                           </button>
                         </li>

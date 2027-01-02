@@ -43,11 +43,11 @@ type GeneratedTextbook = {
 type GeneratedSet = {
   title: string;
   generatedFrom?: "markdown" | "pdf";
-  flashcards: { front: string; back: string }[];
+  flashcards: { front: string; back: string; topic?: string }[];
   quiz: {
     title: string;
     format: QuizFormat;
-    questions: { prompt: string; options: string[]; answer: number; modelAnswer?: string; marks?: number; kind?: "case-study" | "direct" }[];
+    questions: { prompt: string; options: string[]; answer: number; modelAnswer?: string; marks?: number; kind?: "case-study" | "direct"; topic?: string }[];
   };
   sizing?: { pages: number; pagesEstimated: boolean; flashcards: number; questions: number; caseStudies: number };
 };

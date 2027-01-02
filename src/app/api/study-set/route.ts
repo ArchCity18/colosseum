@@ -51,9 +51,11 @@ const requestSchema = z.object({
  * limits leave room for a 2-4 sentence case-study scenario plus the ask.
  */
 function schemasFor(size: StudySetSize) {
+  const topic = z.string().trim().min(1).max(160).optional();
   const flashcards = z.array(z.object({
     front: z.string().trim().min(1).max(800),
     back: z.string().trim().min(1).max(2000),
+    topic,
   })).length(size.flashcards);
   const kind = z.enum(["case-study", "direct"]).default("direct");
   return {
@@ -68,6 +70,7 @@ function schemasFor(size: StudySetSize) {
           options: z.array(z.string().trim().min(1).max(600)).length(4),
           answer: z.number().int().min(0).max(3),
           marks: z.number().int().min(1).max(2).default(1),
+          topic,
         })).length(size.mcq.total).refine((qs) => qs.filter((q) => q.kind === "case-study").length === size.mcq.caseStudies, "case-study count must match tier"),
       }),
     }),
@@ -81,19 +84,20 @@ function schemasFor(size: StudySetSize) {
           prompt: z.string().trim().min(10).max(2400),
           modelAnswer: z.string().trim().min(50).max(5000),
           marks: z.number().int().min(5).max(25),
+          topic,
         })).length(size.essay.total).refine((qs) => qs.filter((q) => q.kind === "case-study").length === size.essay.caseStudies, "case-study count must match tier"),
       }),
     }),
   };
 }
 
-const flashcardsOutput = { type: "array", items: { type: "object", properties: { front: { type: "string" }, back: { type: "string" } }, required: ["front", "back"], additionalProperties: false } };
+const flashcardsOutput = { type: "array", items: { type: "object", properties: { front: { type: "string" }, back: { type: "string" }, topic: { type: "string" } }, required: ["front", "back", "topic"], additionalProperties: false } };
 
 function outputSchemaFor(format: "multiple-choice" | "essay") {
   const kind = { type: "string", enum: ["case-study", "direct"] };
   const question = format === "essay"
-    ? { type: "object", properties: { kind, prompt: { type: "string" }, modelAnswer: { type: "string" }, marks: { type: "integer" } }, required: ["kind", "prompt", "modelAnswer", "marks"], additionalProperties: false }
-    : { type: "object", properties: { kind, prompt: { type: "string" }, options: { type: "array", items: { type: "string" } }, answer: { type: "integer" }, marks: { type: "integer" } }, required: ["kind", "prompt", "options", "answer", "marks"], additionalProperties: false };
+    ? { type: "object", properties: { kind, prompt: { type: "string" }, modelAnswer: { type: "string" }, marks: { type: "integer" }, topic: { type: "string" } }, required: ["kind", "prompt", "modelAnswer", "marks", "topic"], additionalProperties: false }
+    : { type: "object", properties: { kind, prompt: { type: "string" }, options: { type: "array", items: { type: "string" } }, answer: { type: "integer" }, marks: { type: "integer" }, topic: { type: "string" } }, required: ["kind", "prompt", "options", "answer", "marks", "topic"], additionalProperties: false };
   return {
     type: "object",
     properties: {
@@ -248,7 +252,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       const data = generatedSet.data;
       const questions = data.quiz.questions.map((question) =>
         "modelAnswer" in question
-          ? { kind: question.kind, prompt: question.prompt, options: [] as string[], answer: 0, modelAnswer: question.modelAnswer, marks: question.marks }
+          ? { kind: question.kind, prompt: question.prompt, options: [] as string[], answer: 0, modelAnswer: question.modelAnswer, marks: question.marks, topic: question.topic }
           : question
       );
       await settleClaim(true);
@@ -319,7 +323,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     const data = generatedSet.data;
     const questions = data.quiz.questions.map((question) =>
       "modelAnswer" in question
-        ? { kind: question.kind, prompt: question.prompt, options: [] as string[], answer: 0, modelAnswer: question.modelAnswer, marks: question.marks }
+        ? { kind: question.kind, prompt: question.prompt, options: [] as string[], answer: 0, modelAnswer: question.modelAnswer, marks: question.marks, topic: question.topic }
         : question
     );
     return NextResponse.json(

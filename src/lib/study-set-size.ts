@@ -147,6 +147,7 @@ export function buildStudySetPrompt(
     "Use only ideas supported by the document; do not invent textbook facts.",
     `The document is about ${size.pages} pages. Spread coverage across the whole document — beginning, middle, and end — not just the first pages, and do not repeat the same concept across questions.`,
     ...(studySetCodeInstruction(programme) ? [studySetCodeInstruction(programme)] : []),
+    "Give every flashcard and every question a short topic label (2-5 words naming the subtopic it tests, e.g. 'Database triggers') so mastery can be tracked per topic.",
     `Create a concise title and exactly ${size.flashcards} flashcards: ${size.flashcards - size.scenarioFlashcards} definition/recall cards and ${size.scenarioFlashcards} scenario/application cards whose front presents a brief situation and asks what concept applies or what happens next, with the explanation on the back.`,
   ];
   if (format === "essay") {

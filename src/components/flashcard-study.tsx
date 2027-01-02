@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, Laye
 import type { FlashcardRating, LocalDeck, LocalFlashcardReview } from "@/lib/local-workspace";
 import { RichText } from "@/components/rich-text";
 import { ConfidencePicker, CalibrationSummary } from "@/components/confidence-picker";
-import { dueQueue, intervalLabel, migrateSrsState, scheduleCard, type CalibrationEntry, type Confidence, type StudyOutcome } from "@/lib/learning";
+import { dueQueue, intervalLabel, migrateSrsState, outcomeTopic, scheduleCard, type CalibrationEntry, type Confidence, type StudyOutcome } from "@/lib/learning";
 
 const ratingOptions: { value: FlashcardRating; label: string; detail: string }[] = [
   { value: "again", label: "Again", detail: "I didn’t remember" },
@@ -51,16 +51,36 @@ export function FlashcardStudy({ deck, onDeckChange, onClose, onOutcomes }: {
   const difficultIds = queueIds.filter((id) => ratings[id] === "again");
   const isComplete = queueIds.length > 0 && ratedCount === queueIds.length;
   const progress = queueIds.length ? Math.round((ratedCount / queueIds.length) * 100) : 0;
-  // Mastery outcomes once per completed session (Stage 5 wiring):
-  // Again = not yet known; Hard/Good/Easy = recalled. Topic is the deck.
+  // Mastery outcomes once per session (Stage 4): Again = not yet
+  // known; Hard/Good/Easy = recalled. Topic-level labels per card.
+  // Sent on completion OR on leaving part-way with rated cards, so
+  // partial sessions still teach Eddy (empty-topics root cause).
   const outcomesSent = useRef(false);
+  const outcomesRef = useRef<StudyOutcome[]>([]);
+  const currentOutcomes = queueIds.flatMap((id) => {
+    if (!ratings[id]) return [];
+    const card = deck.cards.find((c) => c.id === id);
+    return [{
+      topic: outcomeTopic({ topic: card?.topic, prompt: card?.front, fallbackTitle: deck.title }),
+      course: deck.course || undefined, correct: ratings[id] !== "again",
+    }];
+  });
+  const onOutcomesRef = useRef(onOutcomes);
+  useEffect(() => {
+    outcomesRef.current = currentOutcomes;
+    onOutcomesRef.current = onOutcomes;
+  });
   useEffect(() => {
     if (!isComplete || outcomesSent.current) return;
     outcomesSent.current = true;
-    onOutcomes?.(queueIds.map((id) => ({
-      topic: deck.title, course: deck.course || undefined, correct: ratings[id] !== "again",
-    })));
-  }, [isComplete, onOutcomes, queueIds, ratings, deck.title, deck.course]);
+    onOutcomesRef.current?.(outcomesRef.current);
+  }, [isComplete]);
+  useEffect(() => () => {
+    if (!outcomesSent.current && outcomesRef.current.length) {
+      outcomesSent.current = true;
+      onOutcomesRef.current?.(outcomesRef.current);
+    }
+  }, []);
 
   useEffect(() => () => {
     if (animationTimer.current !== null) window.clearTimeout(animationTimer.current);

@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, PenLine } from "lucide-react";
 import type { LocalQuiz } from "@/lib/local-workspace";
 import { RichText } from "@/components/rich-text";
 import { ConfidencePicker, CalibrationSummary } from "@/components/confidence-picker";
-import type { CalibrationEntry, Confidence, StudyOutcome } from "@/lib/learning";
+import { outcomeTopic, type CalibrationEntry, type Confidence, type StudyOutcome } from "@/lib/learning";
 
 type SelfMark = "full" | "partial" | "missed";
 
@@ -44,6 +44,7 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
       );
 
   function restart() {
+    setOutcomesSent(false);
     setIndex(0);
     setChoice(null);
     setChoices([]);
@@ -54,18 +55,38 @@ export function ExamQuiz({ quiz, onExit, onConfidence, onOutcomes }: { quiz: Loc
     setConfidence([]);
   }
 
+  // Mastery outcomes (Stage 4): topic-level labels, sent once —
+  // on finishing OR on leaving part-way, so a partial session is
+  // not silently dropped from learning (a root cause of empty
+  // topics). Consent is re-checked by the receiver at send time.
+  const [outcomesSent, setOutcomesSent] = useState(false);
+  const outcomesRef = useRef<{ sent: boolean; outcomes: StudyOutcome[] }>({ sent: false, outcomes: [] });
+  const currentOutcomes = quiz.questions.flatMap((question, position) => {
+    const correct = isEssay
+      ? selfMarks[position] === "full"
+      : choices[position] !== undefined && choices[position] === question.answer;
+    const answered = isEssay ? selfMarks[position] !== undefined : choices[position] !== undefined;
+    return answered ? [{
+      topic: outcomeTopic({ topic: question.topic, prompt: question.prompt, fallbackTitle: quiz.title }),
+      course: question.course || quiz.course || undefined, correct,
+    }] : [];
+  });
+  const onOutcomesRef = useRef(onOutcomes);
+  useEffect(() => {
+    outcomesRef.current = { sent: outcomesSent, outcomes: currentOutcomes };
+    onOutcomesRef.current = onOutcomes;
+  });
+  useEffect(() => () => {
+    if (!outcomesRef.current.sent && outcomesRef.current.outcomes.length) {
+      onOutcomesRef.current?.(outcomesRef.current.outcomes);
+    }
+  }, []);
+
   function next() {
-    if (index + 1 >= quiz.questions.length) {
+    if (index + 1 >= quiz.questions.length && !outcomesSent) {
+      setOutcomesSent(true);
       onConfidence?.(calibrationEntries);
-      // Mastery outcomes for every answered question (Stage 5 wiring):
-      // topic is the quiz, course its course — aggregates only.
-      onOutcomes?.(quiz.questions.flatMap((question, position) => {
-        const correct = isEssay
-          ? selfMarks[position] === "full"
-          : choices[position] !== undefined && choices[position] === question.answer;
-        const answered = isEssay ? selfMarks[position] !== undefined : choices[position] !== undefined;
-        return answered ? [{ topic: quiz.title, course: quiz.course || undefined, correct }] : [];
-      }));
+      onOutcomes?.(currentOutcomes);
     }
     setIndex((current) => current + 1);
     setChoice(null);
