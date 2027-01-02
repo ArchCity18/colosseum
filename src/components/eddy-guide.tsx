@@ -90,7 +90,7 @@ export function EddyGuide() {
       window.history.replaceState(null, "", url.toString());
     }
     return () => window.removeEventListener(SHOW_GUIDE_EVENT, onShow);
-  }, [openTour]);
+  }, [openTour, pathname]);
 
   // First-run decision, dashboard only. Delayed and re-checked so a
   // returning student on a new device is not mistaken for brand-new
@@ -107,7 +107,12 @@ export function EddyGuide() {
       );
       decidedFor.current = userId;
       if (decision === "tour") openTour();
-      else if (decision === "offer") setMode("offer");
+      else if (decision === "offer") {
+        // Record the offer when shown so ignoring it does not nag
+        // on every reload; replay stays available.
+        writeWorkspace({ ...data, guideState: guideStateFor("offered", new Date(), data.guideState) });
+        setMode("offer");
+      }
     }, 2500);
     return () => window.clearTimeout(timer);
   }, [pathname, mode, openTour]);
@@ -124,6 +129,7 @@ export function EddyGuide() {
       decidedSections.current.add(key);
       const data = readWorkspace();
       if (decideSectionGuide(data.guideState, sectionGuide.id) === "offer") {
+        writeWorkspace({ ...data, guideState: guideStateWithSection(data.guideState, sectionGuide.id, "offered") });
         setActive({ kind: "section", guide: sectionGuide });
         setMode("offer");
       }
@@ -165,16 +171,21 @@ export function EddyGuide() {
       const candidates = document.querySelectorAll<HTMLElement>(
         `[data-guide="${current.target}"]`,
       );
-      const visible = Array.from(candidates).find((el) => {
-        const rect = el.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0 && el.offsetParent !== null;
-      });
+      const inViewport = (rect: DOMRect) =>
+        rect.width > 0 && rect.height > 0 &&
+        rect.bottom > 0 && rect.right > 0 &&
+        rect.top < window.innerHeight && rect.left < window.innerWidth;
+      const visible = Array.from(candidates).find((el) =>
+        inViewport(el.getBoundingClientRect()),
+      );
       if (!visible) {
         setSpot(null);
         return;
       }
-      visible.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      visible.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
       const rect = visible.getBoundingClientRect();
+      if (!inViewport(rect)) { setSpot(null); return; }
       setSpot({
         top: rect.top - 6,
         left: rect.left - 6,
@@ -226,7 +237,7 @@ export function EddyGuide() {
 
   if (mode === "offer") {
     return createPortal(
-      <div className="eddy-guide-offer" role="status">
+      <div className="eddy-guide-offer" role="region" aria-label="Eddy guide offer">
         <EddyOrb size={40} />
         <div className="eddy-guide-offer-copy">
           <strong>Hello, this is Eddy.</strong>
@@ -236,6 +247,7 @@ export function EddyGuide() {
               : "Students told us navigation can be confusing, so I made a one-minute tour of where everything lives. Want it?"}
           </span>
         </div>
+        <button type="button" className="icon-button eddy-guide-offer-close" aria-label="Dismiss Eddy guide offer" onClick={() => finish("dismissed")}><X size={18} aria-hidden="true" /></button>
         <div className="eddy-guide-offer-actions">
           <button
             type="button"
@@ -287,7 +299,7 @@ export function EddyGuide() {
                 : "Eddy’s tour"}{" "}
               · step {step + 1} of {steps.length}
             </p>
-            <h2 id="eddy-guide-title">{current.title}</h2>
+            <h2 id="eddy-guide-title" tabIndex={-1} data-autofocus>{current.title}</h2>
           </div>
           <button
             type="button"
@@ -342,7 +354,6 @@ export function EddyGuide() {
               <button
                 type="button"
                 className="button button-primary"
-                data-autofocus
                 onClick={() => finish("completed")}
               >
                 {active.kind === "section" ? "Got it" : "Start studying"}
@@ -351,7 +362,6 @@ export function EddyGuide() {
               <button
                 type="button"
                 className="button button-primary"
-                data-autofocus
                 onClick={() => setStep((value) => Math.min(value + 1, steps.length - 1))}
               >
                 Next <ArrowRight size={15} aria-hidden="true" />

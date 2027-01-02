@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowRight, BookOpen, Check, Crosshair, GraduationCap, HeartHandshake,
   Minus, Plus, Search, Send, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, WifiOff, X,
@@ -51,6 +51,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   onStateChange?: (state: EddyState) => void;
   inDrawer?: boolean;
 }) {
+  const uid = useId().replace(/:/g, "");
   const [workspace, setWorkspace] = useState<WorkspaceData>(() => readWorkspace());
   const [goal, setGoal] = useState("");
   const [course, setCourse] = useState("");
@@ -327,8 +328,8 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           </label>
         </div>
         <div className="agent-budget">
-          <span className="agent-budget-label" id="agent-budget-label">Budget for this run</span>
-          <div className="agent-budget-stepper" role="group" aria-labelledby="agent-budget-label">
+          <span className="agent-budget-label" id={`agent-budget-label-${uid}`}>Budget for this run</span>
+          <div className="agent-budget-stepper" role="group" aria-labelledby={`agent-budget-label-${uid}`}>
             <button type="button" aria-label="Lower budget" disabled={budget <= 0}
               onClick={() => setBudget((b) => Math.max(0, b - 1))}><Minus size={16} aria-hidden="true" /></button>
             <input type="number" min={0} max={40} value={budget} aria-label="Budget in assistant credits"
@@ -354,10 +355,10 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       </section>
 
       <div className="agent-composer">
-        <label className="agent-composer-label" htmlFor="agent-goal">Or give Eddy any goal</label>
+        <label className="agent-composer-label" htmlFor={`agent-goal-${uid}`}>Or give Eddy any goal</label>
         <div className="agent-composer-box">
           <textarea
-            id="agent-goal"
+            id={`agent-goal-${uid}`}
             ref={composerRef}
             className="agent-composer-input"
             value={goal}

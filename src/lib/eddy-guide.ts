@@ -11,7 +11,7 @@
  * agentMemory did before 0025; nothing else is affected.
  */
 
-export const GUIDE_VERSION = 3;
+export const GUIDE_VERSION = 4;
 
 export type GuideStatus = "completed" | "dismissed" | "offered";
 
@@ -60,7 +60,7 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
   {
     id: "upload",
     title: "Bring your materials",
-    body: "Upload a PDF, PowerPoint, Excel file or a photo of your notes. Colosseum turns it into flashcards, a quiz or a textbook chapter. You will find the upload buttons on the Flashcards, Quizzes and Textbook pages.",
+    body: "Upload a PDF, PowerPoint or Excel file and Colosseum turns it into flashcards, a quiz or a textbook chapter. Photos go in the assistant, where Eddy can read notes and diagrams. You will find document upload on the Flashcards, Quizzes and Textbook pages.",
     target: "nav-textbook",
     href: "/textbook",
     hrefLabel: "Open Textbook",
@@ -106,10 +106,18 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
   {
     id: "credits",
     title: "Credits, stated plainly",
-    body: "AI features run on hourly fair-use credits: 40 assistant, 12 document and 8 transcript credits an hour. Every page shows what is left before you spend, and a failed generation does not quietly keep your credit.",
+    body: "AI features run on hourly fair-use credits: 40 assistant, 12 document and 8 transcript credits an hour. The assistant and document generator show what is left, Eddy shows the exact cost before you approve, and a failed generation does not quietly keep your credit.",
     target: "nav-assistant",
     href: "/help",
     hrefLabel: "Read how credits work",
+  },
+  {
+    id: "more-places",
+    title: "The rest of the map",
+    body: "Groups is for classmates and shared material. Academic tracks courses, credits, CGPA and FGPA. Planner holds study tasks, Resources keeps useful links, and Settings holds your programme, sync health, data export and this tour. On a phone, the menu and bottom tabs reach them all.",
+    visual: "groups",
+    href: "/groups",
+    hrefLabel: "Open Groups",
   },
   {
     id: "ask-eddy",
@@ -125,7 +133,7 @@ export function parseGuideState(value: unknown): GuideState | undefined {
   if (raw.status !== "completed" && raw.status !== "dismissed" && raw.status !== "offered") {
     return undefined;
   }
-  if (typeof raw.version !== "number" || !Number.isInteger(raw.version) || raw.version < 1) {
+  if (typeof raw.version !== "number" || !Number.isInteger(raw.version) || raw.version < 0) {
     return undefined;
   }
   if (typeof raw.updatedAt !== "string" || raw.updatedAt.length > 60) return undefined;
@@ -191,7 +199,7 @@ export const SECTION_GUIDES: Record<string, SectionGuide> = {
       step("fc-open", "Open a deck to start", "Press a deck here. The number due tells you how many cards are waiting for review today.", "flashcards", "flashcards-body"),
       step("fc-recall", "Read, recall, then flip", "Read the question and say the answer in your head first. Then press the card to flip it and check yourself.", "flashcards"),
       step("fc-rate", "Rate yourself honestly", "After flipping, press Again, Hard, Good or Easy. Honest ratings are how Colosseum times your next review.", "flashcards"),
-      step("fc-make", "Make cards from your material", "Press Make a set from a document up here to turn a PDF, slides, spreadsheet or photo into a deck, or Create a deck to write cards by hand.", "upload", "flashcards-actions"),
+      step("fc-make", "Make cards from your material", "Press Make a set from a document up here to turn a PDF, slides or spreadsheet into a deck, or Create a deck to write cards by hand.", "upload", "flashcards-actions"),
     ],
   },
   "/quizzes": {
@@ -297,8 +305,10 @@ export function guideStateWithSection(
   now = new Date(),
 ): GuideState {
   return {
+    // Section-first must not consume the main tour: version 0 means
+    // the welcome tour has not been offered yet.
     status: previous?.status ?? "offered",
-    version: previous?.version ?? GUIDE_VERSION,
+    version: previous?.version ?? 0,
     updatedAt: previous?.updatedAt ?? now.toISOString(),
     sections: {
       ...(previous?.sections ?? {}),

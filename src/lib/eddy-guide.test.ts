@@ -28,7 +28,7 @@ test("guide: state parses strictly and round-trips through sync sections", () =>
   const state = guideStateFor("dismissed", new Date("2027-01-01T00:00:00.000Z"));
   assert.deepEqual(parseGuideState(state), state);
   assert.equal(parseGuideState({ status: "maybe", version: 1, updatedAt: "x" }), undefined);
-  assert.equal(parseGuideState({ status: "completed", version: 0, updatedAt: "x" }), undefined);
+  assert.equal(parseGuideState({ status: "completed", version: -1, updatedAt: "x" }), undefined);
   assert.equal(parseGuideState("completed"), undefined);
   assert.ok((WORKSPACE_SECTIONS as readonly string[]).includes("guideState"));
   assert.ok(VALUE_SECTIONS.includes("guideState"));
@@ -47,13 +47,13 @@ test("guide: established-workspace detection", () => {
 
 test("guide: steps cover the navigation complaints, plainly worded", () => {
   const ids = GUIDE_STEPS.map((step) => step.id);
-  for (const id of ["welcome", "overview", "upload", "flashcards", "quizzes", "assistant", "courses", "offline-sync", "credits", "ask-eddy"]) {
+  for (const id of ["welcome", "overview", "upload", "flashcards", "quizzes", "assistant", "courses", "offline-sync", "credits", "more-places", "ask-eddy"]) {
     assert.ok(ids.includes(id), `missing step ${id}`);
   }
   assert.match(GUIDE_STEPS[0].title, /Hello, this is Eddy\. Welcome to Colosseum\./);
   const allCopy = GUIDE_STEPS.map((step) => `${step.title} ${step.body}`).join(" ");
   assert.doesNotMatch(allCopy, /\*\*|__|^#|```/m, "no raw markdown in tour copy");
-  assert.match(allCopy, /PDF, PowerPoint, Excel/);
+  assert.match(allCopy, /PDF, PowerPoint or Excel/);
   assert.match(allCopy, /40 assistant, 12 document and 8 transcript/);
   // Every spotlight target must exist in the shell/launcher source.
   const shell = readFileSync("src/components/app-shell.tsx", "utf8");
@@ -146,4 +146,34 @@ test("guide: contextual section guides, once per section, replayable", async () 
   assert.match(academic, /credits and grade/);
   assert.match(academic, /CGPA/);
   assert.match(academic, /FGPA weighted 1:1:2:2/);
+});
+
+test("guide stage2: truthful copy, section-first keeps main tour, replay/a11y pins", async () => {
+  const lib = await import("./eddy-guide");
+  const all = [...lib.GUIDE_STEPS, ...Object.values(lib.SECTION_GUIDES).flatMap(g=>g.steps)].map(s=>`${s.title} ${s.body}`).join(" ");
+  assert.doesNotMatch(all, /photo[^.]*into (a deck|flashcards)/i);
+  assert.match(all, /Photos go in the assistant/);
+  assert.doesNotMatch(all, /Every page shows what is left/);
+  for (const place of ["Groups","Academic","Planner","Resources","Settings"]) assert.match(all, new RegExp(place));
+  const sectionFirst = lib.guideStateWithSection(undefined, "flashcards", "offered");
+  assert.equal(sectionFirst.version, 0);
+  assert.equal(lib.decideGuidePresentation(sectionFirst, true), "offer");
+  assert.equal(lib.decideGuidePresentation(sectionFirst, false), "tour");
+  const comp = readFileSync("src/components/eddy-guide.tsx","utf8");
+  assert.match(comp, /\[openTour, pathname\]/);
+  assert.match(comp, /inViewport/);
+  assert.match(comp, /prefers-reduced-motion/);
+  assert.match(comp, /role="region" aria-label="Eddy guide offer"/);
+  assert.match(comp, /Dismiss Eddy guide offer/);
+  assert.doesNotMatch(comp, /role="status">\s*<EddyOrb/);
+  const css = readFileSync("src/app/eddy-guide.css","utf8");
+  assert.match(css, /eddy-guide-replay \{[^}]*z-index: 25/);
+  assert.match(css, /eddy-guide-close \{[^}]*min-height: 44px/);
+  const visual = readFileSync("src/components/eddy-guide-visual.tsx","utf8");
+  assert.match(visual, /Example · Estimated CGPA/);
+  assert.match(visual, /example invite code/);
+  assert.match(visual, /Photo → assistant/);
+  const panel = readFileSync("src/components/agent-panel.tsx","utf8");
+  assert.match(panel, /useId/);
+  assert.doesNotMatch(panel, /id="agent-goal"/);
 });
