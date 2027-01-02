@@ -52,3 +52,40 @@ confirmed in GitHub (connector cannot read check runs).
 
 ## Stage 2 — Flashcards (2027-01-02)
 Flip 620→520ms on shared --motion-flip token; rating panel rises once after reveal; next card settles; numbered 1–4 rating keys with visible hints; "N to go" progress; session summary rating breakdown; sr-only live status. Psychology: immediate feedback, recognition, self-efficacy, autonomy; no bounce/guilt. Reduced-motion: instant swap, no travel. Existing SRS/confidence/keyboard/touch preserved.
+
+## Stage 3 — Academic Intelligence (2027-01-02, preview only)
+Audit: Overview showed four equal metrics plus grade distribution,
+classification and FGPA all at once; a lower term was red ("Declining",
+"Needs attention", red "high priority", red infeasible projection);
+charts distinguished term vs cumulative by colour only with tooltip-only
+values; provenance (recorded/entered/calculated/projected) was implicit;
+academic CSS still used Montserrat, tabs were 40px, icon buttons 30px.
+Changes: summary-first hero — calculated CGPA (Fraunces) beside the
+entered target, gap explained in plain words, one primary action
+("Test a what-if" / "Set a target"); labelled 0–scale bar with a diamond
+target marker named in words; three supporting metrics (credits
+completed, latest term GPA, trajectory in neutral words, never red);
+course/classification/FGPA detail and a provenance glossary behind
+details disclosure; Performance leads with a plain-language summary,
+solid-vs-dashed legend, chart-as-table, course comparison on demand with
+value-labelled bars and a data table; Predictions reframed as What-if
+with projected/hypothetical tags, neutral infeasible wording with a
+next adjustment, projected delta vs today; Improvement uses "Start
+here / Also useful", autonomy copy, evidence labelled as entered
+results; entry badges name their source; real tablist (aria-controls,
+roving tabindex, arrow/Home/End keys); 44px tabs and mobile targets;
+Montserrat removed from academic CSS; shared motion tokens for detail
+reveal, scale fill and tab press, all stilled under reduced motion.
+Psychology: cognitive-load cap, progressive disclosure, self-efficacy
+without shame, autonomy, recognition over recall. No invented data, no
+guaranteed/official claims, no new dependencies. Dead CSS removed:
+.ai-cgpa-progress, .ai-simulation-label.
+Tests: src/lib/academic-ui.test.ts (9 contracts) added to npm test.
+Screenshots: harness-labelled fixture renders (temporary route, deleted
+before commit) at 1440x900, 1280x800, 768x1024, 390x844 plus dark and
+Performance/What-if/Improvement, 0px overflow measured, in
+~/workspace/colosseum-ui-stage3-screenshots/. Signed-in and real-device
+proof owed; CI status to be read on the PR head, not assumed.
+Remaining: Stages 4–6 (Eddy states, shared components, remaining
+screens/mobile); dashboard "Performance direction" copy is Stage 1
+surface, untouched here.
