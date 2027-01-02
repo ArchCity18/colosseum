@@ -40,6 +40,7 @@ import {
   sanitizePersistedSyncState,
   sectionChanged,
   sectionPayloadBytes,
+  sectionsEditedSince,
   sectionSizeReport,
   serverOffsetFrom,
   splitWorkspace,
@@ -49,6 +50,7 @@ import {
   toSnapshotMap,
   toSnapshotPayload,
   type PersistedSyncState,
+  type SectionGenerations,
   type SectionMap,
   type SectionPayload,
   type SectionSize,
@@ -110,9 +112,10 @@ export function useWorkspaceSync(): SyncContextValue {
  * before sign-out so the last edits reach the account. The caller
  * races it against a timeout; sign-out never blocks forever on sync.
  */
-let flushHandler: (() => Promise<void>) | null = null;
-export function flushWorkspaceSync(): Promise<void> {
-  return flushHandler ? flushHandler().catch(() => undefined) : Promise.resolve();
+let flushHandler: (() => Promise<boolean>) | null = null;
+/** Resolves true when no dirty sections remain (safe to clear local copies). */
+export function flushWorkspaceSync(): Promise<boolean> {
+  return flushHandler ? flushHandler().catch(() => false) : Promise.resolve(true);
 }
 
 const DEVICE_KEY = "colosseum.workspace-sync.device.v1";
@@ -229,6 +232,8 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
     let serverOffsetMs = 0;
     let lastStampMs = 0;
     let allowMassDeletionOnce = false;
+    // Stage E: per-section edit generations (see workspace-sync).
+    let generations: SectionGenerations = {};
     // null = unknown yet; false once the 5-argument push RPC (0022)
     // is found missing, so we stop asking for it every push.
     let versionedPushRpc: boolean | null = null;
@@ -326,6 +331,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       }
       const stamped = stampChanges(snapshot, localData, stampNow(), {
         allowMassDeletion: allowMassDeletionOnce,
+        holdSections: allowMassDeletionOnce ? undefined : quarantined,
       });
       let changed = false;
       for (const section of WORKSPACE_SECTIONS) {
@@ -336,6 +342,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         const payload = stamped[section] as SectionPayload;
         if (sectionChanged(section, snapshot[section], payload)) {
           dirty.add(section);
+          generations[section] = (generations[section] ?? 0) + 1;
           snapshot[section] = toSnapshotPayload(section, payload);
           changed = true;
         }
@@ -463,8 +470,23 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       const writableChanged = remoteChanged.filter((section) => !readOnly.has(section));
 
       const localData = readWorkspace();
+      // Corruption may have appeared without a workspace event
+      // (another tab, storage edit): quarantine before stamping so
+      // collapsed value sections are held, never stamped fresh.
+      const corruptionNow = workspaceCorruption(currentUser);
+      if (corruptionNow && !allowMassDeletionOnce) {
+        const affected = corruptionNow.sections.filter(isWorkspaceSection);
+        for (const section of affected.length > 0 ? affected : WORKSPACE_SECTIONS) {
+          quarantined.add(section);
+        }
+        publishQuarantine();
+      }
+      // Capture edit generations at the moment local data is read:
+      // anything edited after this point is not in this run.
+      const capturedGenerations: SectionGenerations = { ...generations };
       const stamped = stampChanges(snapshot, localData, stampNow(), {
         allowMassDeletion: allowMassDeletionOnce,
+        holdSections: allowMassDeletionOnce ? undefined : quarantined,
       });
       const merged: SectionMap = { ...stamped };
       const mergeSections = WORKSPACE_SECTIONS.filter(
@@ -612,6 +634,18 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
         if (snapshot[section]) nextSnapshot[section] = snapshot[section];
         else delete nextSnapshot[section];
       }
+      // Stage E edit-during-push: sections edited while this run
+      // was in flight keep their dirty flag, their edit-time
+      // snapshot baseline, and queue a rerun. Without this the run
+      // cleared dirty and overwrote the snapshot with the pre-edit
+      // merge, and the edit silently never synced.
+      const editedDuringSync = sectionsEditedSince(capturedGenerations, generations)
+        .filter((section) => !readOnly.has(section));
+      for (const section of editedDuringSync) {
+        dirty.add(section);
+        if (snapshot[section]) nextSnapshot[section] = snapshot[section];
+      }
+      if (editedDuringSync.length > 0) rerunRequested = true;
       snapshot = nextSnapshot;
       lastSynced = new Date().toISOString();
       if (!disposed) {
@@ -639,7 +673,9 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
             ? "offline"
             : readOnly.size > 0
               ? "update-required"
-              : "synced",
+              : editedDuringSync.length > 0
+                ? "syncing"
+                : "synced",
       );
       return "ok";
     }
@@ -720,6 +756,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       lastStampMs = 0;
       allowMassDeletionOnce = false;
       rerunRequested = false;
+      generations = {};
       lastSyncStartedAt = 0;
       if (!disposed) {
         setSyncIssue(null);
@@ -773,6 +810,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
       lastStampMs = 0;
       allowMassDeletionOnce = false;
       rerunRequested = false;
+      generations = {};
       lastSynced = null;
       window.clearTimeout(debounceTimer);
       window.clearTimeout(realtimeTimer);
@@ -815,6 +853,7 @@ export function WorkspaceSyncProvider({ children }: { children: ReactNode }) {
     };
     flushHandler = async () => {
       if (userId && dirty.size > 0) await syncNow();
+      return dirty.size === 0;
     };
 
     supabase.auth.getSession().then(({ data }) => {

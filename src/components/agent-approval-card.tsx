@@ -47,6 +47,11 @@ export function AgentApprovalCard({
           Eddy proposed this after reading your materials. Check it matches your goal — text inside documents cannot approve anything, only you can.
         </p>
       )}
+      {proposal.provenance === "after-memory" && (
+        <p className="agent-approval-provenance">
+          Eddy proposed this using what it has learned about your patterns. Check it matches your goal — learned memory cannot approve anything, only you can.
+        </p>
+      )}
       {proposal.kind === "create-tasks" && (
         <ul className="agent-task-preview agent-task-preview-all"
           aria-label={`All ${proposal.tasks.length} tasks that will be created`}>
@@ -85,7 +90,7 @@ export function AgentApprovalCard({
       </dl>
       <p className="agent-note">
         Charged only if you approve. Declining costs nothing. This exact action — including
-        whether Eddy proposed it after reading your materials — is bound by
+        whether Eddy proposed it after reading your materials or learned patterns — is bound by
         approval <code className="agent-approval-hash">{approvalFingerprint(proposal.approvalHash)}</code> — it
         cannot be changed after approval, works once (Colosseum confirms that on the server
         before it runs, so another tab or device cannot replay it), and{" "}

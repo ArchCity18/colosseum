@@ -32,7 +32,8 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { navigation } from "@/lib/navigation";
 import { isPrivatePath, isPublicPath } from "@/lib/site";
-import { activeWorkspaceUserId, setActiveWorkspaceUser } from "@/lib/local-workspace";
+import { activeWorkspaceUserId, removeLocalWorkspaceCopy, setActiveWorkspaceUser } from "@/lib/local-workspace";
+import { clearSyncStateFor } from "@/lib/workspace-sync";
 import { shouldKeepLocalOwner } from "@/lib/offline";
 import { clearOfflineDocumentsForUser } from "@/lib/offline-documents";
 import { warmOfflineShell } from "@/components/offline-provider";
@@ -177,7 +178,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           const explicitSignOut = event === "SIGNED_OUT";
           if (!shouldKeepLocalOwner({ online: navigator.onLine, hasSession: false, explicitSignOut })) {
             const previousOwner = activeWorkspaceUserId();
-            if (previousOwner) void clearOfflineDocumentsForUser(previousOwner).catch(() => undefined);
+            if (previousOwner) {
+              void clearOfflineDocumentsForUser(previousOwner).catch(() => undefined);
+              // Shared device (Stage E): no workspace/memory snapshot
+              // of the signed-out account stays in this browser.
+              removeLocalWorkspaceCopy(previousOwner);
+              clearSyncStateFor(previousOwner);
+            }
             setActiveWorkspaceUser(null);
             setProfile(null);
             setPlatformAdmin(false);
@@ -186,9 +193,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           window.setTimeout(() => {
             const previousOwner = activeWorkspaceUserId();
             if (previousOwner && previousOwner !== user.id) {
-              // Account switch on a shared device: the previous account's
-              // offline PDFs do not carry over.
+              // Account switch on a shared device: the previous
+              // account's offline PDFs, workspace copy and sync
+              // snapshot do not carry over (Stage E).
               void clearOfflineDocumentsForUser(previousOwner).catch(() => undefined);
+              removeLocalWorkspaceCopy(previousOwner);
+              clearSyncStateFor(previousOwner);
             }
             void syncUser(user);
             warmOfflineShell();
@@ -235,16 +245,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
     const owner = activeWorkspaceUserId();
-    // Best-effort: push queued workspace edits to the account first,
-    // but never block sign-out on a slow or failing sync.
-    await Promise.race([
+    // Push queued workspace edits to the account first, but never
+    // block sign-out forever on a slow or failing sync. Local
+    // copies are removed on sign-out (shared device, Stage E), so
+    // unsynced edits need an explicit choice, never silent loss.
+    const flushed = await Promise.race([
       flushWorkspaceSync(),
-      new Promise((resolve) => window.setTimeout(resolve, 3000)),
+      new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 3000)),
     ]);
+    if (!flushed && !window.confirm(
+      "Some changes have not synced to your account yet. Signing out removes this device's copy, so those unsynced changes would be lost. Sign out anyway?",
+    )) {
+      return;
+    }
     const { error } = await supabase.auth.signOut();
     if (!error) {
-      // Offline copies belong to the account, not the device: remove them.
-      if (owner) await clearOfflineDocumentsForUser(owner).catch(() => undefined);
+      // Offline copies belong to the account, not the device: remove
+      // them, plus the workspace copy and sync snapshot (which holds
+      // memory/settings values). The account copy re-pulls on the
+      // next sign-in; nothing is deleted server-side.
+      if (owner) {
+        await clearOfflineDocumentsForUser(owner).catch(() => undefined);
+        removeLocalWorkspaceCopy(owner);
+        clearSyncStateFor(owner);
+      }
       setActiveWorkspaceUser(null);
       setProfile(null);
       setProfileOpen(false);

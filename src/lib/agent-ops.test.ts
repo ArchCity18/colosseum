@@ -67,7 +67,7 @@ test("routes refuse before claim/charge when killed (seam order)", () => {
   }
 
   const panel = read("../components/agent-panel.tsx");
-  assert.match(panel, /"x-eddy-approval": proposal\.approvalHash/);
+  assert.match(panel, /"x-eddy-approval": approvalHeaderValue\(proposal\)/);
   assert.match(panel, /setAgentDisabled\(true\)/);
   assert.match(panel, /revoked=\{agentDisabled\}/);
 });

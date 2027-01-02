@@ -12,6 +12,7 @@ import {
   claimDurableIdempotency, hashIdempotencyPayload, settleDurableIdempotency,
 } from "@/lib/durable-idempotency";
 import { approvalClaimKey, LOCAL_APPROVAL_KINDS } from "@/lib/agent-approval";
+import { verifyApprovalSignature } from "@/lib/agent-approval-server";
 import {
   AGENT_DISABLED_BODY, agentEnabled, buildAgentRunMetric,
 } from "@/lib/agent-ops";
@@ -50,6 +51,8 @@ const claimSchema = z.strictObject({
   kind: z.enum(LOCAL_APPROVAL_KINDS),
   ownerId: z.string().min(1).max(128),
   expiresAt: z.string().max(60),
+  // Server issuance proof (Stage E): HMAC from the agent route.
+  signature: z.string().regex(/^[0-9a-f]{64}$/),
 });
 const settleSchema = z.strictObject({
   action: z.literal("settle"),
@@ -142,6 +145,17 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     return NextResponse.json(
       { error: "This approval has expired, so nothing ran. Ask Eddy again for a fresh proposal.", code: "approval_expired" },
       { status: 410, ...NO_STORE });
+  }
+  // Forged hashes die here, before any DB claim can be burned.
+  if (!verifyApprovalSignature(
+    { approvalHash: body.approvalHash, kind: body.kind,
+      ownerId: data.user.id, expiresAt: body.expiresAt },
+    body.signature,
+  )) {
+    approvalMetric("revoked-expired", "expired");
+    return NextResponse.json(
+      { error: "This approval could not be verified as issued by Colosseum, so nothing ran. Ask Eddy again for a fresh proposal.", code: "approval_unverified" },
+      { status: 403, ...NO_STORE });
   }
   if (expiresMs > nowMs + 20 * 60_000) {
     return NextResponse.json(

@@ -421,6 +421,35 @@ export function parseWorkspaceDataWithReport(value: unknown): WorkspaceParseRepo
   if (raw.programme !== undefined && raw.programme !== null && !programme.success) {
     invalidSections.push("programme");
   }
+  // Stage E: EVERY value section reports present-but-invalid, not
+  // just settings/programme. agentMemory/guideState parse failures
+  // used to collapse silently to undefined and the toggles to their
+  // defaults; sync then stamped the collapse fresh and it won LWW
+  // over the account copy, wiping memory/settings everywhere.
+  // Explicit null is the deliberate-clear marker (sync schema v7)
+  // and is valid for programme/agentMemory/guideState.
+  const agentMemory = parseAgentMemory(raw.agentMemory);
+  if (raw.agentMemory !== undefined && raw.agentMemory !== null && !agentMemory) {
+    invalidSections.push("agentMemory");
+  }
+  const guideState = parseGuideState(raw.guideState);
+  if (raw.guideState !== undefined && raw.guideState !== null && !guideState) {
+    invalidSections.push("guideState");
+  }
+  if (
+    raw.assistantHistoryCollapsed !== undefined &&
+    typeof raw.assistantHistoryCollapsed !== "boolean"
+  ) {
+    invalidSections.push("assistantHistoryCollapsed");
+  }
+  if (
+    raw.assistantStudyMode !== undefined &&
+    raw.assistantStudyMode !== "normal" &&
+    raw.assistantStudyMode !== "try-first" &&
+    raw.assistantStudyMode !== "explain-back"
+  ) {
+    invalidSections.push("assistantStudyMode");
+  }
   const data: WorkspaceData = {
     chats: counted("chats", validItemsCounted(raw.chats, localChatSchema)),
     groups: counted("groups", validItemsCounted(raw.groups, localGroupSchema)),
@@ -439,7 +468,7 @@ export function parseWorkspaceDataWithReport(value: unknown): WorkspaceParseRepo
     assistantHistoryCollapsed: parseHistoryCollapsed(raw.assistantHistoryCollapsed),
     assistantStudyMode: parseAssistantStudyMode(raw.assistantStudyMode),
     confidenceLog: counted("confidenceLog", validItemsCounted(raw.confidenceLog, confidenceLogSchema)).slice(-MAX_CONFIDENCE_LOG_ITEMS),
-    agentMemory: parseAgentMemory(raw.agentMemory),
+    agentMemory,
     // Stage 3 minimisation on read: pre-minimisation entries held
     // proposal labels (topic/correction/course text). Only
     // kind/count/enum details survive, so old content clears from
@@ -447,7 +476,7 @@ export function parseWorkspaceDataWithReport(value: unknown): WorkspaceParseRepo
     agentAudit: counted("agentAudit", validItemsCounted(raw.agentAudit, agentAuditSchema))
       .slice(-MAX_AGENT_AUDIT_ITEMS)
       .map((entry) => ({ ...entry, detail: minimiseAuditDetail(entry.action, entry.detail) })),
-    guideState: parseGuideState(raw.guideState),
+    guideState,
   };
   return { data, invalidSections, droppedItems, notAnObject: false };
 }
@@ -854,6 +883,27 @@ export function clearWorkspace() {
   }
   window.localStorage.removeItem(LEGACY_KEY);
   window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
+}
+
+/**
+ * Remove one account's local workspace copy and recovery copies
+ * from this device WITHOUT marking an intentional clear (Stage E
+ * shared-device retention). Sign-out and account deletion use this:
+ * the account copy on the server is untouched, and the next sign-in
+ * re-pulls it. Deliberately unlike clearWorkspace(), which is the
+ * delete-everywhere action and authorises mass tombstoning -- using
+ * it on sign-out would delete the account workspace on next login.
+ */
+export function removeLocalWorkspaceCopy(userId: string): void {
+  if (typeof window === "undefined" || !userId) return;
+  discardWorkspaceRecovery(userId);
+  window.localStorage.removeItem(storageKeyFor(userId));
+  window.localStorage.removeItem(recoveryKeyFor(INTENTIONAL_CLEAR_PREFIX, userId));
+  if (activeWorkspaceUserId() === userId) {
+    workspaceCache = null;
+    window.localStorage.removeItem(OWNER_KEY);
+    window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT));
+  }
 }
 
 export function newId() {

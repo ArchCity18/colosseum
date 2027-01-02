@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AGENT_DISABLED_BODY, EDDY_APPROVAL_HEADER, eddyApprovalRevoked } from "@/lib/agent-ops";
+import { spendApprovalCheck } from "@/lib/agent-approval-server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { consumeAiRequestUnits, refundAiRequestUnits } from "@/lib/ai-rate-limit";
@@ -71,6 +72,15 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
 
   if (requestBearerNeedsMfa(request, data.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
+  }
+  // Stage E: an Eddy approval header must be server-issued
+  // (HMAC), unexpired, and for this route/owner -- before any
+  // claim or charge. No header = direct use, unaffected.
+  const approvalCheck = spendApprovalCheck(
+    request.headers.get(EDDY_APPROVAL_HEADER), "council-explain", data.user.id);
+  if (!approvalCheck.ok) {
+    return NextResponse.json(
+      { error: approvalCheck.message, code: "approval_unverified" }, { status: 403 });
   }
 
   const apiKey = process.env.GEMINI_API_KEY;

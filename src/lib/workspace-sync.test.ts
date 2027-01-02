@@ -123,9 +123,15 @@ test("settings values merge last-write-wins; untouched defaults never win", () =
   const newer: SectionPayload = { value: "try-first", valueUpdatedAt: T2 };
   assert.equal(mergeSection("assistantStudyMode", older, newer).value, "try-first");
   assert.equal(mergeSection("assistantStudyMode", newer, older).value, "try-first");
-  // Clearing a value is a stamped change and propagates.
-  const cleared: SectionPayload = { value: undefined, valueUpdatedAt: T3 };
-  assert.equal(mergeSection("programme", { value: { id: "cs" }, valueUpdatedAt: T1 }, cleared).value, undefined);
+  // Clearing a value is an explicit-null stamped change and
+  // propagates (Stage E). Bare undefined is corrupt/unset and
+  // never beats a set value, however fresh its stamp.
+  const cleared: SectionPayload = { value: null, valueUpdatedAt: T3 };
+  assert.equal(mergeSection("programme", { value: { id: "cs" }, valueUpdatedAt: T1 }, cleared).value, null);
+  const corrupt: SectionPayload = { value: undefined, valueUpdatedAt: T3 };
+  assert.deepEqual(
+    mergeSection("programme", { value: { id: "cs" }, valueUpdatedAt: T1 }, corrupt).value,
+    { id: "cs" });
 });
 
 test("documentMeta is keyed by path and confidenceLog by its own entry", () => {
@@ -416,7 +422,7 @@ test("public copy describes synced workspace, pinned PDFs stay per-device", () =
 
 test("sync schema version: legacy payloads are v1, malformed versions fall back", () => {
   // v2: documentMeta canonical markdown + chat photo attachments.
-  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 6); // v6: Stage 4 fields (v5: guideState, v4: agentMemory/agentAudit)
+  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 7); // v7: consentEpoch + explicit-null clears (v6: Stage 4 fields, v5: guideState, v4: agentMemory/agentAudit)
   assert.equal(syncVersionOf({ items: [] }), 1, "pre-versioning payload");
   assert.equal(syncVersionOf({ schemaVersion: 3 }), 3);
   assert.equal(syncVersionOf({ schemaVersion: 0 }), 1);

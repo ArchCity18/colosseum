@@ -8,7 +8,8 @@ import {
   expectedDeleteConfirmation,
   isDeleteConfirmed,
 } from "@/lib/account-data";
-import { clearWorkspace, setActiveWorkspaceUser } from "@/lib/local-workspace";
+import { activeWorkspaceUserId, removeLocalWorkspaceCopy, setActiveWorkspaceUser } from "@/lib/local-workspace";
+import { clearSyncStateFor } from "@/lib/workspace-sync";
 import { clearOfflineDocumentsForUser } from "@/lib/offline-documents";
 
 /**
@@ -79,7 +80,11 @@ export function AccountDataSettings() {
 
   async function signOutAndReturn() {
     const supabase = createClient();
+    const owner = activeWorkspaceUserId();
     if (supabase) await supabase.auth.signOut().catch(() => undefined);
+    // Shared device (Stage E): leave no local workspace/snapshot.
+    if (owner) { removeLocalWorkspaceCopy(owner); clearSyncStateFor(owner); }
+    setActiveWorkspaceUser(null);
     router.push("/login?next=/settings");
     router.refresh();
   }
@@ -108,8 +113,13 @@ export function AccountDataSettings() {
       // leave the signed-in app. Other devices keep their offline copy
       // until sign-out there — the copy below says so honestly.
       const supabase = createClient();
-      clearWorkspace();
-      if (userId) await clearOfflineDocumentsForUser(userId).catch(() => undefined);
+      // Deletion must not leave the sync snapshot (memory/settings
+      // values) behind on this device (Stage E).
+      if (userId) {
+        removeLocalWorkspaceCopy(userId);
+        clearSyncStateFor(userId);
+        await clearOfflineDocumentsForUser(userId).catch(() => undefined);
+      }
       setActiveWorkspaceUser(null);
       if (supabase) await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
       router.push("/welcome");

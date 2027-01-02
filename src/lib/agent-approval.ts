@@ -15,13 +15,14 @@
  * (15-minute TTL) simply fail verification after deploy and the
  * student asks Eddy again; there is no v1 acceptance path.
  *
- * The hash is deliberately UNKEYED. There is no server secret the
- * browser could verify with — shipping one to the client would make
- * it public, and inventing a client-side "secret" would be theatre.
- * The unkeyed hash binds what executes to what the card showed
- * (tamper-evidence between issue and execution, where the attacker
- * is model/document-steered content, not the account owner, who can
- * create tasks or spend their own credits directly anyway).
+ * The hash itself is UNKEYED (it binds what executes to what the
+ * card showed; the browser verifies it locally). Server issuance
+ * is proven separately (Stage E): the agent route HMAC-signs
+ * hash+kind+owner+expiry with EDDY_APPROVAL_SECRET, and the claim
+ * and spend routes verify that signature before anything runs, so
+ * a forged 64-hex hash can no longer be claimed or burned. The
+ * account owner can still spend their own credits directly --
+ * approvals gate Eddy proposals, not the owner's own actions.
  * Single-use is enforced server-side, where a secret is not needed:
  * spend proposals carry a deterministic approval-derived
  * idempotency key into the downstream route's durable claim
@@ -109,7 +110,7 @@ export type BoundProposal = {
   expiresAt: string;
   approvalHash: string;
   /** Deterministic harness classification, bound into the v2 hash. */
-  provenance: "goal" | "after-materials";
+  provenance: "goal" | "after-materials" | "after-memory";
   tasks?: { title: string; course: string; dueAt: string }[];
   documentPath?: string;
   course?: string;
@@ -236,7 +237,7 @@ export function proposalAuditDetail(proposal: BoundProposal): string {
 }
 
 const PROPOSAL_DETAIL =
-  /^(create-tasks|generate-study-set|generate-textbook|council-explain|memory) provenance=(goal|after-materials)( tasks=\d+| memory=(style|exam|correction|unknown))?$/;
+  /^(create-tasks|generate-study-set|generate-textbook|council-explain|memory) provenance=(goal|after-materials|after-memory)( tasks=\d+| memory=(style|exam|correction|unknown))?$/;
 const KNOWN_TOOLS =
   /^(list_materials|search_documents|due_and_weak|propose_exam_plan|create_tasks|generate_study_set|generate_textbook|council_explain|propose_memory|start_review)$/;
 
@@ -280,4 +281,19 @@ export function minimiseAuditDetail(action: string, detail: string): string {
   }
   const pattern = safe[action];
   return pattern?.test(detail) ? detail : "detail minimised";
+}
+
+/**
+ * Spend-route header form (Stage E): v1.<kind>.<expiresAt>.<hash>.
+ * <signature>, where the signature is the server HMAC issued with
+ * the proposal. Pure string building -- verification is server-only
+ * (agent-approval-server.ts).
+ */
+export function approvalHeaderValue(proposal: {
+  kind: string; expiresAt: string; approvalHash: string;
+  approvalSignature?: string;
+}): string {
+  // Expiry as epoch ms: ISO text contains dots, the field separator.
+  return ["v1", proposal.kind, String(Date.parse(proposal.expiresAt)),
+    proposal.approvalHash, proposal.approvalSignature ?? ""].join(".");
 }

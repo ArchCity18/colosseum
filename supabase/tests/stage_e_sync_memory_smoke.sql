@@ -1,0 +1,18 @@
+-- Stage E smoke (run in Supabase SQL editor as a signed-in test
+-- user after 0033; read-only checks + refused pushes only).
+-- 1. Schema pinning refused:
+--    select public.push_workspace_section('programme',
+--      '{"schemaVersion":100,"value":null}'::jsonb, 0, 'smoke', 100);
+--    expect: ERROR Invalid schema version
+-- 2. Payload-version pinning refused:
+--    select public.push_workspace_section('programme',
+--      '{"schemaVersion":100,"value":null}'::jsonb, 0, 'smoke', 7);
+--    expect: ERROR Invalid schema version
+-- 3. Corrupt value shape refused:
+--    select public.push_workspace_section('agentMemory',
+--      '{"schemaVersion":7,"value":"corrupt"}'::jsonb, 0, 'smoke', 7);
+--    expect: ERROR Invalid workspace section value
+-- 4. Consent epoch: after a real agentMemory push with
+--    consentEpoch >= 1, re-push the same revision with epoch 0;
+--    expect {"ok":false,"epoch_conflict":true,...} and no change.
+select 'stage-e smoke: see comments' as note;
