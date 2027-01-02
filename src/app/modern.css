@@ -92,14 +92,6 @@ input, textarea, select {
 }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
-a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 8px; }
-/* Disabled still has to be readable — never fade text into the page. */
-button:disabled, .button[aria-disabled="true"], input:disabled, textarea:disabled, select:disabled {
-  opacity: 0.72;
-  cursor: not-allowed;
-}
-.flashcard-study-navigation > .button:disabled, .flashcard-rating:disabled,
-.assistant-send:disabled, .council-chip:disabled { opacity: 0.72; }
 .flashcard-rating-panel { opacity: 0.85; }
 .flashcard-rating-panel.is-visible { opacity: 1; }
 

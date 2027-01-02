@@ -702,17 +702,6 @@ input, textarea, select { font-size: 15px; }
 
 /* Links, focus, disabled — consistent in both modes */
 a { text-underline-offset: 3px; }
-:focus-visible {
-  outline: 2px solid var(--gold);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px var(--gold-soft);
-}
-button:disabled, .button[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: not-allowed;
-  transform: none !important;
-  box-shadow: none !important;
-}
 ::placeholder { color: var(--muted); opacity: 1; }
 
 /* Touch targets */
@@ -966,7 +955,7 @@ h1, h2, h3, .panel-heading h2 { color: var(--ink); }
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--surface-subtle), var(--green-soft), var(--surface-subtle));
   background-size: 200% 100%;
-  animation: app-loading-shimmer 1.4s ease-in-out infinite;
+  animation: app-loading-shimmer 1.4s ease-in-out 2 both;
 }
 .app-loading-skeleton span:nth-child(2) { width: 78%; align-self: center; }
 .app-loading-skeleton span:nth-child(3) { width: 56%; align-self: center; }

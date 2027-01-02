@@ -1031,15 +1031,6 @@ a {
   }
 }
 
-/* Focus must be visible on every interactive element, both themes. */
-a:focus-visible,
-button:focus-visible,
-summary:focus-visible,
-[tabindex]:focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: 2px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .welcome-preview-window,
   .welcome-preview::before,
