@@ -297,7 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     data-guide={guideTargetByHref[item.href]}
                     title={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setMenuOpen(false)}
-                    className={`nav-item ${active === item.label ? "selected" : ""}`}
+                    className={`nav-item ${active === item.label ? "selected" : ""}`} aria-current={active === item.label ? "page" : undefined}
                   >
                     <Icon size={17} />
                     <span>{item.label}</span>
@@ -320,7 +320,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     data-guide={guideTargetByHref[item.href]}
                     title={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setMenuOpen(false)}
-                    className={`nav-item ${active === item.label ? "selected" : ""}`}
+                    className={`nav-item ${active === item.label ? "selected" : ""}`} aria-current={active === item.label ? "page" : undefined}
                   >
                     <Icon size={17} />
                     <span>{item.label}</span>
@@ -344,7 +344,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     data-guide={guideTargetByHref[item.href]}
                       title={sidebarCollapsed ? item.label : undefined}
                       onClick={() => setMenuOpen(false)}
-                      className={`nav-item ${active === item.label ? "selected" : ""}`}
+                      className={`nav-item ${active === item.label ? "selected" : ""}`} aria-current={active === item.label ? "page" : undefined}
                     >
                       <Icon size={17} />
                       <span>{item.label}</span>
