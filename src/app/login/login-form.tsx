@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import Script from "next/script";
+import { captchaGate, captchaRequired, captchaSiteKey } from "@/lib/captcha";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getBrowserAppOrigin } from "@/lib/app-origin";
@@ -43,6 +45,7 @@ export function LoginForm() {
 
   function switchMode(next: Mode) {
     setMessage("");
+    setCaptchaToken(null);
     const query =
       next === "signin" ? "" : `?mode=${next === "new-password" ? "recovery" : next}`;
     router.push(`/login${query}`, { scroll: false });
@@ -68,6 +71,25 @@ export function LoginForm() {
         : "info"
   );
   const [busy, setBusy] = useState(false);
+  const turnstileKey = captchaSiteKey();
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaRef = useRef<HTMLDivElement>(null);
+  const captchaWidget = useRef<string | null>(null);
+  function renderCaptcha() {
+    const w = window as unknown as { turnstile?: { render: (el: HTMLElement, o: object) => string; reset: (id?: string) => void } };
+    if (!turnstileKey || !captchaRef.current || !w.turnstile || captchaWidget.current) return;
+    captchaWidget.current = w.turnstile.render(captchaRef.current, {
+      sitekey: turnstileKey,
+      callback: (t: string) => setCaptchaToken(t),
+      "expired-callback": () => setCaptchaToken(null),
+      "error-callback": () => setCaptchaToken(null),
+    });
+  }
+  function resetCaptcha() {
+    const w = window as unknown as { turnstile?: { reset: (id?: string) => void } };
+    setCaptchaToken(null);
+    if (captchaWidget.current) w.turnstile?.reset(captchaWidget.current);
+  }
   const connected = Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   );
@@ -87,10 +109,12 @@ export function LoginForm() {
       setBusy(false);
       return;
     }
+    const gate = captchaGate(mode, turnstileKey, captchaToken);
+    if (!gate.ok) { show(gate.message, "error"); setBusy(false); return; }
     const callbackUrl = `${getAppOrigin()}/auth/callback`;
     try {
       if (mode === "signin") {
-        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password, options: { captchaToken: captchaToken ?? undefined } });
         if (error) show(error.message, "error");
         else {
           router.replace(nextPath);
@@ -110,7 +134,7 @@ export function LoginForm() {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
-          options: { data: { display_name: name.trim() }, emailRedirectTo: callbackUrl },
+          options: { data: { display_name: name.trim() }, emailRedirectTo: callbackUrl, captchaToken: captchaToken ?? undefined },
         });
         if (error) show(error.message, "error");
         else if (data.session) {
@@ -122,6 +146,7 @@ export function LoginForm() {
         }
       } else if (mode === "reset") {
         const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          captchaToken: captchaToken ?? undefined,
           redirectTo: `${callbackUrl}?next=${encodeURIComponent("/login?mode=recovery")}`,
         });
         if (error) show(error.message, "error");
@@ -144,6 +169,7 @@ export function LoginForm() {
     } catch {
       show("Something interrupted that request. Check your connection and try again.", "error");
     } finally {
+      resetCaptcha();
       setBusy(false);
     }
   }
@@ -355,6 +381,12 @@ onClick={() => switchMode("reset")}
               </button>
             )}
 
+            {captchaRequired(mode, turnstileKey) && (
+              <>
+                <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" strategy="afterInteractive" onLoad={renderCaptcha} />
+                <div ref={captchaRef} aria-label="Security check" style={{ minHeight: 65 }} />
+              </>
+            )}
             <button className="button button-primary auth-submit" disabled={busy || !connected}>
               {busy ? copy.pending : copy.button}
               <ArrowRight size={15} />
