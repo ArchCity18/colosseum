@@ -306,7 +306,11 @@ begin
     raise exception 'smoke: aal1 refund allowed';
   exception when others then
     if sqlerrm not like '%MFA verification required%' then raise; end if; end;
+  -- Single-credit wrapper: grant revoked in 0031 for everyone.
   begin perform public.consume_ai_request('assistant');
+    raise exception 'smoke: consume_ai_request still callable';
+  exception when insufficient_privilege then null; end;
+  begin perform public.consume_ai_request_units('assistant', 1);
     raise exception 'smoke: aal1 consume allowed';
   exception when others then
     if sqlerrm not like '%MFA verification required%' then raise; end if; end;
@@ -486,9 +490,9 @@ begin
     raise exception 'smoke: non-admin read platform stats';
   exception when others then
     if sqlerrm not like '%Admin access required%' then raise; end if; end;
-  -- Credit consume + refund round trip still works post-0026.
-  if not public.consume_ai_request('assistant') then
-    raise exception 'smoke: consume_ai_request refused a fresh window';
+  -- Atomic credit consume still works post-0031.
+  if (public.consume_ai_request_units('assistant', 1) ->> 'allowed')::boolean is not true then
+    raise exception 'smoke: consume_ai_request_units refused a fresh window';
   end if;
 end;
 $$;

@@ -19,7 +19,8 @@ import {
   readJsonBody, type RouteDeadline,
 } from "@/lib/api-reliability";
 import {
-  claimDurableIdempotency, idempotencyRefusal,
+  claimDurableIdempotency, hashIdempotencyContent, hashIdempotencyPayload,
+  idempotencyKeyRefusal, idempotencyRefusal, type IdempotencyOutcome,
 } from "@/lib/durable-idempotency";
 
 export const runtime = "nodejs";
@@ -119,6 +120,8 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
+  const keyRefusal = idempotencyKeyRefusal(request.headers.get("idempotency-key"));
+  if (keyRefusal) return NextResponse.json(keyRefusal.body, { status: keyRefusal.status });
   // Eddy kill switch revokes issued spend proposals (Stage 5):
   // an approval-carrying request is refused before claim/charge
   // while Eddy is off. Direct (non-Eddy) use is unaffected.
@@ -163,28 +166,38 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   // Stage A: claim + credit peek BEFORE download/extraction, so
   // duplicates and exhausted accounts burn no document work.
   const claim = await claimDurableIdempotency(
-    supabase, "study-set", authData.user.id, request.headers.get("idempotency-key"));
+    supabase, "study-set", request.headers.get("idempotency-key"),
+    hashIdempotencyPayload("study-set", {
+      storagePath,
+      quizFormat,
+      programme: parsedRequest.data.programme ?? null,
+      markdownHash: parsedRequest.data.markdown
+        ? hashIdempotencyContent(parsedRequest.data.markdown) : null,
+      markdownConfidence: parsedRequest.data.markdownConfidence ?? null,
+      approval: request.headers.get(EDDY_APPROVAL_HEADER),
+    }));
   const idempotencyBlock = idempotencyRefusal(claim);
   if (idempotencyBlock) {
     return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
   const settleClaim = async (
-    delivered: boolean, status?: number, code?: string,
+    outcome: IdempotencyOutcome, status?: number, code?: string,
+    netCreditsCharged?: number,
   ) => {
-    if (claim.state === "claimed" || claim.state === "no_key") {
-      await claim.settle(delivered, { status, code });
+    if (claim.state === "claimed") {
+      await claim.settle(outcome, { status, code, netCreditsCharged });
     }
   };
   const peek = await peekAiCredits(supabase, "textbook_pdf");
   if (peek && peek.remaining < 1) {
-    await settleClaim(false);
+    await settleClaim("released", undefined, "pre_charge_failure", 0);
     return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 });
   }
   let releaseGate: () => void;
   try {
     releaseGate = await documentExtractionGate().acquire(authData.user.id, deadline.signal, { throttle: true });
   } catch (error) {
-    await settleClaim(false);
+    await settleClaim("released", undefined, "pre_charge_failure", 0);
     if (error instanceof ExtractionBusyError) {
       return NextResponse.json(extractionBusyBody(error), {
         status: error.status,
@@ -201,10 +214,10 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   const { data: file, error: downloadError } = await supabase.storage.from(bucket).download(storagePath);
   if (downloadError || !file) {
     void reportServerError("study_set.download_failed", downloadError, { route: "/api/study-set" });
-    await settleClaim(false); return NextResponse.json({ error: "Couldn’t read that saved document. Check that it still exists, then try again." }, { status: 404 });
+    await settleClaim("released", undefined, "pre_charge_failure", 0); return NextResponse.json({ error: "Couldn’t read that saved document. Check that it still exists, then try again." }, { status: 404 });
   }
   const sizeError = documentSizeError(file.size, stored.kind);
-  if (sizeError) { await settleClaim(false); return NextResponse.json({ error: sizeError }, { status: 413 }); }
+  if (sizeError) { await settleClaim("released", undefined, "pre_charge_failure", 0); return NextResponse.json({ error: sizeError }, { status: 413 }); }
 
   fileBuffer = await file.arrayBuffer();
   const fileBytes = new Uint8Array(fileBuffer);
@@ -220,7 +233,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     pdfUnitsEstimated: pdfSize?.pagesEstimated,
     signal: deadline.signal,
   });
-  if (!source.ok) { await settleClaim(false); return NextResponse.json({ error: source.error }, { status: source.status }); }
+  if (!source.ok) { await settleClaim("released", undefined, "pre_charge_failure", 0); return NextResponse.json({ error: source.error }, { status: source.status }); }
   } finally {
     releaseGate();
   }
@@ -232,15 +245,15 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   // and (for Office files) have generation-ready markdown, so a
   // missing/corrupt/weak file never burns the hourly allowance.
   if (deadline.signal.aborted) {
-    await settleClaim(false);
+    await settleClaim("released", undefined, "pre_charge_failure", 0);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
   // 1-credit reservation so abort/timeout before delivery refunds.
   const charge = await consumeAiRequestUnits(supabase, "textbook_pdf", 1);
   if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
-  if (charge.result === "unavailable") { await settleClaim(false); return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 }); }
-  if (charge.result === "limited") { await settleClaim(false); return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 }); }
+  if (charge.result === "unavailable") { await settleClaim("released", undefined, "pre_charge_failure", 0); return NextResponse.json({ error: "Document study tools are temporarily unavailable. Please try again shortly." }, { status: 503 }); }
+  if (charge.result === "limited") { await settleClaim("released", undefined, "pre_charge_failure", 0); return NextResponse.json(accountCreditLimitBody("document credits"), { status: 429 }); }
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: deadline.attemptTimeoutMs(timeoutMs) } });
   let remoteFileName: string | undefined;
@@ -261,18 +274,18 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       }, { timeout: deadline.attemptTimeoutMs(timeoutMs), maxRetries: 0, signal: deadline.signal }), deadline.signal);
       let output: unknown;
       try { output = JSON.parse(interaction.output_text || ""); } catch {
-        await settleClaim(false);
+        await settleClaim("failed_charge_stands", 502, "generation_failed", 1);
         return NextResponse.json({ error: "The study set couldn’t be formatted this time. Try the document again." }, { status: 502 });
       }
       const generatedSet = (quizFormat === "essay" ? schemas.essay : schemas.mcq).safeParse(output);
-      if (!generatedSet.success) { await settleClaim(false); return NextResponse.json({ error: "The generated questions need another try. Retry with a different document or chapter." }, { status: 502 }); }
+      if (!generatedSet.success) { await settleClaim("failed_charge_stands", 502, "generation_failed", 1); return NextResponse.json({ error: "The generated questions need another try. Retry with a different document or chapter." }, { status: 502 }); }
       const data = generatedSet.data;
       const questions = data.quiz.questions.map((question) =>
         "modelAnswer" in question
           ? { kind: question.kind, prompt: question.prompt, options: [] as string[], answer: 0, modelAnswer: question.modelAnswer, marks: question.marks, topic: question.topic }
           : question
       );
-      await settleClaim(true);
+      await settleClaim("delivered", 200, "ok", 1);
       return NextResponse.json(
         {
           title: data.title,
@@ -313,7 +326,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       });
     }
     if (remoteFile.state !== "ACTIVE") {
-      await settleClaim(false);
+      await settleClaim("failed_charge_stands", 502, "generation_failed", 1);
       return NextResponse.json({ error: "Gemini couldn’t prepare that PDF. Try again or choose a shorter chapter." }, { status: 422 });
     }
 
@@ -333,16 +346,18 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     try {
       output = JSON.parse(interaction.output_text || "");
     } catch {
+      await settleClaim("failed_charge_stands", 502, "generation_failed", 1);
       return NextResponse.json({ error: "The study set couldn’t be formatted this time. Try the document again." }, { status: 502 });
     }
     const generatedSet = (quizFormat === "essay" ? schemas.essay : schemas.mcq).safeParse(output);
-    if (!generatedSet.success) return NextResponse.json({ error: "The generated questions need another try. Retry with a different document or chapter." }, { status: 502 });
+    if (!generatedSet.success) { await settleClaim("failed_charge_stands", 502, "generation_failed", 1); return NextResponse.json({ error: "The generated questions need another try. Retry with a different document or chapter." }, { status: 502 }); }
     const data = generatedSet.data;
     const questions = data.quiz.questions.map((question) =>
       "modelAnswer" in question
         ? { kind: question.kind, prompt: question.prompt, options: [] as string[], answer: 0, modelAnswer: question.modelAnswer, marks: question.marks, topic: question.topic }
         : question
     );
+    await settleClaim("delivered", 200, "ok", 1);
     return NextResponse.json(
       {
         title: data.title,
@@ -362,17 +377,21 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
-    await settleClaim(false);
     const status = statusOf(error);
     void reportServerError("study_set.failed", error, { route: "/api/study-set", status });
     if (deadline.signal.aborted) {
       const refunded = await refundAiRequestUnits(supabase, "textbook_pdf", 1, charge.reservationId);
+      await settleClaim(
+        refunded > 0 ? "released" : "failed_charge_stands",
+        undefined, "aborted", refunded > 0 ? 0 : 1);
       const failure = deadlineFailureBody(
         deadline,
         refunded > 0 ? "Your document credit was refunded." : "The 1 document credit for this attempt was used.",
       );
       return NextResponse.json(failure.body, { status: failure.status });
     }
+    // Provider failure: the 1 credit stands, so the key stays terminal.
+    await settleClaim("failed_charge_stands", status ?? 502, "provider_error", 1);
     if (status === 429) {
       // Study sets consume 1 document credit up front with no refund path.
       return NextResponse.json(

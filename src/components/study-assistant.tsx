@@ -9,6 +9,7 @@ import { RichText } from "@/components/rich-text";
 import { ProgrammeSelect, useProgramme } from "@/components/programme-select";
 import { CouncilPanel } from "@/components/council-panel";
 import { markdownToPlainText } from "@/lib/markdown-text";
+import { LogicalOperationKeys, operationSignature } from "@/lib/idempotency-client";
 import { councilChipAriaLabel, councilChipLabel, type CouncilInfo } from "@/lib/council";
 import {
   chatTitleFromMessages,
@@ -96,6 +97,7 @@ export function StudyAssistant({
   const [photo, setPhoto] = useState<{ base64: string; mimeType: "image/jpeg"; width: number; height: number; thumbnail: string; name: string } | null>(null);
   const [councilMarkdownConsent, setCouncilMarkdownConsent] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const operationKeys = useRef(new LogicalOperationKeys());
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
   // Load this account's saved conversations from this browser, and stay
@@ -297,12 +299,15 @@ export function StudyAssistant({
     setNotice("");
     setLoadingSeconds(0);
     setLoading(true);
+    const requestBody = JSON.stringify({ messages: next.slice(-12).map(({ role, content }) => ({ role, content })), programme: programme ?? undefined, council: councilOn, studyMode });
+    const operation = operationSignature(["assistant", requestBody]);
     try {
       const response = await fetch("/api/assistant", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ messages: next.slice(-12).map(({ role, content }) => ({ role, content })), programme: programme ?? undefined, council: councilOn, studyMode }),
+        headers: { "Content-Type": "application/json", "Idempotency-Key": operationKeys.current.keyFor(operation) },
+        body: requestBody,
       });
+      operationKeys.current.responseReceived(operation);
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The assistant couldn’t reply.");
       const reply: AssistantMessage = { role: "model", content: result.answer, council: result.council };
@@ -336,20 +341,23 @@ export function StudyAssistant({
     setNotice("");
     setLoadingSeconds(0);
     setLoading(true);
+    const requestBody = JSON.stringify({
+      image: { data: photo.base64, mimeType: photo.mimeType, width: photo.width, height: photo.height },
+      question: asked,
+      history: messages.slice(-6).map(({ role, content }) => ({ role, content: content.slice(0, 3000) })),
+      programme: programme ?? undefined,
+      council: councilOn,
+      councilMarkdownConsent,
+      studyMode,
+    });
+    const operation = operationSignature(["assistant-photo", requestBody]);
     try {
       const response = await fetch("/api/assistant/photo", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({
-          image: { data: photo.base64, mimeType: photo.mimeType, width: photo.width, height: photo.height },
-          question: asked,
-          history: messages.slice(-6).map(({ role, content }) => ({ role, content: content.slice(0, 3000) })),
-          programme: programme ?? undefined,
-          council: councilOn,
-          councilMarkdownConsent,
-          studyMode,
-        }),
+        headers: { "Content-Type": "application/json", "Idempotency-Key": operationKeys.current.keyFor(operation) },
+        body: requestBody,
       });
+      operationKeys.current.responseReceived(operation);
       const result = await response.json().catch(() => ({}));
       const extraction = result.extraction;
       if (extraction) {

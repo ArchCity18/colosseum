@@ -1,6 +1,7 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { LogicalOperationKeys, operationSignature } from "@/lib/idempotency-client";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -79,6 +80,7 @@ export function AcademicIntelligence({ results, settings, onChange, onCreateTask
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [extracting, setExtracting] = useState(false);
+  const operationKeys = useRef(new LogicalOperationKeys());
   const [file, setFile] = useState<File | null>(null);
   const [pastedText, setPastedText] = useState("");
   const [extracted, setExtracted] = useState<ExtractedRow[]>([]);
@@ -235,7 +237,13 @@ export function AcademicIntelligence({ results, settings, onChange, onCreateTask
       if (pastedText.trim()) form.set("text", pastedText.trim());
       form.set("defaultTerm", settings.currentSemester);
       form.set("scaleMax", String(settings.scaleMax));
-      const response = await fetch("/api/academic-extract", { method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() }, body: form });
+      const operation = operationSignature([
+        "academic-extract",
+        file ? [file.name, file.size, file.lastModified] : null,
+        pastedText.trim(), settings.currentSemester, settings.scaleMax,
+      ]);
+      const response = await fetch("/api/academic-extract", { method: "POST", headers: { "Idempotency-Key": operationKeys.current.keyFor(operation) }, body: form });
+      operationKeys.current.responseReceived(operation);
       const payload = await response.json();
       if (!response.ok) throw new Error(String(payload.error || "Could not read those results."));
       setExtracted(Array.isArray(payload.rows) ? payload.rows : []);

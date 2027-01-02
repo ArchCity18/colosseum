@@ -44,7 +44,7 @@ function makeDeps(overrides: DepsOverrides = {}): CouncilDeps & { consumed: () =
     ],
     consumeCredits: async (units: number): Promise<AiUnitsResult> => {
       credits += units;
-      return { result: "allowed", reservationId: "reservation-1", charged: units, staged: false };
+      return { result: "allowed", reservationId: "reservation-1", charged: units };
     },
     refundCredits: refundOverride ?? (async (units: number) => {
       credits -= units;
@@ -196,34 +196,31 @@ test("mixed member failures are not labelled a provider limit", async () => {
 test("gate limited/unavailable refuses before any generation", async () => {
   let generated = 0;
   const limited = makeDeps({
-    consumeCredits: async () => ({ result: "limited", reservationId: null, charged: 0, staged: false }),
+    consumeCredits: async () => ({ result: "limited", reservationId: null, charged: 0 }),
     askGemini: async () => { generated += 1; return "x"; },
   });
   assert.equal((await runCouncil(limited)).kind, "limited");
   const unavailable = makeDeps({
-    consumeCredits: async () => ({ result: "unavailable", reservationId: null, charged: 0, staged: false }),
+    consumeCredits: async () => ({ result: "unavailable", reservationId: null, charged: 0 }),
   });
   assert.equal((await runCouncil(unavailable)).kind, "unavailable");
   assert.equal(generated, 0);
 });
 
-test("staged fallback top-up refused: both answers, no fabricated verdict", async () => {
+test("atomic charge pays full council price once; no top-up calls", async () => {
   let calls = 0;
   const deps = makeDeps({
     consumeCredits: async (): Promise<AiUnitsResult> => {
       calls += 1;
-      return calls === 1
-        ? { result: "allowed", reservationId: null, charged: 1, staged: true }
-        : { result: "limited", reservationId: null, charged: 0, staged: true };
+      return { result: "allowed", reservationId: "reservation-1", charged: 3 };
     },
   });
   const outcome = await runCouncil(deps);
   assert.equal(outcome.kind, "ok");
   if (outcome.kind !== "ok") return;
-  assert.equal(outcome.result.council.confidence, null);
-  assert.equal(outcome.result.council.members.length, 2);
-  assert.match(outcome.result.council.incomplete ?? "", /Not enough assistant credits/);
-  assert.equal(outcome.result.council.creditsCharged, 1);
+  assert.equal(calls, 1, "exactly one atomic charge, never staged top-ups");
+  assert.equal(outcome.result.council.creditsCharged, 3);
+  assert.equal(outcome.reservationId, "reservation-1");
 });
 
 test("all judges failing returns member answers, no verdict", async () => {

@@ -32,7 +32,6 @@
  *  - all members fail  -> refunded down to the 1-credit gate.
  *  - judges all fail   -> member answers shown, still 3 (three
  *    models did run).
- *  - pre-0021 fallback -> staged single credits, topped up after
  *    members answer; if the top-up is refused, both answers are
  *    shown without a verdict, never a silent downgrade.
  */
@@ -219,11 +218,13 @@ export type CouncilDeps = {
 };
 
 export type CouncilOutcome =
-  | { kind: "ok"; result: CouncilResult }
+  // reservationId is server-side only (idempotency binding); routes
+  // must never return it to the browser.
+  | { kind: "ok"; result: CouncilResult; reservationId: string | null }
   | { kind: "limited" }
   | { kind: "unavailable" }
-  | { kind: "all-members-failed"; errors: unknown[]; providerRateLimited: boolean }
-  | { kind: "aborted"; creditsCharged: number };
+  | { kind: "all-members-failed"; errors: unknown[]; providerRateLimited: boolean; creditsCharged: number; reservationId: string | null }
+  | { kind: "aborted"; creditsCharged: number; reservationId: string | null };
 
 /* ------------------------------------------------------------------ */
 /* Failure reasons (plain words for students, never raw provider text) */
@@ -331,7 +332,7 @@ function member(id: CouncilMemberId, answer: string): CouncilMember {
 
 export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   // Aborted before charging: no charge, no provider call.
-  if (deps.signal?.aborted) return { kind: "aborted", creditsCharged: 0 };
+  if (deps.signal?.aborted) return { kind: "aborted", creditsCharged: 0, reservationId: null };
   // Full price up front, all-or-nothing: no free generation at the
   // limit, and no verdict for fewer credits than the price.
   const charge = await deps.consumeCredits(COUNCIL_CREDIT_COST);
@@ -396,11 +397,13 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
       // Nothing was delivered: refund down to the delivered-work
       // gate only (0 for text council, 1 when photo markdown stands).
       await refundDownTo(deps.abortGateCredits ?? 0);
-      return { kind: "aborted", creditsCharged };
+      return { kind: "aborted", creditsCharged, reservationId: charge.reservationId };
     }
     await refundDownTo(SINGLE_ANSWER_CREDIT_COST);
     return {
       kind: "all-members-failed",
+      creditsCharged,
+      reservationId: charge.reservationId,
       errors,
       // Distinct provider-limit state (audit P0-2): every member was
       // rate-limited, so this is the shared provider ceiling, not the
@@ -414,12 +417,13 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   if (members.length === 1) {
     if (deps.signal?.aborted) {
       await refundDownTo(deps.abortGateCredits ?? 0);
-      return { kind: "aborted", creditsCharged };
+      return { kind: "aborted", creditsCharged, reservationId: charge.reservationId };
     }
     await refundDownTo(SINGLE_ANSWER_CREDIT_COST);
     const why = failures.length > 0 ? `${failures.map(failureNote).join(" and ")} — ` : "";
     return {
       kind: "ok",
+      reservationId: charge.reservationId,
       result: {
         answer: members[0].answer,
         council: {
@@ -438,45 +442,16 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
   }
 
   // At least two members answered. The atomic charge already paid
-  // in full; only the pre-0021 staged fallback may still owe the
-  // remainder. If it cannot be charged, no verdict is produced --
-  // the student is told plainly and shown both answers.
-  while (creditsCharged < COUNCIL_CREDIT_COST) {
-    const extra = await deps.consumeCredits(1);
-    if (extra.result !== "allowed") {
-      return {
-        kind: "ok",
-        result: {
-          answer: members[0].answer,
-          council: {
-            confidence: null,
-            agreement: [],
-            differences: [],
-            members,
-            tiebreakerUsed: false,
-            substituted,
-            notices,
-            incomplete:
-              extra.result === "unavailable"
-                ? `The credit check was unavailable, so no verdict was produced. You were charged ${creditsCharged} credit${creditsCharged === 1 ? "" : "s"} for the models' answers below — please try again in a minute.`
-                : `Not enough assistant credits left for a full council verdict (it uses 3). You were charged ${creditsCharged} credit${creditsCharged === 1 ? "" : "s"} for the models' answers below, without a verdict — turn AI Council off to ask with 1 credit.`,
-            creditsCharged,
-          },
-        },
-      };
-    }
-    creditsCharged += extra.charged;
-  }
-
+  // the full council price up front (no staged fallback exists).
   const tiebreakerUsed = false;
   if (deps.signal?.aborted) {
     await refundDownTo(deps.abortGateCredits ?? 0);
-    return { kind: "aborted", creditsCharged };
+    return { kind: "aborted", creditsCharged, reservationId: charge.reservationId };
   }
   const judged = await judgeWithFallback(deps, members, failedMemberIds);
   if (!judged.output && deps.signal?.aborted) {
     await refundDownTo(deps.abortGateCredits ?? 0);
-    return { kind: "aborted", creditsCharged };
+    return { kind: "aborted", creditsCharged, reservationId: charge.reservationId };
   }
 
   if (!judged.output) {
@@ -488,6 +463,7 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
         : "";
     return {
       kind: "ok",
+      reservationId: charge.reservationId,
       result: {
         answer: lead.answer,
         council: {
@@ -513,6 +489,7 @@ export async function runCouncil(deps: CouncilDeps): Promise<CouncilOutcome> {
 
   return {
     kind: "ok",
+    reservationId: charge.reservationId,
     result: {
       answer: first.verdict,
       council: {

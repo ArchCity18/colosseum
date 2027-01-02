@@ -9,7 +9,7 @@ import {
   type RouteDeadline,
 } from "@/lib/api-reliability";
 import {
-  claimDurableIdempotency, settleDurableIdempotency,
+  claimDurableIdempotency, hashIdempotencyPayload, settleDurableIdempotency,
 } from "@/lib/durable-idempotency";
 import { approvalClaimKey, LOCAL_APPROVAL_KINDS } from "@/lib/agent-approval";
 import {
@@ -33,11 +33,10 @@ export const runtime = "nodejs";
  * claiming the same approval gets duplicate_in_flight/completed
  * and must not execute.
  *
- * Fail-closed degradation: pre-0030 the scope is unknown to the
- * RPC (or pre-0029 the RPC is missing and the claim would only be
- * in-memory). Either way this route refuses with 503 and the
- * panel executes nothing — apply 0030 before merging this change
- * so production never sees that state. No credits are involved.
+ * Fail closed: if the claim RPC is missing or errors (migration
+ * drift), this route refuses with 503 and the panel executes
+ * nothing. Apply 0031 before merging this change so production
+ * never sees that state. No credits are involved.
  *
  * The claim key is derived server-side from the approval hash;
  * the client cannot choose keys, scopes, or another account (the
@@ -115,8 +114,8 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (body.action === "settle") {
     const settled = await settleDurableIdempotency(
       supabase, "eddy-approval", key, body.claimToken,
-      body.outcome === "completed",
-      { status: 200, code: body.outcome === "completed" ? "approved" : "released" });
+      body.outcome === "completed" ? "delivered" : "released",
+      { status: 200, code: body.outcome === "completed" ? "approved" : "released", netCreditsCharged: 0 });
     if (!settled.ok) {
       logServerEvent("warn", "agent.approval_settle_failed",
         { route: "/api/agent/approval", reason: settled.reason, outcome: body.outcome });
@@ -151,14 +150,17 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   }
 
   const claim = await claimDurableIdempotency(
-    supabase, "eddy-approval", data.user.id, key);
+    supabase, "eddy-approval", key,
+    hashIdempotencyPayload("eddy-approval", {
+      approvalHash: body.approvalHash,
+      kind: body.kind,
+      expiresAt: body.expiresAt,
+    }));
   switch (claim.state) {
     case "claimed":
       approvalMetric("claimed", "none");
-      if (!claim.durable || !claim.claimToken) {
-        // Pre-0030/pre-0029: an in-memory claim is not single-use
-        // across tabs/devices, so refuse rather than pretend.
-        await claim.settle(false);
+      if (!claim.claimToken) {
+        await claim.settle("released", { netCreditsCharged: 0 });
         logServerEvent("warn", "agent.approval_claim_unavailable",
           { route: "/api/agent/approval", reason: "pre-migration" });
         return NextResponse.json(
@@ -172,6 +174,11 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       return NextResponse.json(
         { error: "This approval is already being used in another tab or device, so it cannot run again here.",
           code: "approval_in_flight" },
+        { status: 409, ...NO_STORE });
+    case "payload_conflict":
+      return NextResponse.json(
+        { error: "This approval was already used for a different action, so it cannot run again. Ask Eddy again if you want it repeated.",
+          code: "approval_already_used" },
         { status: 409, ...NO_STORE });
     case "duplicate_completed":
       return NextResponse.json(

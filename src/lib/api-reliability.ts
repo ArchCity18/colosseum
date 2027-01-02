@@ -1,17 +1,16 @@
 /**
  * Shared API reliability primitives (Stage 3): actual-byte request
- * body caps, route deadlines with client-abort propagation, a bounded
- * extraction gate, and a partial (in-memory) idempotency guard.
+ * body caps, route deadlines with client-abort propagation, and a
+ * bounded extraction gate. Idempotency is mandatory and durable in
+ * Postgres (migration 0031, src/lib/durable-idempotency.ts); there
+ * is no in-memory fallback.
  *
  * Framework-free on purpose: routes own NextResponse shaping, this
  * module owns the counting/semaphore/deadline logic so it can be
  * unit-tested with synthetic streams (api-reliability.test.ts).
  *
  * Single-instance limit, stated plainly: the extraction gate
- * lives in process memory and bounds one Render instance. The
- * idempotency guard below is now only the pre-migration fallback:
- * durable claims live in Postgres (migration 0029,
- * src/lib/durable-idempotency.ts) once Archilles applies it.
+ * lives in process memory and bounds one Render instance.
  */
 
 /* ------------------------------------------------------------------ */
@@ -595,89 +594,5 @@ export function extractionBusyBody(error: ExtractionBusyError) {
       ? "You have several document conversions running already. Wait for one to finish, then try again — no credits were charged."
       : "Document conversion is busy right now. Please try again in a few seconds — no credits were charged.",
     code: error.code,
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* Idempotency guard (in-memory fallback, single instance)           */
-/* ------------------------------------------------------------------ */
-
-export type IdempotencyClaim =
-  | { state: "claimed"; settle: (delivered: boolean) => void }
-  | { state: "duplicate_in_flight" }
-  | { state: "duplicate_completed" }
-  | { state: "no_key" };
-
-/**
- * Stops a duplicate submission (double-click, client retry reusing
- * the same Idempotency-Key) from charging twice on this instance.
- * A claim that fails before delivery is released so an honest retry
- * can run; a delivered claim is remembered for the window so a
- * replay is refused with 409 instead of a second charge. The
- * response body is never cached (it may contain document markdown).
- *
- * NOT durable by itself: a restart, a second instance, or a retry
- * after the window can still double-charge. Routes claim durably
- * via claimDurableIdempotency (0029) and use this guard only when
- * that migration has not been applied yet.
- */
-export class IdempotencyGuard {
-  private entries = new Map<string, { state: "in_flight" | "completed"; expiresAt: number }>();
-  private readonly now: () => number;
-
-  constructor(
-    private readonly windowMs = 10 * 60 * 1000,
-    now: () => number = Date.now,
-  ) {
-    this.now = now;
-  }
-
-  claim(scope: string, userId: string, key: string | null | undefined): IdempotencyClaim {
-    if (!key || !/^[A-Za-z0-9._-]{8,128}$/.test(key)) return { state: "no_key" };
-    const id = `${scope}\n${userId}\n${key}`;
-    const now = this.now();
-    // Opportunistic sweep so the map cannot grow unboundedly.
-    if (this.entries.size > 512) {
-      for (const [entryId, entry] of this.entries) {
-        if (entry.expiresAt <= now) this.entries.delete(entryId);
-      }
-    }
-    const existing = this.entries.get(id);
-    if (existing && existing.expiresAt > now) {
-      return existing.state === "in_flight"
-        ? { state: "duplicate_in_flight" }
-        : { state: "duplicate_completed" };
-    }
-    this.entries.set(id, { state: "in_flight", expiresAt: now + this.windowMs });
-    let settled = false;
-    return {
-      state: "claimed",
-      settle: (delivered: boolean) => {
-        if (settled) return;
-        settled = true;
-        if (delivered) {
-          this.entries.set(id, { state: "completed", expiresAt: this.now() + this.windowMs });
-        } else {
-          this.entries.delete(id);
-        }
-      },
-    };
-  }
-}
-
-const guardGlobal = globalThis as typeof globalThis & {
-  __colosseumIdempotencyGuard?: IdempotencyGuard;
-};
-export function generationIdempotencyGuard(): IdempotencyGuard {
-  guardGlobal.__colosseumIdempotencyGuard ??= new IdempotencyGuard();
-  return guardGlobal.__colosseumIdempotencyGuard;
-}
-
-export function duplicateRequestBody(state: "duplicate_in_flight" | "duplicate_completed") {
-  return {
-    error: state === "duplicate_in_flight"
-      ? "That exact request is already running. Wait for it to finish instead of sending it again — you have not been charged twice."
-      : "That exact request already finished. Send a new request if you want another result — you have not been charged twice.",
-    code: API_ERROR_CODES.duplicateRequest,
   };
 }

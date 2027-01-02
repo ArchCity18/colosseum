@@ -23,7 +23,8 @@ import {
   readJsonBody, providerGate, ExtractionBusyError, extractionBusyBody, type RouteDeadline,
 } from "@/lib/api-reliability";
 import {
-  claimDurableIdempotency, idempotencyRefusal,
+  claimDurableIdempotency, hashIdempotencyPayload, idempotencyKeyRefusal,
+  idempotencyRefusal, type IdempotencyOutcome,
 } from "@/lib/durable-idempotency";
 
 export const runtime = "nodejs";
@@ -64,6 +65,8 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
+  const keyRefusal = idempotencyKeyRefusal(request.headers.get("idempotency-key"));
+  if (keyRefusal) return NextResponse.json(keyRefusal.body, { status: keyRefusal.status });
   if (!agentEnabled()) {
     // Kill switch: refused before auth/charge; no credits move.
     metric("disabled", "disabled", "no-charge", { errorClass: "disabled" });
@@ -126,23 +129,31 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     }, { headers: { "Cache-Control": "private, no-store" } });
   }
 
-  // Duplicate submission guard (in-memory, single instance): a
-  // retry reusing the same Idempotency-Key never charges twice.
+  // Mandatory payload-bound claim before charging: a retry reusing
+  // the same key+payload never charges twice; same key with a
+  // different goal/budget/snapshot/memory is a 409 conflict.
   const claim = await claimDurableIdempotency(
-    supabase, "agent", data.user.id, request.headers.get("idempotency-key"));
+    supabase, "agent", request.headers.get("idempotency-key"),
+    hashIdempotencyPayload("agent", {
+      goal: parsed.data.goal,
+      budgetAssistantCredits: parsed.data.budgetAssistantCredits,
+      snapshot,
+      memory: usableMemory ?? null,
+    }));
   const idempotencyBlock = idempotencyRefusal(claim);
   if (idempotencyBlock) {
     return NextResponse.json(idempotencyBlock.body, { status: idempotencyBlock.status });
   }
   const settleClaim = async (
-    delivered: boolean, status?: number, code?: string,
+    outcome: IdempotencyOutcome, status?: number, code?: string,
+    netCreditsCharged?: number,
   ) => {
-    if (claim.state === "claimed" || claim.state === "no_key") {
-      await claim.settle(delivered, { status, code });
+    if (claim.state === "claimed") {
+      await claim.settle(outcome, { status, code, netCreditsCharged });
     }
   };
   if (deadline.signal.aborted) {
-    await settleClaim(false);
+    await settleClaim("released", undefined, "aborted_before_charge", 0);
     const failure = deadlineFailureBody(deadline, "Nothing was charged.");
     return NextResponse.json(failure.body, { status: failure.status });
   }
@@ -152,14 +163,14 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     metric("charge", "limited", "no-charge", {
       errorClass: "account-limit", budgetCredits: parsed.data.budgetAssistantCredits,
     });
-    await settleClaim(false);
+    await settleClaim("released", 429, "credit_limited", 0);
     return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
   }
   if (charge.result === "unavailable") {
     metric("charge", "unavailable", "no-charge", {
       errorClass: "charge-unavailable", budgetCredits: parsed.data.budgetAssistantCredits,
     });
-    await settleClaim(false);
+    await settleClaim("released", 503, "charge_unavailable", 0);
     return NextResponse.json({ error: "Eddy is temporarily unavailable. Please try again shortly." }, { status: 503 });
   }
 
@@ -224,17 +235,26 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
         budgetCredits: parsed.data.budgetAssistantCredits,
       });
     // A confirmed-refunded run delivered nothing, so an honest retry
-    // reusing the key may run. If the refund failed, settle completed
-    // so a retry cannot charge a second time for the same attempt.
-    await settleClaim(!decision.refundBase || !refundConfirmed);
+    // reusing the key may run (released). If the refund failed, the
+    // charge stands and the key stays terminal so a retry cannot
+    // charge a second time for the same attempt.
+    await settleClaim(
+      decision.refundBase
+        ? (refundConfirmed ? "released" : "failed_charge_stands")
+        : "delivered",
+      200, outcome.status.replace(/-/g, "_"),
+      outcome.credits.baseAssistant);
     return NextResponse.json(outcome, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const refunded = await refundAiRequestUnits(
       supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits, charge.reservationId);
     const refundConfirmed = refunded >= AGENT_PRICING.baseRunAssistantCredits;
-    // Unconfirmed refund: settle completed so retrying the same key
-    // cannot double-charge; confirmed refund frees an honest retry.
-    await settleClaim(!refundConfirmed);
+    // Unconfirmed refund: the charge stands, so retrying the same
+    // key cannot double-charge; confirmed refund frees an honest retry.
+    await settleClaim(
+      refundConfirmed ? "released" : "failed_charge_stands",
+      undefined, "route_error",
+      refundConfirmed ? 0 : AGENT_PRICING.baseRunAssistantCredits);
     metric("route", "error", refundConfirmed ? "refunded" : "refund-failed", {
       errorClass: refundConfirmed ? "route-error" : "refund-failed",
       model: modelAttempts[modelAttempts.length - 1],
