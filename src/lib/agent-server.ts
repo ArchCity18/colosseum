@@ -52,8 +52,9 @@ export function toContents(transcript: AgentTranscriptEntry[]): Content[] {
   for (const entry of transcript) {
     if (entry.role === "tool-call") {
       const last = contents[contents.length - 1];
-      const part = { functionCall: { name: entry.name, args: entry.args } };
-      if (last?.role === "model" && last.parts?.every((p) => "functionCall" in p)) last.parts.push(part);
+      const part = { functionCall: { name: entry.name, args: entry.args },
+        ...(entry.thoughtSignature ? { thoughtSignature: entry.thoughtSignature } : {}) };
+      if (last?.role === "model" && last.parts?.every((p) => "functionCall" in p || "text" in p)) last.parts.push(part);
       else contents.push({ role: "model", parts: [part] });
     } else if (entry.role === "tool-result") {
       const last = contents[contents.length - 1];
@@ -64,7 +65,8 @@ export function toContents(transcript: AgentTranscriptEntry[]): Content[] {
     } else if (entry.role === "user") {
       contents.push({ role: "user", parts: [{ text: entry.content }] });
     } else {
-      contents.push({ role: "model", parts: [{ text: entry.content }] });
+      contents.push({ role: "model", parts: [{ text: entry.content,
+        ...(entry.thoughtSignature ? { thoughtSignature: entry.thoughtSignature } : {}) }] });
     }
   }
   return contents;
@@ -76,12 +78,19 @@ export function geminiAgentModel(
   /** Observability only: which model each attempt actually used. */
   onModelAttempt?: (model: string) => void,
 ): AgentModel {
+  // Thought signatures are model-family/tier bound. Once a model
+  // emits a function call, pin that exact model for later steps;
+  // switching on 429 would send its signature to an incompatible
+  // model and 400. Pre-tool failures still use the full fallback.
+  let pinnedModel: string | undefined;
   return async ({ system, transcript, signal }) => {
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: { timeout: Math.min(30_000, attemptTimeoutMs()) },
     });
+    let usedModel = pinnedModel;
     const response = await withModelFallback((model) => {
+      usedModel = model;
       onModelAttempt?.(model);
       return ai.models.generateContent({
       model,
@@ -95,10 +104,23 @@ export function geminiAgentModel(
         })) }],
       },
       });
-    }, signal);
-    const calls = (response.functionCalls ?? [])
-      .filter((call) => call.name)
-      .map((call) => ({ name: call.name as string, args: (call.args ?? {}) as Record<string, unknown> }));
-    return { text: response.text?.trim() || undefined, toolCalls: calls.length ? calls : undefined };
+    }, signal, pinnedModel ? [pinnedModel] : undefined);
+    // Preserve Gemini 3 thought signatures exactly on the parts
+    // that carried them. response.functionCalls strips them, and
+    // omitting the first functionCall signature on the next step
+    // is a strict 400 — the live 2-step degraded-mode root cause.
+    const parts = response.candidates?.[0]?.content?.parts ?? [];
+    const calls = parts.flatMap((part) => part.functionCall?.name ? [{
+      name: part.functionCall.name,
+      args: (part.functionCall.args ?? {}) as Record<string, unknown>,
+      thoughtSignature: part.thoughtSignature,
+    }] : []);
+    if (calls.length && usedModel) pinnedModel = usedModel;
+    const textPart = [...parts].reverse().find((part) => part.text?.trim());
+    return {
+      text: response.text?.trim() || undefined,
+      textThoughtSignature: calls.length ? textPart?.thoughtSignature : undefined,
+      toolCalls: calls.length ? calls : undefined,
+    };
   };
 }

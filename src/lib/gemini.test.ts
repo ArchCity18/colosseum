@@ -46,3 +46,14 @@ describe("gemini model fallback", () => {
     assert.equal(calls, 1);
   });
 });
+
+describe("pinned model chain", () => {
+  test("explicit single-model chain never switches on 429", async () => {
+    const tried: string[] = [];
+    await assert.rejects(withModelFallback(async (model) => {
+      tried.push(model);
+      throw Object.assign(new Error("quota"), { status: 429 });
+    }, undefined, ["gemini-3.5-flash-lite"]));
+    assert.deepEqual(tried, ["gemini-3.5-flash-lite"]);
+  });
+});

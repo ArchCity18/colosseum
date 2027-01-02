@@ -28,8 +28,9 @@ export function isModelFallbackError(error: unknown): boolean {
 export async function withModelFallback<T>(
   run: (model: string) => Promise<T>,
   signal?: AbortSignal,
+  chain?: string[],
 ): Promise<T> {
-  const models = geminiModelChain();
+  const models = chain?.length ? [...new Set(chain)] : geminiModelChain();
   let lastError: unknown;
   for (const [index, model] of models.entries()) {
     try {
