@@ -36,15 +36,13 @@ type DashboardProps = {
   dataError: boolean;
 };
 
+// Hick's law: four recognisable starting points, not eight competing
+// ones. Everything else stays one tap away in navigation.
 const quickActions = [
-  { label: "Create study group", href: "/groups", icon: UsersRound },
-  { label: "Upload resource", href: "/resources", icon: Upload },
-  { label: "Make textbook chapter", href: "/textbook", icon: BookOpenText },
-  { label: "Create flashcards", href: "/flashcards", icon: Layers3 },
-  { label: "Start quiz", href: "/quizzes", icon: BookOpen },
-  { label: "Ask AI assistant", href: "/assistant", icon: Sparkles },
-  { label: "Upload academic results", href: "/academic", icon: ChartNoAxesCombined },
-  { label: "Add study task", href: "/planner", icon: CalendarDays },
+  { label: "Upload a document", href: "/textbook", icon: Upload },
+  { label: "Review flashcards", href: "/flashcards", icon: Layers3 },
+  { label: "Start a quiz", href: "/quizzes", icon: BookOpen },
+  { label: "Ask the assistant", href: "/assistant", icon: Sparkles },
 ];
 
 function shortDate(value: string | null) {
@@ -124,6 +122,13 @@ export function DashboardOverview(props: DashboardProps) {
     local.decks.length + local.quizzes.length > 0 ? `${local.decks.length + local.quizzes.length}` : "—";
   const learningProgressContext =
     local.decks.length + local.quizzes.length > 0 ? "study sets" : "no study sets yet";
+  // One obvious next step (choice architecture): due reviews first,
+  // then the nearest task, then starting a first study set.
+  const primaryAction = dueCards > 0
+    ? { label: `Review ${dueCards} due card${dueCards === 1 ? "" : "s"}`, href: "/flashcards" }
+    : combinedTasks.length > 0
+      ? { label: "Open study planner", href: "/planner" }
+      : { label: "Upload a document", href: "/textbook" };
 
   return (
     <>
@@ -141,8 +146,8 @@ export function DashboardOverview(props: DashboardProps) {
           <Link className="button button-secondary" href="/academic">
             Academic intelligence
           </Link>
-          <Link className="button button-primary" href="/groups">
-            <Plus size={15} /> Study group
+          <Link className="button button-primary" href={primaryAction.href}>
+            {primaryAction.label} <ArrowRight size={15} />
           </Link>
         </div>
       </header>
@@ -163,7 +168,7 @@ export function DashboardOverview(props: DashboardProps) {
         </div>
       )}
 
-      <section className="stat-grid">
+      <section className="stat-grid" aria-label="Where you stand">
         <Link className="stat-card" href="/courses">
           <div className="stat-label">
             <span>Active courses</span>

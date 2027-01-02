@@ -113,3 +113,29 @@ test("login story mentions Eddy; loading shell is branded and themed", () => {
   const design = read("src/app/design.css");
   assert.match(design, /\.app-loading \{[^}]*background: var\(--bg\);/);
 });
+
+const motionCss = readFileSync(join(process.cwd(), "src/app/motion.css"), "utf8");
+const layout = readFileSync(join(process.cwd(), "src/app/layout.tsx"), "utf8");
+
+test("motion layer: one token scale, imported before responsive layer", () => {
+  for (const token of ["--motion-press: 120ms", "--motion-close: 150ms",
+    "--motion-open: 250ms", "--motion-stagger: 40ms"]) {
+    assert.ok(motionCss.includes(token), `missing ${token}`);
+  }
+  assert.ok(layout.indexOf('"./motion.css"') < layout.indexOf('"./mobile-responsive.css"'));
+});
+
+test("motion layer: press feedback, capped stagger, hover only fine pointer", () => {
+  assert.match(motionCss, /:active \{[^}]*scale\(0\.97\)/);
+  assert.match(motionCss, /nth-child\(n \+ 5\)/);
+  assert.match(motionCss, /@media \(hover: hover\) and \(pointer: fine\)/);
+  assert.doesNotMatch(motionCss, /animation:[^;]*infinite/);
+});
+
+test("motion layer: reduced motion removes travel, focus stays instant", () => {
+  const reduced = motionCss.slice(motionCss.indexOf("prefers-reduced-motion: reduce"));
+  assert.match(reduced, /animation: none/);
+  assert.match(reduced, /transition: none/);
+  assert.match(reduced, /transform: none/);
+  assert.match(motionCss, /:focus-visible \{\s*outline: 3px/);
+});
