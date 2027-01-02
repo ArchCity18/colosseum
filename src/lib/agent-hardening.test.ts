@@ -397,3 +397,42 @@ test("audit stage1 fallback: model garbage/timeout/wrong-tool still answers core
   assert.match(server, /enum: \["style", "exam", "correction"\]/);
   assert.match(server, /one model turn carrying every functionCall/);
 });
+
+test("degraded weakest: Gemini thought signature survives tool step; 400/429 copy honest", async () => {
+  const { toContents } = await import("./agent-server");
+  const seen: unknown[] = [];
+  let call = 0;
+  const model: AgentModel = async ({ transcript }) => {
+    call += 1;
+    if (call === 1) return { toolCalls: [{ name: "due_and_weak", args: {}, thoughtSignature: "sig-step-1" }] };
+    seen.push(structuredClone(transcript));
+    return { text: "Drill the DBMS deck first today; its lapse-heavy due card is the highest-value review." };
+  };
+  const ok = await runAgentHarness({ model, snapshot, goal: "Find my weakest topics", budgetAssistantCredits: 2, now });
+  assert.equal(ok.degraded, undefined);
+  assert.equal(ok.steps, 2);
+  assert.match(JSON.stringify(seen), /sig-step-1/);
+  const contents = toContents([
+    { role: "user", content: "weakest" },
+    { role: "tool-call", name: "due_and_weak", args: {}, thoughtSignature: "sig-step-1" },
+    { role: "tool-result", name: "due_and_weak", result: { dueCount: 113 } },
+  ]);
+  assert.equal(contents[1].parts?.[0].thoughtSignature, "sig-step-1");
+
+  for (const [status, pattern] of [[400, /provider rejected/], [429, /shared AI provider limit/]] as const) {
+    let n = 0;
+    const failing: AgentModel = async () => {
+      n += 1;
+      if (n === 1) return { toolCalls: [{ name: "due_and_weak", args: {}, thoughtSignature: "sig" }] };
+      throw Object.assign(new Error("provider"), { status });
+    };
+    const out = await runAgentHarness({ model: failing, snapshot, goal: "Find my weakest topics", budgetAssistantCredits: 2, now });
+    assert.equal(out.degraded, true);
+    assert.equal(out.steps, 2);
+    assert.equal(out.credits.baseAssistant, 0);
+    assert.match(out.answer, pattern);
+  }
+  const server = readFileSync(new URL("./agent-server.ts", import.meta.url), "utf8");
+  assert.match(server, /candidates\?\.\[0\]\?\.content\?\.parts/);
+  assert.match(server, /pinnedModel \? \[pinnedModel\]/);
+});

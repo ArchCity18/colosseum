@@ -97,11 +97,16 @@ const WRITE_TOOLS = new Set<string>(AGENT_TOOLS.filter((t) => t.kind !== "read")
 
 export type AgentTranscriptEntry =
   | { role: "user"; content: string }
-  | { role: "model"; content: string }
-  | { role: "tool-call"; name: string; args: Record<string, unknown> }
+  | { role: "model"; content: string; thoughtSignature?: string }
+  | { role: "tool-call"; name: string; args: Record<string, unknown>; thoughtSignature?: string }
   | { role: "tool-result"; name: string; result: unknown };
 
-export type AgentModelTurn = { text?: string; toolCalls?: { name: string; args: Record<string, unknown> }[] };
+export type AgentModelTurn = {
+  text?: string;
+  /** Gemini 3 encrypted reasoning state; opaque, provider-only. */
+  textThoughtSignature?: string;
+  toolCalls?: { name: string; args: Record<string, unknown>; thoughtSignature?: string }[];
+};
 export type AgentModel = (input: {
   system: string;
   transcript: AgentTranscriptEntry[];
@@ -747,7 +752,12 @@ export async function runAgentHarness(input: {
     entries.push(audit("degraded-fallback", `${coreIntent.kind}: ${reason}`, now));
     loop.push({ iteration: steps, phase: "reflect",
       detail: `model ${reason} — deterministic ${coreIntent.kind} fallback, base charge refunded` });
-    const label = "Degraded mode: the model couldn't finish, so Eddy answered deterministically from your own data and the base charge is refunded.\n\n";
+    const cause = reason === "provider-limit"
+      ? "the shared AI provider limit was hit — wait a minute and try again for the full model answer"
+      : reason === "timeout" ? "the model timed out"
+      : reason === "request-rejected" ? "the provider rejected the tool conversation"
+      : "the model couldn't finish";
+    const label = `Degraded mode: ${cause}, so Eddy answered deterministically from your own data and the base charge is refunded.\n\n`;
     let out: AgentRunResult;
     if (coreIntent.kind === "weakest") {
       const weak = dueAndWeak(input.snapshot, input.memory, now);
@@ -944,7 +954,7 @@ export async function runAgentHarness(input: {
     if (calls.length > 4) {
       entries.push(audit("tool-calls-capped", `${calls.length} calls requested, 4 allowed per step`, now));
     }
-    if (turn.text?.trim()) transcript.push({ role: "model", content: turn.text.trim().slice(0, 2_000) });
+    if (turn.text?.trim()) transcript.push({ role: "model", content: turn.text.trim().slice(0, 2_000), thoughtSignature: turn.textThoughtSignature });
     let validCalls = 0;
     for (const call of calls.slice(0, 4)) {
       // Unknown tool names never enter the provider transcript: a
@@ -957,7 +967,7 @@ export async function runAgentHarness(input: {
         continue;
       }
       validCalls += 1;
-      transcript.push({ role: "tool-call", name: call.name, args: call.args ?? {} });
+      transcript.push({ role: "tool-call", name: call.name, args: call.args ?? {}, thoughtSignature: call.thoughtSignature });
       const schema = argsSchemas[call.name];
       const parsed = schema?.safeParse(call.args ?? {});
       if (!schema || !parsed?.success) {
