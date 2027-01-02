@@ -274,3 +274,61 @@ input:disabled, textarea:disabled, select:disabled {
     transform: none;
   }
 }
+
+/* Button borders (UI Stage 6 follow-up, Archilles 2027-01-02): one
+   coherent system across primary/secondary/ghost/danger/icon/tabs/
+   chips. Audit found secondary/danger/council borders at 1.47:1
+   (near-invisible), council chips 1.5px vs 1px elsewhere, Eddy
+   approve/decline at 14px radius vs pill everywhere else, danger
+   text overridden to ink by a later layer, tabs' active state with
+   no border, icon/delete targets borderless with no hover edge.
+   Psychology: recognition (same edge = same affordance), trust
+   (danger reads danger before the tap), calm (ghost stays quiet
+   until hover), Fitts unchanged (44px targets untouched). */
+.button, .subtle-button, .quick-action-chip, .agent-chip,
+.council-chip, .confidence-picker button, .google-auth-button,
+.sidebar-create, .agent-approve, .agent-decline, .agent-option,
+.flashcard-rating {
+  border-width: var(--btn-border-width);
+  border-style: solid;
+  border-radius: var(--radius-pill);
+}
+.button-secondary, .quick-action-chip, .agent-chip, .council-chip,
+.confidence-picker button, .google-auth-button, .sidebar-create,
+.agent-decline, .flashcard-rating {
+  border-color: var(--btn-border);
+}
+.button-primary, .agent-approve {
+  border-color: var(--green);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), var(--shadow-sm);
+}
+.subtle-button, .icon-button, .delete-button {
+  border: var(--btn-border-width) solid transparent;
+  border-radius: var(--radius-pill);
+}
+.button.danger-button {
+  color: var(--danger);
+  border-color: var(--btn-border-danger);
+  background: var(--panel);
+}
+.council-chip.active, .confidence-picker button.is-active,
+.council-member-tabs button.active { border-color: var(--green); }
+.ai-tabs { border-color: var(--btn-border); }
+.ai-tabs button { border: var(--btn-border-width) solid transparent; }
+.ai-tabs button.is-active {
+  border-color: var(--btn-border);
+  box-shadow: var(--shadow-sm);
+}
+@media (hover: hover) and (pointer: fine) {
+  .button-secondary:hover:not(:disabled), .quick-action-chip:hover:not(:disabled),
+  .agent-chip:hover:not(:disabled), .council-chip:hover:not(:disabled),
+  .confidence-picker button:hover:not(:disabled),
+  .google-auth-button:hover:not(:disabled), .sidebar-create:hover,
+  .agent-decline:hover:not(:disabled), .flashcard-rating:hover:not(:disabled),
+  .subtle-button:hover:not(:disabled), .icon-button:hover:not(:disabled) {
+    border-color: var(--green);
+  }
+  .button.danger-button:hover:not(:disabled),
+  .delete-button:hover:not(:disabled) { border-color: var(--danger); }
+  .button-primary:hover:not(:disabled) { border-color: var(--green-dark); }
+}
