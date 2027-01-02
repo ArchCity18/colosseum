@@ -1,0 +1,130 @@
+/*
+ * Colosseum motion layer — tasteful, psychology-led, CSS-only.
+ * Principles distilled (no code/assets copied) from Subframe Motion,
+ * Transitions.dev, useLayouts and Motion Brew research, 2027-01-02:
+ * one token scale, close faster than open, small travel, capped stagger,
+ * transform/opacity only, hover for fine pointers, press for touch,
+ * reduced-motion removes travel while keeping feedback.
+ * Psychology: Hick (one clear primary), Fitts (stable 44px targets,
+ * press confirms), recognition (selected state never moves away),
+ * progress (bars ease to truth), peak-end (success settles once),
+ * cognitive load (stagger capped, content visible if animation fails).
+ */
+:root {
+  --motion-press: 120ms;
+  --motion-close: 150ms;
+  --motion-open: 250ms;
+  --motion-panel: 360ms;
+  --motion-success: 500ms;
+  --motion-stagger: 40ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-settle: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+/* Page/section entrance: hierarchy reads top-down, total < 300ms stagger. */
+@keyframes colosseum-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.page-content > * {
+  animation: colosseum-rise var(--motion-open) var(--motion-ease) both;
+}
+.page-content > *:nth-child(2) { animation-delay: var(--motion-stagger); }
+.page-content > *:nth-child(3) { animation-delay: calc(var(--motion-stagger) * 2); }
+.page-content > *:nth-child(4) { animation-delay: calc(var(--motion-stagger) * 3); }
+.page-content > *:nth-child(n + 5) { animation-delay: calc(var(--motion-stagger) * 4); }
+
+/* Press feedback: the tap itself confirms (Fitts + trust). */
+.button, .subtle-button, .icon-button, .quick-action-chip, .nav-item,
+.sidebar-create, .google-auth-button, .welcome-primary {
+  transition: transform var(--motion-press) var(--motion-ease),
+    background-color var(--motion-close) ease, color var(--motion-close) ease,
+    box-shadow var(--motion-close) ease, border-color var(--motion-close) ease;
+}
+.button:active, .subtle-button:active, .icon-button:active,
+.quick-action-chip:active, .sidebar-create:active,
+.google-auth-button:active, .welcome-primary:active {
+  transform: scale(0.97);
+}
+.nav-item:active { transform: scale(0.985); }
+
+/* Hover lift only where a fine pointer exists; touch gets press instead. */
+@media (hover: hover) and (pointer: fine) {
+  .item-card, .stat-card, .learning-tile {
+    transition: transform 180ms var(--motion-ease), box-shadow 180ms ease,
+      border-color 180ms ease;
+  }
+  .item-card:hover, .stat-card:hover, .learning-tile:hover {
+    transform: translateY(-2px);
+  }
+  .inline-arrow { display: inline-block; transition: transform 180ms var(--motion-ease); }
+  a:hover .inline-arrow, button:hover .inline-arrow { transform: translateX(3px); }
+}
+
+/* Menus/modals grow from their origin; open 250ms, never bounce shut. */
+@keyframes colosseum-pop {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.quick-action-menu, .popover, .sidebar-profile-menu, .top-search-results {
+  transform-origin: top right;
+  animation: colosseum-pop var(--motion-open) var(--motion-ease) both;
+}
+.workflow-modal, .document-markdown-modal {
+  transform-origin: center;
+  animation: colosseum-pop var(--motion-open) var(--motion-ease) both;
+}
+.modal-backdrop { animation: colosseum-fade var(--motion-close) ease both; }
+@keyframes colosseum-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* Selected nav: indicator settles in, recognition without hunting. */
+@keyframes colosseum-indicator {
+  from { transform: scaleY(0.4); opacity: 0; }
+  to { transform: scaleY(1); opacity: 1; }
+}
+.nav-item.selected::before {
+  animation: colosseum-indicator var(--motion-open) var(--motion-ease-settle) both;
+}
+
+/* Progress eases to the true value; success settles once (peak-end). */
+.exam-progress span, .ai-cgpa-progress span, .learning-review-bar span,
+.eddy-guide-progress span {
+  transition: width 600ms var(--motion-ease);
+}
+@keyframes colosseum-settle {
+  from { opacity: 0; transform: translateY(4px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.notice { animation: colosseum-settle var(--motion-success) var(--motion-ease) both; }
+
+/* Focus appears immediately and unmistakably; never faded or delayed. */
+:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* Layout rhythm: readable measure, calmer grid breathing room. */
+.textbook-prose, .privacy-content { max-width: 68ch; }
+.workspace-grid { gap: 18px; }
+
+/* Reduced motion: no travel/stagger/pop; feedback stays via state. */
+@media (prefers-reduced-motion: reduce) {
+  .page-content > *, .quick-action-menu, .popover, .sidebar-profile-menu,
+  .top-search-results, .workflow-modal, .document-markdown-modal,
+  .modal-backdrop, .nav-item.selected::before, .notice {
+    animation: none;
+  }
+  .button, .subtle-button, .icon-button, .quick-action-chip, .nav-item,
+  .sidebar-create, .google-auth-button, .welcome-primary,
+  .item-card, .stat-card, .learning-tile, .inline-arrow,
+  .exam-progress span, .ai-cgpa-progress span, .learning-review-bar span,
+  .eddy-guide-progress span {
+    transition: none;
+  }
+  .button:active, .subtle-button:active, .icon-button:active,
+  .quick-action-chip:active, .sidebar-create:active,
+  .google-auth-button:active, .welcome-primary:active, .nav-item:active,
+  .item-card:hover, .stat-card:hover, .learning-tile:hover {
+    transform: none;
+  }
+}
