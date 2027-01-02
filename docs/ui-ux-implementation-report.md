@@ -191,3 +191,48 @@ group room, real account data and real-device checks owed.
 Remaining: Stage 6 (shared-component/mobile refinement pass and
 signed-in proof of Stages 1–5); CI green unclaimed (connector
 cannot read check runs; pre-existing CI verify red on main).
+
+## Stage 6 — shared components (2027-01-02)
+Audit: generic focus ring defined six times with conflicting values
+(gold in design.css, 2px green elsewhere, 3px in motion.css) and
+inputs weaker than buttons (`outline:none` focus rules); disabled
+opacity 0.55 vs 0.72 vs 0.48; unconditional hover lift in older
+layers stuck on touch; sub-44px academic fields/tabs, council tabs,
+confidence picker; app-loading skeleton shimmered infinitely; no
+`aria-invalid` styling anywhere. No toast system exists — inline
+announced notices already serve; inventing toasts is scope creep.
+Fix (net-deleting): one canonical layer at the end of motion.css —
+3px green focus for every control incl. inputs, disabled 0.65
+readable, `[aria-invalid]` danger border+ring (text beside it in
+real forms, never colour alone), `[aria-busy]` progress cursor,
+44px stragglers, hover lift removed under `(hover:none)`, finite
+app-loading skeleton. Duplicate generic focus/disabled rules deleted
+from globals/design/modern/mobile-responsive/study-ui. Psychology:
+recognition (same signal everywhere), trust, Fitts, calm.
+CI: handover `docs/ci/ci.yml` now pins Node 24 (the version local
+gates pass on) and engines floor raised to >=20.19.0; neither is
+claimed to fix the CI red until a run log is seen — the workflow
+paste remains Archilles's manual step (integration cannot write
+`.github/workflows/`), edit the existing ci.yml in place.
+Evidence: lint/typecheck clean, 490/490 tests (2 new Stage 6
+contracts), evals 51/51, production build green, deps +0.
+Screenshots: harness-labelled fixture with real CSS, 390x844 light
+and 1440x900 dark, in ~/workspace/colosseum-ui-stage6-screenshots/.
+Not signed-in proof. UI brief Stages 1-6 complete pending merge;
+signed-in/real-device proof of Stages 1-6 still owed.
+
+Button borders follow-up (Archilles, 2027-01-02, same PR #89):
+audit of primary/secondary/ghost/danger/icon/tabs/chips in both
+themes found secondary/danger/council borders at 1.47:1 (near-
+invisible), council chips 1.5px vs 1px elsewhere, Eddy approve/
+decline 14px radius vs pill elsewhere, danger text overridden to
+ink by a later layer, active tab borderless, icon/delete targets
+with no hover edge. Fix: tokens --btn-border-width/--btn-border/
+--btn-border-danger in globals.css (light #7d8f80 = 3.44:1 on
+white, dark #64766a = 3.35:1 on panel; danger #c47a72/#a3655f),
+one canonical border layer at the end of motion.css (pill radius,
+hover border deepens to green/danger on fine pointers only, ghost
+quiet until hover, active tab/chip bordered), council 1.5px
+borders and the duplicate modern.css secondary definition deleted.
+Before/after harness screenshots (fixture, real CSS, 390/1440,
+light/dark) in ~/workspace/colosseum-button-screenshots/.

@@ -18,6 +18,12 @@
   --danger: #a33d35;
   --danger-soft: #fdf2f1;
   --danger-border: #edd3d0;
+  /* Button borders: one width/colour system (UI Stage 6 follow-up).
+     --btn-border clears 3:1 against panel/bg in both themes
+     (light #7d8f80 = 3.44:1 on white; old --line-strong was 1.47:1). */
+  --btn-border-width: 1px;
+  --btn-border: #7d8f80;
+  --btn-border-danger: #c47a72;
   --shadow-sm: 0 1px 2px rgba(20, 32, 24, 0.04);
   --shadow-md: 0 8px 24px rgba(20, 32, 24, 0.08);
   --shadow-lg: 0 20px 48px rgba(16, 26, 19, 0.14);
@@ -68,6 +74,8 @@
   --danger: #e2837b;
   --danger-soft: #311f1e;
   --danger-border: #553230;
+  --btn-border: #64766a;
+  --btn-border-danger: #a3655f;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.5);
@@ -98,16 +106,6 @@ select {
 
 button {
   cursor: pointer;
-}
-
-a:focus-visible,
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
-summary:focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: 2px;
 }
 
 /* App Shell */
@@ -1296,12 +1294,7 @@ summary:focus-visible {
   .quick-action-chip { min-height: 38px; font-size: 10px; }
 }
 
-/* Global polish: visible focus, selection, tactile buttons */
-:focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
+/* Global polish: selection, tactile buttons (focus: motion.css) */
 ::selection {
   background: var(--green-border);
   color: var(--ink);

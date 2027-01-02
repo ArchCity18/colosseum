@@ -181,7 +181,7 @@ test("rendered classes: 44px targets, focus ring, overflow guards, tokens", () =
   assert.match(guideCss, /\.eddy-guide-skip \{[^}]*min-height: 44px/);
   // Visible focus for panel + guide interactive elements.
   assert.match(agentCss, /\.agent-panel :focus-visible \{[^}]*outline: 3px/);
-  assert.match(read("src/app/globals.css"), /button:focus-visible/);
+  assert.match(read("src/app/motion.css"), /:focus-visible,[\s\S]*?outline: 3px/); // canonical Stage 6 focus
   // Overflow: guide card caps at viewport width; approval text wraps.
   assert.match(guideCss, /\.eddy-guide-card \{[^}]*width: min\(560px, 100%\)/);
   assert.match(agentCss, /\.agent-approval p \{[^}]*overflow-wrap: anywhere/);

@@ -15,7 +15,7 @@
     "eval:agent:live": "tsx scripts/eddy-live-eval.ts"
   },
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=20.19.0"
   },
   "dependencies": {
     "@google/genai": "2.8.0",

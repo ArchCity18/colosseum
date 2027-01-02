@@ -139,3 +139,45 @@ test("motion layer: reduced motion removes travel, focus stays instant", () => {
   assert.match(reduced, /transform: none/);
   assert.match(motionCss, /:focus-visible \{\s*outline: 3px/);
 });
+
+test("UI Stage 6: one canonical focus/disabled/invalid definition", () => {
+  const motion = read("src/app/motion.css");
+  assert.match(motion, /Shared components \(UI Stage 6\)/);
+  assert.match(motion, /\[aria-invalid="true"\]/);
+  assert.match(motion, /\[aria-busy="true"\] \{ cursor: progress; \}/);
+  // Generic focus ring defined once (motion.css), not per layer.
+  const generic = allCss.match(/(^|\n):focus-visible\s*[,{]/g) ?? [];
+  assert.equal(generic.length, 1, `generic :focus-visible defined ${generic.length} times`);
+  assert.doesNotMatch(allCss, /outline: 2px solid var\(--gold\)/);
+  // One disabled opacity across shared controls.
+  assert.doesNotMatch(allCss, /opacity: 0\.72/);
+  assert.match(motion, /button:disabled[\s\S]*?opacity: 0\.65/);
+});
+
+test("UI Stage 6: 44px stragglers, touch hover, finite skeleton", () => {
+  const motion = read("src/app/motion.css");
+  for (const sel of [".ai-tabs button", ".council-member-tabs button", ".confidence-picker button"]) {
+    assert.ok(motion.includes(sel), `44px rule missing ${sel}`);
+  }
+  assert.match(motion, /min-height: 44px/);
+  assert.match(motion, /@media \(hover: none\)/);
+  const design = read("src/app/design.css");
+  assert.doesNotMatch(design, /app-loading-shimmer[^;]*infinite/);
+  // CI handover pins the Node the gates are proven on; engines floor honest.
+  assert.match(read("docs/ci/ci.yml"), /node-version: 24/);
+  assert.match(read("package.json"), /"node": ">=20\.19\.0"/);
+});
+
+test("button borders: one width/colour system, danger reads danger", () => {
+  const globals = read("src/app/globals.css");
+  const motion = read("src/app/motion.css");
+  assert.match(globals, /--btn-border-width: 1px/);
+  assert.match(globals, /--btn-border: #7d8f80/);
+  assert.match(globals, /--btn-border: #64766a/);
+  assert.match(motion, /Button borders \(UI Stage 6 follow-up/);
+  assert.match(motion, /\.button\.danger-button \{[\s\S]*?color: var\(--danger\)/);
+  assert.match(motion, /\.ai-tabs button\.is-active \{[\s\S]*?border-color: var\(--btn-border\)/);
+  // Council chips no longer carry their own 1.5px border weight.
+  const study = read("src/app/study-ui.css");
+  assert.doesNotMatch(study, /\.council-chip \{[^}]*1\.5px/);
+});

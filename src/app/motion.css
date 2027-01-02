@@ -98,12 +98,6 @@
 }
 .notice { animation: colosseum-settle var(--motion-success) var(--motion-ease) both; }
 
-/* Focus appears immediately and unmistakably; never faded or delayed. */
-:focus-visible {
-  outline: 3px solid var(--green);
-  outline-offset: 2px;
-}
-
 /* Layout rhythm: readable measure, calmer grid breathing room. */
 .textbook-prose, .privacy-content { max-width: 68ch; }
 .workspace-grid { gap: 18px; }
@@ -238,4 +232,103 @@
   .group-reactions button:active, .group-kind-switch button:active {
     transform: none;
   }
+}
+
+/* Shared components (UI Stage 6): ONE canonical definition each for
+   focus, disabled, invalid and busy — older layers defined focus six
+   times with conflicting values and inputs weaker than buttons.
+   Psychology: recognition (same signal everywhere), trust (disabled
+   still readable, error named by border + text not colour alone),
+   Fitts (44px stragglers fixed), calm (no sticky hover lift on
+   touch, skeletons settle finite). */
+:focus-visible,
+input:focus-visible, textarea:focus-visible, select:focus-visible,
+.exam-essay-field textarea:focus-visible,
+.study-search input:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+button:disabled, .button[aria-disabled="true"],
+input:disabled, textarea:disabled, select:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+[aria-invalid="true"] {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+[aria-busy="true"] { cursor: progress; }
+/* 44px stragglers: academic fields/tabs, council tabs, confidence. */
+.ai-field input, .ai-field select, .ai-scenario-row input,
+.ai-tabs button, .council-member-tabs button,
+.confidence-picker button { min-height: 44px; }
+/* Hover lift is a fine-pointer signal; touch must not keep it stuck. */
+@media (hover: none) {
+  .item-card:hover, .stat-card:hover, .learning-tile:hover,
+  .quick-action-chip:hover, .welcome-feature:hover,
+  .sidebar-create:hover, .icon-button:hover, .eddy-launch:hover,
+  .agent-chip:hover, .agent-send:hover, .flashcard-rating:hover,
+  .assistant-send:hover, .welcome-primary:hover {
+    transform: none;
+  }
+}
+
+/* Button borders (UI Stage 6 follow-up, Archilles 2027-01-02): one
+   coherent system across primary/secondary/ghost/danger/icon/tabs/
+   chips. Audit found secondary/danger/council borders at 1.47:1
+   (near-invisible), council chips 1.5px vs 1px elsewhere, Eddy
+   approve/decline at 14px radius vs pill everywhere else, danger
+   text overridden to ink by a later layer, tabs' active state with
+   no border, icon/delete targets borderless with no hover edge.
+   Psychology: recognition (same edge = same affordance), trust
+   (danger reads danger before the tap), calm (ghost stays quiet
+   until hover), Fitts unchanged (44px targets untouched). */
+.button, .subtle-button, .quick-action-chip, .agent-chip,
+.council-chip, .confidence-picker button, .google-auth-button,
+.sidebar-create, .agent-approve, .agent-decline, .agent-option,
+.flashcard-rating {
+  border-width: var(--btn-border-width);
+  border-style: solid;
+  border-radius: var(--radius-pill);
+}
+.button-secondary, .quick-action-chip, .agent-chip, .council-chip,
+.confidence-picker button, .google-auth-button, .sidebar-create,
+.agent-decline, .flashcard-rating {
+  border-color: var(--btn-border);
+}
+.button-primary, .agent-approve {
+  border-color: var(--green);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), var(--shadow-sm);
+}
+.subtle-button, .icon-button, .delete-button {
+  border: var(--btn-border-width) solid transparent;
+  border-radius: var(--radius-pill);
+}
+.button.danger-button {
+  color: var(--danger);
+  border-color: var(--btn-border-danger);
+  background: var(--panel);
+}
+.council-chip.active, .confidence-picker button.is-active,
+.council-member-tabs button.active { border-color: var(--green); }
+.ai-tabs { border-color: var(--btn-border); }
+.ai-tabs button { border: var(--btn-border-width) solid transparent; }
+.ai-tabs button.is-active {
+  border-color: var(--btn-border);
+  box-shadow: var(--shadow-sm);
+}
+@media (hover: hover) and (pointer: fine) {
+  .button-secondary:hover:not(:disabled), .quick-action-chip:hover:not(:disabled),
+  .agent-chip:hover:not(:disabled), .council-chip:hover:not(:disabled),
+  .confidence-picker button:hover:not(:disabled),
+  .google-auth-button:hover:not(:disabled), .sidebar-create:hover,
+  .agent-decline:hover:not(:disabled), .flashcard-rating:hover:not(:disabled),
+  .subtle-button:hover:not(:disabled), .icon-button:hover:not(:disabled) {
+    border-color: var(--green);
+  }
+  .button.danger-button:hover:not(:disabled),
+  .delete-button:hover:not(:disabled) { border-color: var(--danger); }
+  .button-primary:hover:not(:disabled) { border-color: var(--green-dark); }
 }
