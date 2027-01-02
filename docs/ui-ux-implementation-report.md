@@ -220,3 +220,19 @@ Screenshots: harness-labelled fixture with real CSS, 390x844 light
 and 1440x900 dark, in ~/workspace/colosseum-ui-stage6-screenshots/.
 Not signed-in proof. UI brief Stages 1-6 complete pending merge;
 signed-in/real-device proof of Stages 1-6 still owed.
+
+Button borders follow-up (Archilles, 2027-01-02, same PR #89):
+audit of primary/secondary/ghost/danger/icon/tabs/chips in both
+themes found secondary/danger/council borders at 1.47:1 (near-
+invisible), council chips 1.5px vs 1px elsewhere, Eddy approve/
+decline 14px radius vs pill elsewhere, danger text overridden to
+ink by a later layer, active tab borderless, icon/delete targets
+with no hover edge. Fix: tokens --btn-border-width/--btn-border/
+--btn-border-danger in globals.css (light #7d8f80 = 3.44:1 on
+white, dark #64766a = 3.35:1 on panel; danger #c47a72/#a3655f),
+one canonical border layer at the end of motion.css (pill radius,
+hover border deepens to green/danger on fine pointers only, ghost
+quiet until hover, active tab/chip bordered), council 1.5px
+borders and the duplicate modern.css secondary definition deleted.
+Before/after harness screenshots (fixture, real CSS, 390/1440,
+light/dark) in ~/workspace/colosseum-button-screenshots/.
