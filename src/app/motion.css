@@ -163,3 +163,32 @@
   .ai-tabs button, .ai-scale-fill { transition: none; }
   .ai-tabs button:active { transform: none; }
 }
+
+/* Eddy states (UI Stage 4): state changes settle on shared tokens —
+   approval/escalation cards rise once when they appear, the state
+   pill and launcher cross-fade colour, approve/decline press-confirm.
+   Psychology: immediate feedback, recognition (label + badge, never
+   colour alone), autonomy (waiting states hold still, no urgency
+   pulse on the card), peak-end (completed settles once). The orb's
+   own character animation lives in agent.css; only thinking/working
+   animate as running there. */
+.agent-approval, .agent-escalation { animation: colosseum-rise var(--motion-open) var(--motion-ease) both; }
+.agent-state-pill, .eddy-launch-dot {
+  transition: background-color var(--motion-close) ease, color var(--motion-close) ease,
+    border-color var(--motion-close) ease;
+}
+.agent-approve, .agent-decline, .agent-option {
+  transition: transform var(--motion-press) var(--motion-ease),
+    background-color var(--motion-close) ease, border-color var(--motion-close) ease,
+    box-shadow var(--motion-close) ease;
+}
+.agent-approve:active:not(:disabled), .agent-decline:active:not(:disabled),
+.agent-option:active:not(:disabled) { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .agent-approval, .agent-escalation { animation: none; }
+  .agent-state-pill, .eddy-launch-dot, .agent-approve, .agent-decline, .agent-option {
+    transition: none;
+  }
+  .agent-approve:active:not(:disabled), .agent-decline:active:not(:disabled),
+  .agent-option:active:not(:disabled) { transform: none; }
+}

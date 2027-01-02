@@ -3,19 +3,32 @@
    fully still under prefers-reduced-motion. Loaded before study-ui
    and mobile-responsive so their guards still win. */
 
-/* ---------- Orb character ---------- */
+/* ---------- Orb character (Stage 4: seven honest states) ---------- */
 .eddy-orb { display: inline-grid; place-items: center; flex: none; color: var(--green); }
 .eddy-orb svg { display: block; overflow: visible; }
 .eddy-orb-body { transform-origin: 24px 24px; animation: eddy-breathe 3.2s ease-in-out infinite; }
 .eddy-orb-eyes { transform-origin: 24px 23px; animation: eddy-blink 4.6s ease-in-out infinite; }
 .eddy-orb-orbit { transform-origin: 24px 24px; animation: eddy-orbit 7s linear infinite; }
 .eddy-orb.is-idle .eddy-orb-body { animation-duration: 3.2s; }
+/* Only thinking/working animate as running, and only while the
+   run / approved action is really in flight. */
 .eddy-orb.is-thinking .eddy-orb-body { animation-duration: 1.5s; }
 .eddy-orb.is-thinking .eddy-orb-orbit { animation-duration: 2.2s; }
 .eddy-orb.is-thinking .eddy-orb-eyes { animation: none; }
-.eddy-orb.is-done .eddy-orb-body { animation: eddy-hop 0.9s ease-in-out 2; }
-.eddy-orb.is-done .eddy-orb-orbit { animation-duration: 14s; }
-.eddy-orb.is-escalation .eddy-orb-body { animation-duration: 2s; }
+.eddy-orb.is-working .eddy-orb-body { animation-duration: 1.1s; }
+.eddy-orb.is-working .eddy-orb-orbit { animation-duration: 3.4s; }
+.eddy-orb.is-working .eddy-orb-eyes { animation: none; }
+/* Waiting / settled states: orbit holds still so nothing looks
+   like it is running when it is not; face, badge and label text
+   carry the meaning (also under reduced motion). */
+.eddy-orb.is-awaiting-approval .eddy-orb-body { animation-duration: 4.4s; }
+.eddy-orb.is-awaiting-approval .eddy-orb-orbit,
+.eddy-orb.is-completed .eddy-orb-orbit,
+.eddy-orb.is-failed .eddy-orb-orbit,
+.eddy-orb.is-needs-intervention .eddy-orb-orbit { animation: none; }
+.eddy-orb.is-completed .eddy-orb-body { animation: eddy-hop 0.9s ease-in-out 2; }
+.eddy-orb.is-failed .eddy-orb-body { animation: none; transform: translateY(1px); }
+.eddy-orb.is-needs-intervention .eddy-orb-body { animation-duration: 2s; }
 .eddy-orb-spark-call { transform-origin: 45.5px 24px; animation: eddy-call 1.4s ease-in-out infinite; }
 .eddy-orb.is-paused .eddy-orb-body,
 .eddy-orb.is-paused .eddy-orb-eyes,
@@ -35,18 +48,22 @@
   border-radius: var(--radius-pill); cursor: pointer; font: inherit; font-weight: 700;
   font-size: 13.5px; letter-spacing: 0.01em; color: var(--ink);
   border: 1px solid var(--green-border); background: var(--green-soft);
-  transition: transform 0.16s ease, background 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  transition: transform var(--motion-press) var(--motion-ease), background-color var(--motion-close) ease, box-shadow var(--motion-close) ease, border-color var(--motion-close) ease;
   -webkit-tap-highlight-color: transparent; flex: none;
 }
 .eddy-launch:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgb(20 53 31 / 16%); border-color: var(--green); }
 .eddy-launch:hover .eddy-orb-orbit { animation-duration: 2.6s; }
 .eddy-launch:active { transform: scale(0.96); }
 .eddy-launch:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
-.eddy-launch.is-escalation { border-color: var(--gold); background: var(--gold-soft); }
+.eddy-launch.is-awaiting-approval,
+.eddy-launch.is-needs-intervention { border-color: var(--gold); background: var(--gold-soft); }
+.eddy-launch.is-failed { border-color: var(--danger-border); background: var(--danger-soft); }
+.eddy-launch.is-completed { border-color: var(--green); }
 .eddy-launch-dot {
   position: absolute; top: 2px; right: 2px; width: 10px; height: 10px;
   border-radius: var(--radius-pill); background: var(--gold); border: 2px solid var(--panel);
 }
+.eddy-launch-dot.is-failed { background: var(--danger); }
 .eddy-launch-label-short { display: none; }
 
 /* ---------- Drawer / sheet ---------- */
@@ -113,6 +130,18 @@
   padding: 6px 11px; border-radius: var(--radius-pill); font-size: 12.5px; font-weight: 650;
   background: var(--green-soft); color: var(--green); border: 1px solid var(--green-border);
 }
+/* State pill: the same one state as orb/button/header, in words —
+   never colour alone. */
+.agent-state-pill {
+  padding: 4px 10px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 700;
+  background: var(--green-soft); color: var(--green); border: 1px solid var(--green-border);
+  white-space: nowrap;
+}
+.agent-state-pill.is-awaiting-approval,
+.agent-state-pill.is-needs-intervention { background: var(--gold-soft); color: var(--gold); border-color: var(--gold); }
+.agent-state-pill.is-failed { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+.agent-message-head .agent-state-pill { margin-left: auto; }
+.agent-message-head .agent-confidence { margin-left: 0; }
 .agent-intro { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--ink-secondary); max-width: 62ch; }
 .agent-note { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 0; }
 .agent-panel button { font: inherit; -webkit-tap-highlight-color: transparent; }
@@ -274,6 +303,21 @@
 .agent-approval { border: 1.5px solid var(--green-border); background: var(--green-soft); }
 .agent-approval > strong { font-size: 15.5px; }
 .agent-approval-eyebrow { font-size: 11.5px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--green); }
+.agent-approval.is-awaiting-approval { border-color: var(--gold); }
+.agent-approval.is-awaiting-approval .agent-approval-eyebrow,
+.agent-approval.is-expired .agent-approval-eyebrow,
+.agent-approval.is-revoked .agent-approval-eyebrow,
+.agent-approval.is-blocked .agent-approval-eyebrow { color: var(--gold); }
+.agent-approval.is-declined { background: var(--surface-subtle); border-color: var(--line-strong); }
+.agent-approval.is-declined .agent-approval-eyebrow { color: var(--muted); }
+/* Brief section 7 order: what / why / what changes / exact cost /
+   if you decline — one labelled block each, scannable at a glance. */
+.agent-approval-section { display: grid; gap: 3px; }
+.agent-approval-section h4 {
+  margin: 0; font-size: 12.5px; font-weight: 800; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--ink-secondary);
+}
+.agent-approval-section p { font-size: 14px; }
 .agent-task-preview { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.5; }
 .agent-task-preview li { display: flex; gap: 10px; align-items: baseline; }
 .agent-task-preview li > span {

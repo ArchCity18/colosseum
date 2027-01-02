@@ -17,12 +17,18 @@ const launcher = read("src/components/eddy-launcher.tsx");
 const panel = read("src/components/agent-panel.tsx") +
   read("src/components/agent-approval-card.tsx");
 
-test("orb has idle/thinking/done/escalation faces and unique gradients", () => {
-  for (const state of ["idle", "thinking", "done", "escalation"]) {
+test("orb has all seven Stage 4 faces and unique gradients", () => {
+  for (const state of ["idle", "thinking", "working", "awaiting-approval",
+    "completed", "failed", "needs-intervention"]) {
     assert.match(orb, new RegExp(`"${state}"`), `orb state ${state}`);
     assert.match(css, new RegExp(`\\.eddy-orb\\.is-${state}`), `css state ${state}`);
   }
   assert.match(orb, /useId/, "gradient ids must be unique per orb instance");
+  // Only thinking/working animate as running; waiting and settled
+  // states hold the orbit still.
+  assert.match(css, /\.eddy-orb\.is-awaiting-approval \.eddy-orb-orbit,[\s\S]*?animation: none/);
+  assert.match(css, /\.eddy-orb\.is-failed \.eddy-orb-body \{ animation: none/);
+  assert.match(orb, /data-eddy-state=\{state\}/);
   assert.match(css, /eddy-breathe/);
   assert.match(css, /eddy-blink/);
   assert.match(css, /eddy-orbit/);
@@ -50,13 +56,21 @@ test("launcher and drawer are keyboard-safe and 44px+", () => {
 test("panel: chips, composer, timeline, citations, approval, learned, audit", () => {
   for (const copy of [
     "Exam prep", "My weakest topics", "Find in my materials",
-    "How Eddy got there", "From your materials", "Approval needed",
+    "How Eddy got there", "From your materials", "Awaiting your approval",
+    "What Eddy wants to do", "Why Eddy is proposing it", "What it will change",
+    "Exact cost", "If you decline", "nothing has run yet",
     "Your call needed", "What Eddy has learned", "audit log",
     "Let Eddy learn my patterns",
   ]) {
     assert.ok(panel.includes(copy), `panel copy: ${copy}`);
   }
   assert.match(panel, /aria-live="polite"/);
+  // One derived state drives panel, orb and launcher header.
+  assert.match(panel, /deriveEddyState\(/);
+  assert.match(panel, /agent-state-pill is-\$\{eddyState\}/);
+  assert.match(launcher, /EDDY_STATE_COPY\[eddyState\]\.header/);
+  assert.doesNotMatch(launcher, /state === "done" \? "idle"/,
+    "closing the drawer must not reset the state the panel shows");
   assert.match(panel, /agent-composer-input/);
   assert.match(panel, /countLabel\(/, "counts must be pluralised");
   assert.ok(!panel.replace(/\/\*[\s\S]*?\*\//g, "").includes("**"), "no raw markdown asterisks in Eddy copy");

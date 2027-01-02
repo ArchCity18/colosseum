@@ -89,3 +89,54 @@ proof owed; CI status to be read on the PR head, not assumed.
 Remaining: Stages 4–6 (Eddy states, shared components, remaining
 screens/mobile); dashboard "Performance direction" copy is Stage 1
 surface, untouched here.
+
+## Stage 4 — Eddy states (2027-01-02, preview only)
+Audit: Eddy had four states (idle/thinking/done/escalation). A failed
+run fell back to idle, a failed approved action still showed "done",
+a live approval card had no state of its own, an executing approved
+action looked the same as thinking, refused-budget/step-cap/failed
+results all rendered as done, and closing the drawer reset the
+launcher to idle while the panel still showed the result — button,
+orb, header and live region could disagree. Approval cards showed
+the action and costs but never said why, what would change, or what
+declining does, in so many words.
+Changes: one pure derived state (`src/lib/eddy-state.ts`) drives orb,
+top-bar Ask Eddy button (label, dot, aria-label), drawer/panel header,
+state pill and the aria-live status line. Seven states — idle,
+thinking (run in flight), working (approved action executing),
+awaiting-approval (live card waiting), completed (real success only),
+failed (run/action failure, step-cap), needs-intervention
+(escalation, budget refusal, expired/revoked/blocked card). Declined
+cards return Eddy to idle; nothing declined/expired/revoked/blocked
+or failed ever reads as completed, and only thinking/working animate
+as running — waiting and settled orbits hold still. Orb faces/badges
+distinct per state (pause, check, cross, "?", working dots) so state
+is never colour alone; degraded fallback is named in the status line
+with refund wording taken from the result's own refund status
+(refunded vs refund-unconfirmed/charge-stands). Approval cards now
+answer in order: what Eddy wants to do, why (purpose per kind, no
+invented specific reason), what it will change (and what it will
+not), exact cost (including the 0-credit case in words), and what
+happens if the student declines; card eyebrow names its own state
+(awaiting/working/completed/declined/blocked/expired/revoked).
+Approval gates, hash binding, expiry, provenance, deterministic
+settings, accounting copy and costs untouched. Motion on Stage 1
+tokens; pause when panel open/offscreen/tab hidden and reduced-motion
+stillness preserved; 44px targets and both themes unchanged; no new
+dependencies, no guilt/urgency mechanics.
+Tests: `src/lib/eddy-state.test.ts` (derivation matrix) added to
+`npm test`; eddy-ui/rendered contracts extended; one Stage 3
+academic-ui assertion fixed to find its own reduced-motion block
+instead of assuming it is last in motion.css. Local Node 24:
+lint clean, typecheck clean, 475/475 tests, 51/51 agent evals,
+production build clean. CI green unclaimed (connector cannot read
+check runs; pre-existing CI verify red on main, CI Node 20).
+Screenshots: harness-labelled fixture renders (temporary route,
+deleted before commit; local dev server, reduced-motion emulated)
+of all seven states plus the approval card at 390x844 and 1440x900,
+light and dark, 0px horizontal overflow measured, in
+~/workspace/colosseum-ui-stage4-screenshots/. Headless animation
+timeline stayed frozen, so motion is verified by computed animation
+assignment per state, not sampled movement. Signed-in, live-model
+and real-device proof owed after Archilles reviews the preview.
+Remaining: Stages 5–6 (shared components, remaining screens/mobile).

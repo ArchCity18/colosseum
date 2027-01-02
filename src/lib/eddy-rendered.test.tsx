@@ -46,6 +46,8 @@ test("rendered panel: labels, live status, groups, consent toggle", () => {
   const html = renderToStaticMarkup(
     <AgentPanel online programme={null} onCreditsChanged={noop} />);
   assert.match(html, /aria-label="Ask Eddy"/);
+  assert.match(html, /data-eddy-state="idle"/);
+  assert.match(html, /agent-state-pill is-idle">Ready</);
   assert.match(html, /role="status" aria-live="polite"/);
   assert.match(html, /role="group" aria-label="Starters"/);
   assert.match(html, /aria-label="Exam preparation"/);
@@ -74,6 +76,19 @@ test("rendered panel: labels, live status, groups, consent toggle", () => {
 
 test("rendered approval card: live, expired, revoked, offline, decided", () => {
   const live = card();
+  assert.match(live, /agent-approval is-awaiting-approval/);
+  assert.match(live, /Awaiting your approval — nothing has run yet/);
+  // Brief section 7 order: what / why / change / cost / decline.
+  const sections = ["What Eddy wants to do", "Why Eddy is proposing it",
+    "What it will change", "Exact cost", "If you decline"];
+  let at = -1;
+  for (const heading of sections) {
+    const next = live.indexOf(heading);
+    assert.ok(next > at, `approval section order: ${heading}`);
+    at = next;
+  }
+  assert.match(live, /No credits — approving costs 0 assistant credits and 0 document credits/);
+  assert.match(live, /Declining costs nothing, nothing runs and nothing changes/);
   assert.match(live, /role="group" aria-label="Approval needed: Add revision tasks/);
   assert.match(live, /aria-label="All 1 tasks that will be created"/);
   assert.match(live, /Approve exact action/);
@@ -97,12 +112,25 @@ test("rendered approval card: live, expired, revoked, offline, decided", () => {
   assert.doesNotMatch(offline, /class="agent-decline" disabled=""/);
 
   const busy = card({ busy: true });
+  assert.match(busy, /agent-approval is-working/);
+  assert.match(busy, /aria-busy="true"/);
+  assert.match(busy, /Working — you approved this exact action/);
   assert.match(busy, /Working…/);
   assert.match(busy, /class="agent-decline" disabled=""/);
 
-  const decided = card({ decided: "Done — 1 task added." });
+  const decided = card({ decided: "Done — 1 task added.", outcome: "done" });
+  assert.match(decided, /agent-approval is-done/);
+  assert.match(decided, /Completed — this exact action ran/);
   assert.match(decided, /agent-decided" role="status"/);
   assert.match(decided, /Done — 1 task added\./);
+
+  const declined = card({
+    decided: "Declined — nothing ran and nothing was charged for this.",
+    outcome: "declined",
+  });
+  assert.match(declined, /agent-approval is-declined/);
+  assert.match(declined, /Declined — nothing ran/);
+  assert.doesNotMatch(declined, /Completed/);
 });
 
 test("rendered guide card: every main + section step", () => {
@@ -161,6 +189,7 @@ test("rendered classes: 44px targets, focus ring, overflow guards, tokens", () =
   // Contrast: rendered surfaces use the token pairs whose AA ratios
   // eddy-ui.test.ts measures in both themes (ink on green-soft/panel).
   assert.match(agentCss, /\.agent-approval \{[^}]*background: var\(--green-soft\)/);
+  assert.match(agentCss, /\.agent-state-pill\.is-failed \{[^}]*var\(--danger-soft\)/);
   assert.match(agentCss, /\.agent-escalation, \.agent-approval \{[^}]*color: var\(--ink\)/);
   assert.match(guideCss, /\.eddy-guide-card \{[^}]*background: var\(--panel\)/);
   // Reduced motion stills Eddy surfaces.
