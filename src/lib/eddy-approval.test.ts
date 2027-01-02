@@ -54,7 +54,7 @@ async function proposeAfterMaterials() {
           { title: "Revise secret topic", course: "DBMS", dueAt: "2027-01-03" },
         ] } },
         { name: "council_explain", args: { topic: "secret council topic" } },
-        { name: "propose_memory", args: { kind: "correction", text: "my private correction" } },
+        { name: "propose_memory", args: { kind: "correction", text: "I prefer my private correction style" } },
       ] },
     ]),
     snapshot, memory: consentMemory, goal: "Help me revise",

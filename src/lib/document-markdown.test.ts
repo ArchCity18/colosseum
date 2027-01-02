@@ -231,7 +231,7 @@ test("canonical markdown syncs in documentMeta and survives course moves + edits
   const newerMeta = upsertDocumentMarkdown(meta, "u1/a.pdf", edited);
   const newer = { schemaVersion: 2, items: newerMeta, meta: { "u1/a.pdf": "2026-12-27T02:00:00.000Z" }, tombstones: {} };
   const merged = mergeSection("documentMeta", older, newer);
-  assert.equal(merged.schemaVersion, 6); // v6: Stage 4 topic/source/pacing fields (v5 guideState, v4 agent sections)
+  assert.equal(merged.schemaVersion, 7); // v7: consentEpoch + explicit-null clears (v6 topic/source/pacing, v5 guideState, v4 agent sections)
   const item = (merged.items as { markdown?: DocumentMarkdown }[])[0];
   assert.equal(item.markdown?.source, "edited");
 });

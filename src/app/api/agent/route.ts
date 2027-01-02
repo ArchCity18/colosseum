@@ -16,6 +16,7 @@ import {
 } from "@/lib/agent-ops";
 import { parseAgentMemory } from "@/lib/agent-memory";
 import { geminiAgentModel } from "@/lib/agent-server";
+import { signApproval } from "@/lib/agent-approval-server";
 import { accountCreditLimitBody } from "@/lib/ai-credits";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
@@ -215,6 +216,17 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
       }
     } else {
       outcome.credits.refundStatus = "not-needed";
+    }
+    // Server-issue every proposal (Stage E): HMAC over
+    // hash+kind+owner+expiry. Unsigned proposals (secret unset)
+    // cannot execute -- claim/spend routes fail closed.
+    for (const proposal of outcome.proposals) {
+      proposal.approvalSignature = signApproval({
+        approvalHash: proposal.approvalHash,
+        kind: proposal.kind,
+        ownerId: data.user.id,
+        expiresAt: proposal.expiresAt,
+      }) ?? undefined;
     }
     metric("harness", outcome.status,
       decision.refundBase

@@ -156,6 +156,10 @@ export function isArraySection(section: WorkspaceSection): boolean {
  * no new migration is needed for v2).
  */
 /**
+ * v7: agentMemory consentEpoch (monotonic consent/forget marker,
+ * Stage E) and explicit-null value clears. An older client would
+ * strip the epoch on write and could resurrect consent-off/forget,
+ * so the bump makes it treat upgraded sections as read-only.
  * v6: topic/course on cards+questions, source on tasks, pacing
  * events in agentMemory (Stage 4 brain quality). Older clients
  * would strip those fields on write, so the bump makes them treat
@@ -170,7 +174,7 @@ export function isArraySection(section: WorkspaceSection): boolean {
  * teaches the section allow-list; without it those two sections stay
  * local and sync reports honestly, other sections unaffected.
  */
-export const CURRENT_SYNC_SCHEMA_VERSION = 6;
+export const CURRENT_SYNC_SCHEMA_VERSION = 7;
 
 /** Version of payloads written before versioning existed. */
 export const LEGACY_SYNC_SCHEMA_VERSION = 1;
@@ -492,10 +496,53 @@ export function mergeSection(
     // Bounded LWW: future stamps clamp to now+skew (see header).
     const aTime = a.valueUpdatedAt ? clampStampMs(Date.parse(a.valueUpdatedAt), nowMs) : 0;
     const bTime = b.valueUpdatedAt ? clampStampMs(Date.parse(b.valueUpdatedAt), nowMs) : 0;
+    // Stage E: an unset (undefined) value NEVER beats a set one,
+    // however fresh its stamp. Undefined is what a corrupt local
+    // copy parses to; a deliberate clear is explicit null (see
+    // stampChanges), which competes by stamp like any real value.
+    if (a.value === undefined || b.value === undefined) {
+      const winner = a.value === undefined ? b : a;
+      return {
+        schemaVersion,
+        value: winner.value,
+        valueUpdatedAt: winner.valueUpdatedAt
+          ? effectiveStamp(winner.valueUpdatedAt, nowMs)
+          : undefined,
+      };
+    }
+    // Stage E consent epoch: agentMemory carries a monotonic
+    // consentEpoch bumped on every consent toggle and forget. The
+    // higher epoch wins the whole blob regardless of stamps, so a
+    // stale device with a later clock cannot resurrect consent-off
+    // or forgotten items. The merged stamp is the later of the two
+    // so the result also outranks stale copies in later merges.
+    // Trade-off, deliberate: concurrent learning on the lower-epoch
+    // device is discarded -- privacy (forget) outranks mastery data.
+    if (section === "agentMemory") {
+      const epochOf = (value: unknown): number => {
+        if (!isRecord(value)) return 0;
+        const epoch = value.consentEpoch;
+        return typeof epoch === "number" && Number.isInteger(epoch) && epoch > 0
+          ? epoch : 0;
+      };
+      const aEpoch = epochOf(a.value);
+      const bEpoch = epochOf(b.value);
+      if (aEpoch !== bEpoch) {
+        const winner = aEpoch > bEpoch ? a : b;
+        const later = aTime >= bTime ? a : b;
+        return {
+          schemaVersion,
+          value: winner.value,
+          valueUpdatedAt: later.valueUpdatedAt
+            ? effectiveStamp(later.valueUpdatedAt, nowMs)
+            : winner.valueUpdatedAt
+              ? effectiveStamp(winner.valueUpdatedAt, nowMs)
+              : undefined,
+        };
+      }
+    }
     let winner: SectionPayload;
     if (aTime !== bTime) winner = aTime > bTime ? a : b;
-    else if (a.value === undefined && b.value !== undefined) winner = b;
-    else if (b.value === undefined && a.value !== undefined) winner = a;
     else winner = canonicalJson(a.value) >= canonicalJson(b.value) ? a : b;
     return {
       schemaVersion,
@@ -638,7 +685,17 @@ export function stampChanges(
   prevSnapshot: SectionMap | undefined,
   nextData: WorkspaceData,
   now: string,
-  options?: { allowMassDeletion?: boolean },
+  options?: {
+    allowMassDeletion?: boolean;
+    /**
+     * Value sections held by quarantine/corruption (Stage E): the
+     * previous snapshot value is carried unstamped instead of the
+     * collapsed local value, so a corrupt agentMemory/guideState/
+     * programme/toggle can never be stamped fresh and win LWW over
+     * the account copy during the restore merge.
+     */
+    holdSections?: ReadonlySet<WorkspaceSection>;
+  },
 ): SectionMap {
   const guarded = options?.allowMassDeletion
     ? new Set<WorkspaceSection>()
@@ -648,6 +705,36 @@ export function stampChanges(
     const prev = prevSnapshot?.[section];
     if (!isArraySection(section)) {
       const value = nextData[section as keyof WorkspaceData];
+      if (options?.holdSections?.has(section) && prev?.value !== undefined) {
+        out[section] = {
+          schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
+          value: prev.value,
+          valueUpdatedAt: prev.valueUpdatedAt,
+        };
+        continue;
+      }
+      // Explicit clear (Stage E): a value that was set in the
+      // snapshot and is now unset is a deliberate clear (e.g.
+      // programme removed) UNLESS quarantine held it above. Emit
+      // null with a fresh stamp so the clear can win merges, while
+      // bare undefined (corrupt/unset) never beats a set value.
+      if (value === undefined && prev?.value !== undefined && prev?.value !== null) {
+        out[section] = {
+          schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
+          value: null,
+          valueUpdatedAt: now,
+        };
+        continue;
+      }
+      if (value === undefined && prev?.value === null) {
+        // Already cleared; keep the clear and its stamp.
+        out[section] = {
+          schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
+          value: null,
+          valueUpdatedAt: prev.valueUpdatedAt,
+        };
+        continue;
+      }
       // A corrupt local copy parses academicSettings back to the
       // untouched default; stamping that reset would overwrite the
       // student's real settings everywhere. Hold the previous value
@@ -774,6 +861,8 @@ export function isEmptySectionPayload(section: WorkspaceSection, payload: Sectio
     return (payload.items ?? []).length === 0 && Object.keys(payload.tombstones ?? {}).length === 0;
   }
   if (payload.value === undefined) return !payload.valueUpdatedAt;
+  // An unstamped explicit clear has nothing to tell the server.
+  if (payload.value === null) return !payload.valueUpdatedAt;
   if (section === "academicSettings" && !payload.valueUpdatedAt) {
     return canonicalJson(payload.value) === canonicalJson(DEFAULT_ACADEMIC_SETTINGS);
   }
@@ -920,4 +1009,37 @@ export function sanitizePersistedSyncState(raw: unknown): PersistedSyncState | n
     serverOffsetMs: finite(parsed.serverOffsetMs),
     lastStampMs: finite(parsed.lastStampMs),
   };
+}
+
+/**
+ * Per-section edit generations (Stage E). The provider increments a
+ * section's generation on every recorded local edit and captures the
+ * map when a sync run reads the local workspace. Sections whose
+ * generation advanced while the run was pushing were edited during
+ * the push: their dirty flag must survive the run and a rerun must
+ * be queued, or the edit silently never syncs while the pill says
+ * "Synced" (the pre-Stage-E bug).
+ */
+export type SectionGenerations = Partial<Record<WorkspaceSection, number>>;
+
+export function sectionsEditedSince(
+  captured: SectionGenerations,
+  current: SectionGenerations,
+): WorkspaceSection[] {
+  return WORKSPACE_SECTIONS.filter(
+    (section) => (current[section] ?? 0) > (captured[section] ?? 0),
+  );
+}
+
+/**
+ * Remove one account's persisted sync state (snapshot hashes plus
+ * value-section values, which include agent memory/settings) from
+ * this device. Sign-out and account deletion call this so a shared
+ * device retains no memory/settings snapshot (Stage E).
+ */
+export function clearSyncStateFor(userId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(syncStateKeyFor(userId));
+  } catch { /* storage unavailable: nothing retained to clear */ }
 }

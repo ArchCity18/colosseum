@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import { AGENT_DISABLED_BODY, EDDY_APPROVAL_HEADER, eddyApprovalRevoked } from "@/lib/agent-ops";
+import { spendApprovalCheck } from "@/lib/agent-approval-server";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
@@ -135,6 +136,15 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (authError || !authData.user) return NextResponse.json({ error: "Please sign in again to create a study set." }, { status: 401 });
   if (requestBearerNeedsMfa(request, authData.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
+  }
+  // Stage E: an Eddy approval header must be server-issued
+  // (HMAC), unexpired, and for this route/owner -- before any
+  // claim or charge. No header = direct use, unaffected.
+  const approvalCheck = spendApprovalCheck(
+    request.headers.get(EDDY_APPROVAL_HEADER), "generate-study-set", authData.user.id);
+  if (!approvalCheck.ok) {
+    return NextResponse.json(
+      { error: approvalCheck.message, code: "approval_unverified" }, { status: 403 });
   }
 
   const read = await readJsonBody(request, API_BODY_CAPS.studySet, deadline.signal);

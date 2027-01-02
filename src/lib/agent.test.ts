@@ -282,13 +282,20 @@ test("self-learning: consent off = no learning, no memory read/write", async () 
   assert.equal(recordFeedback(off, { id: "f1", rating: "up" }, now).feedback.length, 0);
   assert.equal(recordFailurePattern(off).failures.length, 0);
   let system = "";
+  let userTurn = "";
   await runAgentHarness({
-    model: async (input) => { system = input.system; return { text: "A sufficiently long answer about triggers and integrity rules in databases." }; },
+    model: async (input) => {
+      system = input.system;
+      userTurn = input.transcript.map((e) => "content" in e ? e.content : "").join("\n");
+      return { text: "A sufficiently long answer about triggers and integrity rules in databases." };
+    },
     snapshot, memory: { ...consentMemory, consent: false, style: "concise" },
     goal: "Explain triggers", budgetAssistantCredits: 2, now,
   });
-  assert.match(system, /Self-learning is off/);
-  assert.doesNotMatch(system, /Preferred explanation style/);
+  // Stage E: memory state is user-role data, never system text.
+  assert.match(userTurn, /Self-learning is off/);
+  assert.doesNotMatch(system, /Self-learning is off|Preferred explanation style/);
+  assert.doesNotMatch(userTurn, /Preferred explanation style/);
 });
 
 test("self-learning: forget item/all, export includes agent sections", () => {

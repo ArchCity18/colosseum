@@ -19,12 +19,12 @@ import { buildAgentSnapshot } from "@/lib/agent-snapshot";
 import { LogicalOperationKeys, operationSignature } from "@/lib/idempotency-client";
 import { AgentApprovalCard } from "@/components/agent-approval-card";
 import {
-  approvalIdempotencyKey, proposalAuditDetail, verifyApproval,
+  approvalHeaderValue, approvalIdempotencyKey, proposalAuditDetail, verifyApproval,
 } from "@/lib/agent-approval";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import {
   EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectivePacing, exportAgentMemory, forgetAllMemory,
-  forgetMemoryItem, recordFeedback, recordGap, recordPlanAdherence, topicEvidence, topicMemoryKey,
+  forgetMemoryItem, recordFeedback, withConsent, recordGap, recordPlanAdherence, topicEvidence, topicMemoryKey,
   type AgentMemory,
 } from "@/lib/agent-memory";
 import { countLabel } from "@/lib/plural";
@@ -116,8 +116,8 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       const ws = readWorkspace();
       const current = ws.agentMemory ?? EMPTY_AGENT_MEMORY;
       let nextMemory = current;
-      if (settingsIntent.kind === "consent-on") nextMemory = { ...current, consent: true, updatedAt: new Date().toISOString() };
-      if (settingsIntent.kind === "consent-off") nextMemory = { ...current, consent: false, updatedAt: new Date().toISOString() };
+      if (settingsIntent.kind === "consent-on") nextMemory = withConsent(current, true);
+      if (settingsIntent.kind === "consent-off") nextMemory = withConsent(current, false);
       if (nextMemory !== current) saveMemory(nextMemory);
       setError(""); setDecided({}); setFeedbackGiven("");
       setResult(agentSettingsResult(settingsIntent, current.consent));
@@ -205,6 +205,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           action: "claim", approvalHash: proposal.approvalHash,
           kind: proposal.kind, ownerId: proposal.ownerId,
           expiresAt: proposal.expiresAt,
+          signature: proposal.approvalSignature ?? "",
         }),
       });
       const body = await response.json().catch(() => ({}));
@@ -346,7 +347,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           ? { markdown: meta.markdown.markdown, markdownConfidence: meta.markdown.confidence } : {};
         const endpoint = proposal.kind === "generate-study-set" ? "/api/study-set" : "/api/textbook";
         const response = await fetch(endpoint, {
-          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash), "x-eddy-approval": proposal.approvalHash },
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash), "x-eddy-approval": approvalHeaderValue(proposal) },
           body: JSON.stringify({ storagePath: proposal.documentPath, programme: programme ?? undefined, ...md }),
         });
         const body = await response.json().catch(() => ({}));
@@ -371,7 +372,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       } else if (proposal.kind === "council-explain") {
         // Topic text only — document markdown never goes to council models here.
         const response = await fetch("/api/assistant", {
-          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash), "x-eddy-approval": proposal.approvalHash },
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash), "x-eddy-approval": approvalHeaderValue(proposal) },
           body: JSON.stringify({
             messages: [{ role: "user", content: `Explain ${proposal.topic} for exam revision, with one worked example and one common mistake.` }],
             programme: programme ?? undefined, council: true,
@@ -669,7 +670,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
 
       <label className="agent-consent agent-consent-visible">
         <input type="checkbox" checked={memory.consent}
-          onChange={(e) => saveMemory({ ...memory, consent: e.target.checked, updatedAt: new Date().toISOString() })} />
+          onChange={(e) => saveMemory(withConsent(memory, e.target.checked))} />
         <span className="agent-switch" aria-hidden="true"><span /></span>
         <span className="agent-consent-text">
           <strong>Let Eddy learn my patterns — self-learning {memory.consent ? "on" : "off"}</strong>
@@ -773,7 +774,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                   Download what Eddy has learned (JSON)
                 </button>
                 <button type="button" className="agent-forget-all"
-                  onClick={() => saveMemory(forgetAllMemory())}>
+                  onClick={() => saveMemory(forgetAllMemory(memory))}>
                   Forget everything Eddy has learned
                 </button>
               </>
