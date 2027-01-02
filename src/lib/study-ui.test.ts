@@ -101,3 +101,14 @@ test("mobile history drawer opens even when desktop collapsed it", () => {
   assert.match(assistant, /historyCollapsed && !isMobileHistory/);
   assert.match(assistant, /aria-controls="assistant-history"/);
 });
+
+test("flashcard stage2: numbered rating keys, flip token, reduced motion", () => {
+  const motion = read("src/app/motion.css");
+  const study = read("src/components/flashcard-study.tsx");
+  assert.match(motion, /--motion-flip: 520ms/);
+  assert.match(motion, /\.flashcard-object \{ transition: transform var\(--motion-flip\)/);
+  assert.match(motion, /prefers-reduced-motion: reduce[\s\S]*\.flashcard-object/);
+  assert.match(study, /\["1", "2", "3", "4"\]/);
+  assert.match(study, /flashcard-rating-breakdown/);
+  assert.match(study, /to go/);
+});

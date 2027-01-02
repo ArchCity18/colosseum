@@ -49,3 +49,6 @@ Stages 2–6 per brief: flashcards, Academic Intelligence, Eddy states,
 shared components, remaining screens/mobile. Signed-in dashboard and
 real-device motion proof owed post-merge. CI status on PR head to be
 confirmed in GitHub (connector cannot read check runs).
+
+## Stage 2 — Flashcards (2027-01-02)
+Flip 620→520ms on shared --motion-flip token; rating panel rises once after reveal; next card settles; numbered 1–4 rating keys with visible hints; "N to go" progress; session summary rating breakdown; sr-only live status. Psychology: immediate feedback, recognition, self-efficacy, autonomy; no bounce/guilt. Reduced-motion: instant swap, no travel. Existing SRS/confidence/keyboard/touch preserved.
