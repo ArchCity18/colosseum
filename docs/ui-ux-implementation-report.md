@@ -140,3 +140,54 @@ timeline stayed frozen, so motion is verified by computed animation
 assignment per state, not sampled movement. Signed-in, live-model
 and real-device proof owed after Archilles reviews the preview.
 Remaining: Stages 5–6 (shared components, remaining screens/mobile).
+
+## Stage 5 — Other study screens (2027-01-02, preview only)
+Scope: quizzes, courses, textbook, groups, settings (brief §8–10).
+Dashboard/flashcards/academic/Eddy untouched beyond shared
+44px-target consistency. Identity, tokens, light/dark and Stage 1
+motion tokens preserved; no new dependencies; groups kept a study
+room, not a social feed; no invented data, guilt or urgency copy.
+Audit: quiz/textbook/course-shelf/group lists had no search and no
+grouping (course search existed only inside a shelf); document rows
+showed seven equal actions; course/group loading was a footnote or
+spinner and course errors had no retry; the groups load error was
+shown twice; the members panel pushed the conversation down;
+reaction/composer/member controls were 26–32px; any non-full quiz
+score rendered in the error style; per-question review was one long
+list; textbook copy failure was silent; settings was one flat stack
+of six cards with a wall of storage text and the delete action
+buried inside it; several shared controls were 38–42px.
+Changes: one shared search pattern (`StudySearch` + pure
+`src/lib/study-search.ts`: every term must match, polite result
+count, clear exit, named no-results state) on quizzes, textbook
+chapters, course shelves, inside a course, and groups; quizzes and
+chapters grouped by course with counts; one obvious primary per
+card/screen (Sit the paper / Read chapter / Read document), with
+document secondary actions, group members, quiz per-question
+review and settings storage detail behind progressive disclosure;
+named aria-busy loading skeletons (including lazy-chunk fallbacks
+for courses/quiz/textbook reader), course error with Try again,
+groups error shown once; quiz feedback announced politely and the
+non-full result reframed as a calm review state, never error red;
+settings grouped Learning / Security / Your data with a jump nav
+and a named danger zone; textbook copy success/failure announced
+with the Download fallback; 44px targets across shared buttons,
+icon/delete, back links, notices, reactions, composer, member
+controls and settings jump links; 16px search/composer inputs on
+phones; textbook contents become wrap chips on phones. Motion on
+Stage 1 tokens (finite skeleton settle — the design-token contract
+forbids infinite animation — disclosure/feedback settle, press
+confirm), all stilled under reduced motion. Offline cache v4 → v5
+for the new shell CSS. No migration, env or manual steps.
+Tests: `src/lib/study-search.test.ts` (13 contracts: filter/group
+units, per-screen search/loading/error/disclosure, 44px, motion,
+cache, no guilt copy) added to `npm test`.
+Screenshots: harness-labelled fixture renders (temporary route,
+deleted before push, verified absent) of all five screens at
+390x844 and 1440x900, light and dark, 0px horizontal overflow
+measured in all 20 combinations, in
+~/workspace/colosseum-ui-stage5-screenshots/. Not signed-in proof;
+group room, real account data and real-device checks owed.
+Remaining: Stage 6 (shared-component/mobile refinement pass and
+signed-in proof of Stages 1–5); CI green unclaimed (connector
+cannot read check runs; pre-existing CI verify red on main).
