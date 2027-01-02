@@ -416,7 +416,7 @@ test("public copy describes synced workspace, pinned PDFs stay per-device", () =
 
 test("sync schema version: legacy payloads are v1, malformed versions fall back", () => {
   // v2: documentMeta canonical markdown + chat photo attachments.
-  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 5); // v5: guideState section (v4: agentMemory/agentAudit)
+  assert.equal(CURRENT_SYNC_SCHEMA_VERSION, 6); // v6: Stage 4 fields (v5: guideState, v4: agentMemory/agentAudit)
   assert.equal(syncVersionOf({ items: [] }), 1, "pre-versioning payload");
   assert.equal(syncVersionOf({ schemaVersion: 3 }), 3);
   assert.equal(syncVersionOf({ schemaVersion: 0 }), 1);

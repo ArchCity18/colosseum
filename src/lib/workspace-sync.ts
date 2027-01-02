@@ -156,6 +156,10 @@ export function isArraySection(section: WorkspaceSection): boolean {
  * no new migration is needed for v2).
  */
 /**
+ * v6: topic/course on cards+questions, source on tasks, pacing
+ * events in agentMemory (Stage 4 brain quality). Older clients
+ * would strip those fields on write, so the bump makes them treat
+ * the affected sections as read-only until they update.
  * v5: guideState (value) — Eddy welcome-tour state. Older clients
  * do not know the section; the bump keeps them from stripping it.
  * Migration 0028 teaches the section allow-list; without it the
@@ -166,7 +170,7 @@ export function isArraySection(section: WorkspaceSection): boolean {
  * teaches the section allow-list; without it those two sections stay
  * local and sync reports honestly, other sections unaffected.
  */
-export const CURRENT_SYNC_SCHEMA_VERSION = 5;
+export const CURRENT_SYNC_SCHEMA_VERSION = 6;
 
 /** Version of payloads written before versioning existed. */
 export const LEGACY_SYNC_SCHEMA_VERSION = 1;

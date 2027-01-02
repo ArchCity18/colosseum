@@ -87,6 +87,35 @@ export function dueQueue<T extends { review?: { nextReviewAt?: string; history?:
 export type CalibrationEntry = { confidence: Confidence; correct: boolean };
 /** One answered question/card, for Eddy's mastery learning (Stage 5). */
 export type StudyOutcome = { topic: string; course?: string; correct: boolean };
+
+const TOPIC_STOPWORDS = new Set([
+  "what", "which", "when", "where", "why", "how", "explain", "define", "describe",
+  "discuss", "state", "list", "give", "name", "the", "a", "an", "is", "are", "was",
+  "were", "does", "do", "did", "in", "on", "of", "to", "for", "and", "or", "with",
+  "between", "following", "example", "examples", "true", "false", "best", "most",
+  "least", "correct", "answer", "question", "scenario", "consider", "suppose",
+]);
+
+/**
+ * Topic-level outcome label (Stage 4): an explicit topic stored on
+ * the question/card wins; otherwise derive a short subtopic from
+ * the prompt/front (first content words) instead of collapsing a
+ * whole deck/quiz title into one mastery row. The deck/quiz title
+ * is only the fallback when the prompt carries no content words.
+ */
+export function outcomeTopic(input: {
+  topic?: string; prompt?: string; fallbackTitle: string;
+}): string {
+  const explicit = input.topic?.trim();
+  if (explicit) return explicit.slice(0, 160);
+  const words = (input.prompt ?? "").toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu) ?? [];
+  const content = words.filter((w) => w.length >= 3 && !TOPIC_STOPWORDS.has(w));
+  if (content.length) {
+    const label = content.slice(0, 4).join(" ");
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+  return input.fallbackTitle.trim().slice(0, 160) || "General study";
+}
 export function calibrationStats(entries: CalibrationEntry[]) {
   const byConfidence = CONFIDENCE_OPTIONS.map(({ value, label }) => {
     const subset = entries.filter((e) => e.confidence === value);

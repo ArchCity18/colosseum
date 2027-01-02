@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  AGENT_TOOLS, agentChargeDecision, agentSettingsResult, councilTopicCopiesDocument,
+  AGENT_TOOLS, agentChargeDecision, agentSettingsResult, councilTopicRefusal,
   classifyAgentModelError, detectAgentCoreIntent, detectAgentSettingsIntent, memoryTextIsInstruction,
   runAgentHarness, type AgentModel, type AgentProposal, type AgentSnapshot,
 } from "./agent";
@@ -134,9 +134,9 @@ test("injection in memory: framed, delimiters stripped, cannot break out", () =>
 });
 
 test("council topic copying document text is refused; plain topic passes", async () => {
-  assert.equal(councilTopicCopiesDocument(
-    "trigger fires automatically on insert update or delete and enforces", snapshot), true);
-  assert.equal(councilTopicCopiesDocument("database triggers", snapshot), false);
+  assert.ok(councilTopicRefusal(
+    "trigger fires automatically on insert update or delete and enforces", snapshot));
+  assert.equal(councilTopicRefusal("database triggers", snapshot), null);
   const outcome = await propose([
     { text: "Council.", toolCalls: [{ name: "council_explain",
       args: { topic: "trigger fires automatically on insert update or delete and enforces" } }] },
