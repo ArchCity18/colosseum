@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
+import { AGENT_DISABLED_BODY, EDDY_APPROVAL_HEADER, eddyApprovalRevoked } from "@/lib/agent-ops";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
@@ -117,6 +118,12 @@ function statusOf(error: unknown) {
 async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
+  }
+  // Eddy kill switch revokes issued spend proposals (Stage 5):
+  // an approval-carrying request is refused before claim/charge
+  // while Eddy is off. Direct (non-Eddy) use is unaffected.
+  if (eddyApprovalRevoked(request.headers.get(EDDY_APPROVAL_HEADER))) {
+    return NextResponse.json(AGENT_DISABLED_BODY, { status: 503 });
   }
 
   const supabase = await createClient(request);

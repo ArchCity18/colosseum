@@ -12,6 +12,9 @@ import {
   claimDurableIdempotency, settleDurableIdempotency,
 } from "@/lib/durable-idempotency";
 import { approvalClaimKey, LOCAL_APPROVAL_KINDS } from "@/lib/agent-approval";
+import {
+  AGENT_DISABLED_BODY, agentEnabled, buildAgentRunMetric,
+} from "@/lib/agent-ops";
 
 export const runtime = "nodejs";
 
@@ -91,6 +94,23 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   }
   const body = parsed.data;
   const key = approvalClaimKey(body.approvalHash);
+  const approvalMetric = (status: string, errorClass: string) => {
+    logServerEvent("info", "agent.run", {
+      route: "/api/agent/approval",
+      ...buildAgentRunMetric({
+        runId: crypto.randomUUID(), stage: "approval", status,
+        errorClass, chargeOutcome: "no-charge", latencyMs: 0,
+        proposalCount: 1,
+      }),
+    });
+  };
+  // Kill switch revokes already-issued local proposals: a claim is
+  // refused (nothing executes, nothing charged) while Eddy is off.
+  // Settle stays allowed so an in-flight claim can always release.
+  if (body.action === "claim" && !agentEnabled()) {
+    approvalMetric("revoked-disabled", "disabled");
+    return NextResponse.json(AGENT_DISABLED_BODY, { status: 503, ...NO_STORE });
+  }
 
   if (body.action === "settle") {
     const settled = await settleDurableIdempotency(
@@ -119,6 +139,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   const expiresMs = Date.parse(body.expiresAt);
   const nowMs = Date.now();
   if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+    approvalMetric("revoked-expired", "expired");
     return NextResponse.json(
       { error: "This approval has expired, so nothing ran. Ask Eddy again for a fresh proposal.", code: "approval_expired" },
       { status: 410, ...NO_STORE });
@@ -133,6 +154,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     supabase, "eddy-approval", data.user.id, key);
   switch (claim.state) {
     case "claimed":
+      approvalMetric("claimed", "none");
       if (!claim.durable || !claim.claimToken) {
         // Pre-0030/pre-0029: an in-memory claim is not single-use
         // across tabs/devices, so refuse rather than pretend.

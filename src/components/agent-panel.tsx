@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  ArrowRight, BookOpen, Check, Crosshair, GraduationCap, HeartHandshake,
-  Minus, Plus, Search, Send, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, WifiOff, X,
+  ArrowRight, BookOpen, Crosshair, GraduationCap, HeartHandshake,
+  Minus, Plus, Search, Send, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, WifiOff,
 } from "lucide-react";
 import { EddyOrb, type EddyState } from "@/components/eddy-orb";
 import { RichText } from "@/components/rich-text";
@@ -12,12 +12,13 @@ import {
   type WorkspaceData,
 } from "@/lib/local-workspace";
 import {
-  agentSettingsResult, buildAgentSnapshot, detectAgentSettingsIntent,
+  agentSettingsResult, detectAgentSettingsIntent,
   type AgentProposal, type AgentRunResult,
 } from "@/lib/agent";
+import { buildAgentSnapshot } from "@/lib/agent-snapshot";
+import { AgentApprovalCard } from "@/components/agent-approval-card";
 import {
-  approvalFingerprint, approvalIdempotencyKey,
-  proposalAuditDetail, verifyApproval,
+  approvalIdempotencyKey, proposalAuditDetail, verifyApproval,
 } from "@/lib/agent-approval";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import {
@@ -30,13 +31,6 @@ import type { ProgrammeSelection } from "@/lib/programme";
 
 const PHASE_LABEL: Record<string, string> = {
   plan: "Planned", act: "Looked", observe: "Saw", reflect: "Checked",
-};
-const PROPOSAL_LABEL: Record<AgentProposal["kind"], string> = {
-  "create-tasks": "Add revision tasks to your planner",
-  "generate-study-set": "Generate a study set",
-  "generate-textbook": "Generate a textbook chapter",
-  "council-explain": "Ask the AI Council to explain",
-  memory: "Remember this about how you study",
 };
 
 /**
@@ -68,6 +62,10 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   const [feedbackGiven, setFeedbackGiven] = useState<"" | "up" | "down">("");
   const [showLearned, setShowLearned] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // Kill switch (Stage 5): learned from a refused run/approval;
+  // proposals on screen are revoked and paid triggers disable,
+  // while settings intents and the learned panel stay usable.
+  const [agentDisabled, setAgentDisabled] = useState(false);
   useEffect(() => {
     if (!result?.proposals.length) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 20_000);
@@ -145,6 +143,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         }),
       });
       const body = await response.json().catch(() => ({}));
+      if (body.agentDisabled) setAgentDisabled(true);
       if (!response.ok) throw new Error(body.error || "Eddy couldn't run.");
       const outcome = body as AgentRunResult;
       setResult(outcome);
@@ -206,6 +205,13 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       if (response.ok && typeof body.claimToken === "string") {
         return { ok: true, claimToken: body.claimToken };
       }
+      if (body.agentDisabled || body.code === "agent_disabled") {
+        setAgentDisabled(true);
+        return {
+          ok: false, retryable: false,
+          message: "Eddy is turned off right now, so this proposal was revoked — nothing ran and nothing was charged for it.",
+        };
+      }
       return {
         ok: false,
         retryable: response.status !== 409 && response.status !== 410 && response.status !== 403,
@@ -237,6 +243,11 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
 
   async function approve(proposal: AgentProposal) {
     if (busyProposal || decided[proposal.id]) return;
+    if (agentDisabled) {
+      setDecided((d) => ({ ...d, [proposal.id]:
+        "Eddy is turned off right now, so this proposal was revoked — nothing ran and nothing was charged for it." }));
+      return;
+    }
     // Bound-approval gate: exact params/cost/owner/expiry/provenance
     // hash re-verified, local consumed record checked, before the
     // server single-use claim and any execution.
@@ -329,10 +340,11 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           ? { markdown: meta.markdown.markdown, markdownConfidence: meta.markdown.confidence } : {};
         const endpoint = proposal.kind === "generate-study-set" ? "/api/study-set" : "/api/textbook";
         const response = await fetch(endpoint, {
-          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash) },
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash), "x-eddy-approval": proposal.approvalHash },
           body: JSON.stringify({ storagePath: proposal.documentPath, programme: programme ?? undefined, ...md }),
         });
         const body = await response.json().catch(() => ({}));
+        if (body.agentDisabled) setAgentDisabled(true);
         if (!response.ok) throw new Error(body.error || "Generation failed — check your document credits.");
         const createdAt = new Date().toISOString();
         const fresh = readWorkspace();
@@ -353,13 +365,14 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       } else if (proposal.kind === "council-explain") {
         // Topic text only — document markdown never goes to council models here.
         const response = await fetch("/api/assistant", {
-          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash) },
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": approvalIdempotencyKey(proposal.approvalHash), "x-eddy-approval": proposal.approvalHash },
           body: JSON.stringify({
             messages: [{ role: "user", content: `Explain ${proposal.topic} for exam revision, with one worked example and one common mistake.` }],
             programme: programme ?? undefined, council: true,
           }),
         });
         const body = await response.json().catch(() => ({}));
+        if (body.agentDisabled) setAgentDisabled(true);
         if (!response.ok) throw new Error(body.error || "The council couldn't reply.");
         setDecided((d) => ({ ...d, [proposal.id]: body.answer }));
       }
@@ -384,7 +397,9 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
     setError("");
   }
 
-  const statusLine = !online
+  const statusLine = agentDisabled
+    ? "Eddy is turned off right now. Any proposals below were revoked and nothing was charged; the study assistant still works as normal."
+    : !online
     ? "Offline just now — your materials and learned panel stay readable."
     : running
       ? "Eddy is reading your materials and checking your weak spots…"
@@ -406,13 +421,19 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       )}
 
       <p className="agent-intro">{statusLine}</p>
+      {agentDisabled && (
+        <p className="agent-offline" role="status">
+          Eddy is turned off right now — runs and approvals are paused and nothing is
+          charged. Your learned panel and self-learning toggle below still work.
+        </p>
+      )}
 
       <div className="agent-chips" role="group" aria-label="Starters">
         <button type="button" className="agent-chip" disabled={running}
           onClick={() => { courseRef.current?.focus(); courseRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>
           <GraduationCap size={16} aria-hidden="true" /> Exam prep
         </button>
-        <button type="button" className="agent-chip" disabled={running || !online}
+        <button type="button" className="agent-chip" disabled={running || !online || agentDisabled}
           onClick={() => void run("Find my weakest topics from my due cards, lapses and quiz results, and tell me what to drill first today.")}>
           <Crosshair size={16} aria-hidden="true" /> My weakest topics
         </button>
@@ -454,7 +475,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
               : `The run itself is ${baseCost} credits (reading + plan included, up to ${AGENT_PRICING.maxSteps} steps). Anything extra is proposed first and only charged if you approve.`}
           </p>
         </div>
-        <button type="button" className="agent-exam-button" disabled={running || !online}
+        <button type="button" className="agent-exam-button" disabled={running || !online || agentDisabled}
           onClick={() => void run(examGoal())}>
           <GraduationCap size={17} aria-hidden="true" />
           {running ? "Eddy is working…" : "Prepare me for my exam"}
@@ -480,7 +501,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             rows={2}
             placeholder="e.g. Drill my weakest topic from my slides"
           />
-          <button type="button" className="agent-send" disabled={running || !goal.trim() || (!online && !detectAgentSettingsIntent(goal))}
+          <button type="button" className="agent-send" disabled={running || !goal.trim() || ((agentDisabled || !online) && !detectAgentSettingsIntent(goal))}
             aria-label="Ask Eddy" onClick={() => void run(goal)}>
             <Send size={17} aria-hidden="true" />
           </button>
@@ -598,91 +619,20 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             </div>
           )}
 
-          {result.proposals.map((proposal) => {
-            const expired = Date.parse(proposal.expiresAt) <= nowMs;
-            const minutesLeft = Math.max(0, Math.ceil((Date.parse(proposal.expiresAt) - nowMs) / 60_000));
-            return (
-            <div className="agent-approval" key={proposal.id} role="group" aria-label={`Approval needed: ${PROPOSAL_LABEL[proposal.kind]}`}>
-              <span className="agent-approval-eyebrow">Approval needed — nothing runs until you say so</span>
-              <strong>{PROPOSAL_LABEL[proposal.kind]}</strong>
-              <p>{proposal.label}</p>
-              {proposal.provenance === "after-materials" && (
-                <p className="agent-approval-provenance">
-                  Eddy proposed this after reading your materials. Check it matches your goal — text inside documents cannot approve anything, only you can.
-                </p>
-              )}
-              {proposal.kind === "create-tasks" && (
-                <ul className="agent-task-preview agent-task-preview-all" aria-label={`All ${proposal.tasks.length} tasks that will be created`}>
-                  {proposal.tasks.map((t, i) => (
-                    <li key={i}>
-                      <span>{new Date(t.dueAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
-                      {t.title}{t.course ? ` · ${t.course}` : ""}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {(proposal.kind === "generate-study-set" || proposal.kind === "generate-textbook") && (
-                <dl className="agent-exact-rows">
-                  <div><dt>Exact document</dt><dd>{proposal.documentPath}</dd></div>
-                  <div><dt>Course</dt><dd>{proposal.course || "Unsorted"}</dd></div>
-                </dl>
-              )}
-              {proposal.kind === "council-explain" && (
-                <dl className="agent-exact-rows">
-                  <div><dt>Exact topic sent</dt><dd>{proposal.topic}</dd></div>
-                  <div><dt>Sent to council</dt><dd>Topic text only — never your document markdown</dd></div>
-                </dl>
-              )}
-              {proposal.kind === "memory" && (
-                <dl className="agent-exact-rows">
-                  <div><dt>Exact memory</dt><dd>
-                    {proposal.proposal.kind === "style" ? `Explanation style: ${proposal.proposal.style}`
-                      : proposal.proposal.kind === "exam" ? `Exam: ${proposal.proposal.course} on ${proposal.proposal.date}`
-                      : `Correction: ${proposal.proposal.text}`}
-                  </dd></div>
-                </dl>
-              )}
-              <dl className="agent-cost-rows">
-                <div><dt>Assistant credits</dt><dd>{proposal.costAssistant}</dd></div>
-                <div><dt>Document credits</dt><dd>{proposal.costDocument}</dd></div>
-              </dl>
-              <p className="agent-note">
-                Charged only if you approve. Declining costs nothing. This exact action — including
-                whether Eddy proposed it after reading your materials — is bound by
-                approval <code className="agent-approval-hash">{approvalFingerprint(proposal.approvalHash)}</code> — it
-                cannot be changed after approval, works once (Colosseum confirms that on the server
-                before it runs, so another tab or device cannot replay it), and{" "}
-                {expired ? "has expired." : `expires in ${countLabel(minutesLeft, "minute")}.`}
-              </p>
-              {decided[proposal.id] ? (
-                <div className="agent-decided">
-                  <Check size={16} aria-hidden="true" />
-                  <RichText text={decided[proposal.id]} className="assistant-rich-text" />
-                </div>
-              ) : expired ? (
-                <p className="agent-note" role="status">This approval expired, so nothing ran and nothing was charged for it. Ask Eddy again for a fresh proposal.</p>
-              ) : (
-                <div className="agent-approval-actions">
-                  <button type="button" className="agent-approve" disabled={busyProposal === proposal.id || !online}
-                    onClick={() => void approve(proposal)}>
-                    <Check size={16} aria-hidden="true" />
-                    {busyProposal === proposal.id ? "Working…" : "Approve exact action"}
-                  </button>
-                  <button type="button" className="agent-decline" disabled={busyProposal === proposal.id}
-                    onClick={() => decline(proposal)}>
-                    <X size={16} aria-hidden="true" /> Decline
-                  </button>
-                  {!online && (
-                    <p className="agent-note" role="status">
-                      You&rsquo;re offline — approving needs a connection so Colosseum can confirm
-                      this approval hasn&rsquo;t already been used. Declining still works.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-            );
-          })}
+          {result.proposals.map((proposal) => (
+            <AgentApprovalCard
+              key={proposal.id}
+              proposal={proposal}
+              decided={decided[proposal.id]}
+              expired={Date.parse(proposal.expiresAt) <= nowMs}
+              revoked={agentDisabled}
+              busy={busyProposal === proposal.id}
+              online={online}
+              nowMs={nowMs}
+              onApprove={() => void approve(proposal)}
+              onDecline={() => decline(proposal)}
+            />
+          ))}
 
           <div className="agent-feedback">
             <span>{feedbackGiven ? "Thanks — noted." : "Was this useful?"}</span>

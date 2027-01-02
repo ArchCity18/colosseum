@@ -73,13 +73,17 @@ export function toContents(transcript: AgentTranscriptEntry[]): Content[] {
 export function geminiAgentModel(
   apiKey: string,
   attemptTimeoutMs: () => number = () => 30_000,
+  /** Observability only: which model each attempt actually used. */
+  onModelAttempt?: (model: string) => void,
 ): AgentModel {
   return async ({ system, transcript, signal }) => {
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: { timeout: Math.min(30_000, attemptTimeoutMs()) },
     });
-    const response = await withModelFallback((model) => ai.models.generateContent({
+    const response = await withModelFallback((model) => {
+      onModelAttempt?.(model);
+      return ai.models.generateContent({
       model,
       contents: toContents(transcript),
       config: {
@@ -90,7 +94,8 @@ export function geminiAgentModel(
           parameters: TOOL_PARAMETERS[tool.name] as never,
         })) }],
       },
-    }), signal);
+      });
+    }, signal);
     const calls = (response.functionCalls ?? [])
       .filter((call) => call.name)
       .map((call) => ({ name: call.name as string, args: (call.args ?? {}) as Record<string, unknown> }));

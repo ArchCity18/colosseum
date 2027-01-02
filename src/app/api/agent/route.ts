@@ -6,9 +6,14 @@ import { isAllowedApiOrigin, requestBearerNeedsMfa } from "@/lib/api-auth";
 import { reportServerError, logServerEvent } from "@/lib/observability";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import {
-  agentChargeDecision, agentEnabled, agentSettingsResult, detectAgentSettingsIntent,
-  parseAgentSnapshot, runAgentHarness,
+  agentChargeDecision, agentSettingsResult, detectAgentSettingsIntent,
+  runAgentHarness,
 } from "@/lib/agent";
+import { parseAgentSnapshot } from "@/lib/agent-snapshot";
+import {
+  AGENT_DISABLED_BODY, agentEnabled, agentErrorClass,
+  buildAgentRunMetric, type AgentChargeOutcome, type AgentMetricStage,
+} from "@/lib/agent-ops";
 import { parseAgentMemory } from "@/lib/agent-memory";
 import { geminiAgentModel } from "@/lib/agent-server";
 import { accountCreditLimitBody } from "@/lib/ai-credits";
@@ -41,13 +46,28 @@ const requestSchema = z.object({
 });
 
 async function handlePost(request: NextRequest, deadline: RouteDeadline) {
+  // One structured metric per run (Stage 5): stage/error-class/
+  // model/steps/charge/latency only — buildAgentRunMetric has no
+  // free-text field, so goal/document/label text cannot be logged.
+  const runId = crypto.randomUUID();
+  const startedAt = Date.now();
+  const metric = (stage: AgentMetricStage, status: string,
+    chargeOutcome: AgentChargeOutcome, extra: Record<string, unknown> = {}) => {
+    logServerEvent("info", "agent.run", {
+      route: "/api/agent",
+      ...buildAgentRunMetric({
+        runId, stage, status, chargeOutcome,
+        latencyMs: Date.now() - startedAt, ...extra,
+      } as Parameters<typeof buildAgentRunMetric>[0]),
+    });
+  };
   if (!isAllowedApiOrigin(request)) {
     return NextResponse.json({ error: "This request couldn’t be verified. Refresh and try again." }, { status: 403 });
   }
   if (!agentEnabled()) {
-    return NextResponse.json(
-      { error: "Eddy is turned off right now. The study assistant still works as normal.", agentDisabled: true },
-      { status: 503 });
+    // Kill switch: refused before auth/charge; no credits move.
+    metric("disabled", "disabled", "no-charge", { errorClass: "disabled" });
+    return NextResponse.json(AGENT_DISABLED_BODY, { status: 503 });
   }
   const supabase = await createClient(request);
   if (!supabase) return NextResponse.json({ error: "Sign-in service is not configured." }, { status: 503 });
@@ -88,11 +108,15 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   // an idempotency key, never reach the model/propose_memory.
   const settingsIntent = detectAgentSettingsIntent(parsed.data.goal);
   if (settingsIntent) {
+    metric("settings", "settings", "no-charge", { errorClass: "none" });
     return NextResponse.json(agentSettingsResult(settingsIntent, memory?.consent),
       { headers: { "Cache-Control": "private, no-store" } });
   }
 
   if (parsed.data.budgetAssistantCredits < AGENT_PRICING.baseRunAssistantCredits) {
+    metric("budget", "refused-budget", "no-charge", {
+      errorClass: "budget", budgetCredits: parsed.data.budgetAssistantCredits,
+    });
     return NextResponse.json({
       status: "refused-budget",
       answer: `An agent run costs ${AGENT_PRICING.baseRunAssistantCredits} assistant credits (read tools and plan included). Nothing ran and nothing was charged.`,
@@ -125,17 +149,25 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   const charge = await consumeAiRequestUnits(supabase, "assistant", AGENT_PRICING.baseRunAssistantCredits);
   if (claim.state === "claimed") claim.bindReservation(charge.reservationId);
   if (charge.result === "limited") {
+    metric("charge", "limited", "no-charge", {
+      errorClass: "account-limit", budgetCredits: parsed.data.budgetAssistantCredits,
+    });
     await settleClaim(false);
     return NextResponse.json(accountCreditLimitBody("study-assistant credits"), { status: 429 });
   }
   if (charge.result === "unavailable") {
+    metric("charge", "unavailable", "no-charge", {
+      errorClass: "charge-unavailable", budgetCredits: parsed.data.budgetAssistantCredits,
+    });
     await settleClaim(false);
     return NextResponse.json({ error: "Eddy is temporarily unavailable. Please try again shortly." }, { status: 503 });
   }
 
+  const modelAttempts: string[] = [];
   try {
     const outcome = await runAgentHarness({
-      model: geminiAgentModel(apiKey, () => deadline.attemptTimeoutMs(30_000)),
+      model: geminiAgentModel(apiKey, () => deadline.attemptTimeoutMs(30_000),
+        (model) => modelAttempts.push(model)),
       snapshot,
       memory: usableMemory,
       goal: parsed.data.goal,
@@ -173,12 +205,24 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     } else {
       outcome.credits.refundStatus = "not-needed";
     }
-    // Observability without content: status/steps/costs only.
-    logServerEvent("info", "agent.run", {
-      route: "/api/agent", status: outcome.status, steps: outcome.steps,
-      proposalCount: outcome.proposals.length,
-      proposedDocument: outcome.credits.proposedDocument,
-    });
+    metric("harness", outcome.status,
+      decision.refundBase
+        ? (refundConfirmed ? "refunded" : "refund-failed")
+        : "charged", {
+        errorClass: decision.refundBase && !refundConfirmed
+          ? "refund-failed" : agentErrorClass(outcome),
+        model: modelAttempts[modelAttempts.length - 1],
+        modelAttempts: modelAttempts.length,
+        steps: outcome.steps, toolSuccesses: outcome.toolSuccesses,
+        proposalCount: outcome.proposals.length,
+        proposedAssistant: outcome.credits.proposedAssistant,
+        proposedDocument: outcome.credits.proposedDocument,
+        baseCharged: outcome.credits.baseAssistant,
+        degraded: outcome.degraded === true,
+        confidence: outcome.confidence,
+        citationCount: outcome.citations.length,
+        budgetCredits: parsed.data.budgetAssistantCredits,
+      });
     // A confirmed-refunded run delivered nothing, so an honest retry
     // reusing the key may run. If the refund failed, settle completed
     // so a retry cannot charge a second time for the same attempt.
@@ -191,6 +235,13 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     // Unconfirmed refund: settle completed so retrying the same key
     // cannot double-charge; confirmed refund frees an honest retry.
     await settleClaim(!refundConfirmed);
+    metric("route", "error", refundConfirmed ? "refunded" : "refund-failed", {
+      errorClass: refundConfirmed ? "route-error" : "refund-failed",
+      model: modelAttempts[modelAttempts.length - 1],
+      modelAttempts: modelAttempts.length,
+      baseCharged: refundConfirmed ? 0 : AGENT_PRICING.baseRunAssistantCredits,
+      budgetCredits: parsed.data.budgetAssistantCredits,
+    });
     void reportServerError("agent.failed", error, { route: "/api/agent" });
     const chargeNote = refundConfirmed
       ? "The base charge was refunded."

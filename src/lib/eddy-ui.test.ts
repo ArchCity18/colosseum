@@ -14,7 +14,8 @@ const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
 const css = read("src/app/agent.css");
 const orb = read("src/components/eddy-orb.tsx");
 const launcher = read("src/components/eddy-launcher.tsx");
-const panel = read("src/components/agent-panel.tsx");
+const panel = read("src/components/agent-panel.tsx") +
+  read("src/components/agent-approval-card.tsx");
 
 test("orb has idle/thinking/done/escalation faces and unique gradients", () => {
   for (const state of ["idle", "thinking", "done", "escalation"]) {
