@@ -219,7 +219,7 @@ test("0026 P0: no live function body references a table dropped in 0023", () => 
       );
     }
   }
-  const deletion = [...latest.entries()].find(([name]) => name.startsWith("delete_own_account"));
+  const deletion = [...latest.entries()].find(([name]) => name === "delete_own_account()");
   assert.match(deletion?.[1].file ?? "", /^0026/, "delete_own_account must be recreated in 0026");
 });
 
@@ -242,7 +242,7 @@ test("0026 P1: every definer group/admin/deletion RPC checks MFA before mutating
     // it must keep the 0026 MFA gate asserted below.
     assert.match(
       entry[1].file,
-      name === "refund_ai_request_units" ? /^(0026|0031)/ : /^0026/,
+      name === "refund_ai_request_units" ? /^(0026|0031)/ : name === "account_deletion_preflight" ? /^(0026|0032)/ : /^0026/,
       `${name} latest body must be the 0026 one`);
     const body = entry[1].body;
     const mfaAt = body.indexOf("public.mfa_satisfied()");
@@ -338,7 +338,7 @@ test("account route: preflight precedes any storage removal", () => {
   const preflightAt = route.indexOf('rpc("account_deletion_preflight")');
   const orchestrateAt = route.indexOf("runAccountDeletion({");
   const removeAt = route.indexOf(".remove(paths)");
-  const deleteAt = route.indexOf('rpc("delete_own_account")');
+  const deleteAt = route.indexOf('rpc("delete_own_account_confirmed"');
   assert.ok(preflightAt > 0 && orchestrateAt > preflightAt, "preflight before removal");
   assert.ok(removeAt > orchestrateAt && deleteAt > removeAt, "deletion RPC after verified removal");
   // Removal verification (re-list) lives in the orchestrator now.

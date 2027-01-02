@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { parseAuthorizationHeader } from "../api-auth";
+import { sessionCookieOptions } from "../auth-security";
 
 /**
  * Server Supabase client for pages and API routes.
@@ -49,6 +50,7 @@ export async function createClient(request?: { headers: Headers }) {
 
   const cookieStore = await cookies();
   return createServerClient(url, key, {
+    cookieOptions: sessionCookieOptions(),
     global: { fetch: timedFetch },
     cookies: {
       getAll: () => cookieStore.getAll(),

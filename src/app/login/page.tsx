@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { LoginForm } from "./login-form";
 
 const TITLES: Record<string, { title: string; description: string }> = {
@@ -32,7 +33,8 @@ export async function generateMetadata({
   return { ...copy, alternates: { canonical: "/login" } };
 }
 
-export default function LoginPage() {
+export default async function LoginPage() {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <Suspense
       fallback={
@@ -41,7 +43,7 @@ export default function LoginPage() {
         </section>
       }
     >
-      <LoginForm />
+      <LoginForm nonce={nonce} />
     </Suspense>
   );
 }

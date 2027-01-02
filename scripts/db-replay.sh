@@ -25,5 +25,6 @@ PGPASSWORD=postgres psql \
   -f supabase/tests/stage4_sync_smoke.sql \
   -f supabase/tests/stage7_guide_smoke.sql \
   -f supabase/tests/idempotency_smoke.sql \
-  -f supabase/tests/eddy_approval_smoke.sql
-echo "db replay + stage2 + stage4 + stage7 + idempotency + eddy-approval smoke: OK"
+  -f supabase/tests/eddy_approval_smoke.sql \
+  -f supabase/tests/stage_d_auth_smoke.sql
+echo "db replay + stage2 + stage4 + stage7 + idempotency + eddy-approval + stage-d smoke: OK"

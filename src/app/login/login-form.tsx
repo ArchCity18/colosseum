@@ -5,6 +5,7 @@ import Image from "next/image";
 import { FormEvent, useRef, useState } from "react";
 import Script from "next/script";
 import { captchaGate, captchaRequired, captchaSiteKey } from "@/lib/captcha";
+import { friendlyAuthError, passwordPolicyError, safeNextPath } from "@/lib/auth-security";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getBrowserAppOrigin } from "@/lib/app-origin";
@@ -26,11 +27,10 @@ function getAppOrigin() {
   return getBrowserAppOrigin(window.location.origin);
 }
 
-export function LoginForm() {
+export function LoginForm({ nonce }: { nonce?: string }) {
   const router = useRouter();
   const params = useSearchParams();
-  const rawNext = params.get("next") ?? "/";
-  const nextPath = rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/login") ? rawNext : "/";
+  const nextPath = safeNextPath(params.get("next"));
   // The URL is the source of truth for the auth view, so Back, refresh,
   // and shared links (e.g. /login?mode=reset from Help) all land on the
   // right form.
@@ -115,17 +115,14 @@ export function LoginForm() {
     try {
       if (mode === "signin") {
         const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password, options: { captchaToken: captchaToken ?? undefined } });
-        if (error) show(error.message, "error");
+        if (error) show(friendlyAuthError(error.message, mode), "error");
         else {
           router.replace(nextPath);
           router.refresh();
         }
       } else if (mode === "signup") {
-        if (password.length < 8) {
-          show("Choose a password with at least 8 characters.", "error");
-          setBusy(false);
-          return;
-        }
+        const policyError = passwordPolicyError(password, email);
+        if (policyError) { show(policyError, "error"); setBusy(false); return; }
         if (name.trim().length < 2) {
           show("Enter your name so we can set up your profile.", "error");
           setBusy(false);
@@ -136,7 +133,7 @@ export function LoginForm() {
           password,
           options: { data: { display_name: name.trim() }, emailRedirectTo: callbackUrl, captchaToken: captchaToken ?? undefined },
         });
-        if (error) show(error.message, "error");
+        if (error) show(friendlyAuthError(error.message, mode), "error");
         else if (data.session) {
           show("Your account is ready.", "success");
           router.replace(nextPath);
@@ -149,16 +146,13 @@ export function LoginForm() {
           captchaToken: captchaToken ?? undefined,
           redirectTo: `${callbackUrl}?next=${encodeURIComponent("/login?mode=recovery")}`,
         });
-        if (error) show(error.message, "error");
+        if (error) show(friendlyAuthError(error.message, mode), "error");
         else show("If an account exists for that email, a reset link has been sent.", "success");
       } else {
-        if (password.length < 8) {
-          show("Choose a password with at least 8 characters.", "error");
-          setBusy(false);
-          return;
-        }
+        const policyError = passwordPolicyError(password, email);
+        if (policyError) { show(policyError, "error"); setBusy(false); return; }
         const { error } = await supabase.auth.updateUser({ password });
-        if (error) show(error.message, "error");
+        if (error) show(friendlyAuthError(error.message, mode), "error");
         else {
           await supabase.auth.signOut();
           setPassword("");
@@ -356,7 +350,7 @@ onClick={() => switchMode("signin")}
                     minLength={mode === "signin" ? undefined : 8}
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
-                    placeholder={mode === "signin" ? "Enter your password" : "Choose a password"}
+                    placeholder={mode === "signin" ? "Enter your password" : "At least 12 characters"}
                   />
                   <button
                     type="button"
@@ -383,7 +377,7 @@ onClick={() => switchMode("reset")}
 
             {captchaRequired(mode, turnstileKey) && (
               <>
-                <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" strategy="afterInteractive" onLoad={renderCaptcha} />
+                <Script nonce={nonce} src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" strategy="afterInteractive" onLoad={renderCaptcha} />
                 <div ref={captchaRef} aria-label="Security check" style={{ minHeight: 65 }} />
               </>
             )}
