@@ -951,7 +951,7 @@
 .council-member-tabs { display: flex; flex-wrap: wrap; gap: 7px; }
 .council-member-tabs button {
   min-height: 44px; padding: 0 15px; border-radius: var(--radius-pill); cursor: pointer;
-  border: 1.5px solid var(--line-strong); background: var(--panel);
+  border: var(--btn-border-width) solid var(--btn-border); background: var(--panel);
   color: var(--ink-secondary); font-size: 13px; font-weight: 650;
 }
 .council-member-tabs button.active { background: var(--green); border-color: var(--green); color: var(--on-accent); }
@@ -980,7 +980,7 @@
 .assistant-composer-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .council-chip {
   display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px;
-  border-radius: var(--radius-pill); border: 1.5px solid var(--line-strong); background: var(--panel);
+  border-radius: var(--radius-pill); border: var(--btn-border-width) solid var(--btn-border); background: var(--panel);
   color: var(--ink-secondary); font-size: 13px; font-weight: 680; cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
