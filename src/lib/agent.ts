@@ -7,7 +7,7 @@ import {
 import type { WorkspaceData } from "./local-workspace";
 import { retrieveChunks, type RagHit } from "./agent-rag";
 import { AI_LIMIT_CODES, isProviderRateLimit, providerRateLimitBody, type AiLimitCode } from "./ai-credits";
-import { computeApprovalHash } from "./agent-approval";
+import { computeApprovalHash, proposalAuditDetail } from "./agent-approval";
 
 /**
  * Agent harness: the deterministic shell around the model.
@@ -31,20 +31,23 @@ export type AgentAuditEntry = {
   id: string;
   at: string;
   action: string;
-  /** Tool name / status / cost only — never document content. */
+  /** Kind / counts / status only — never labels, topics, goal or
+   *  document content (Stage 3 minimisation; see agent-approval). */
   detail: string;
   costAssistant: number;
   costDocument: number;
   approval: "not-needed" | "pending" | "approved" | "declined";
-  /** Bound approval hash (Stage 5): the single-use ledger key. */
+  /** Bound approval hash: identifier + local fast-path record.
+   *  Authoritative single-use is the server claim (Stage 3). */
   approvalHash?: string;
 };
 
 /**
- * Every proposal is bound at creation (Stage 5): owner, issue/expiry
- * and a SHA-256 approval hash over canonical params + costs + owner +
- * expiry (agent-approval.ts). The card shows the exact bound action;
- * execution re-verifies hash, owner, expiry and single-use.
+ * Every proposal is bound at creation: owner, issue/expiry and a
+ * SHA-256 approval hash (v2) over canonical params + costs + owner +
+ * expiry + provenance (agent-approval.ts). The card shows the exact
+ * bound action; execution re-verifies hash, owner and expiry, then
+ * wins the server single-use claim before running.
  * `provenance` is deterministic harness classification: whether the
  * model had already ingested untrusted material (documents, card
  * fronts, titles) when it proposed this — shown on the card so the
@@ -549,7 +552,9 @@ export async function runAgentHarness(input: {
       proposedDocument: proposals.reduce((n, p) => n + p.costDocument, 0),
     },
     settingsAction: null,
-    gapTopic: /i don'?t know/i.test(answer) ? input.goal.slice(0, 120) : null,
+    // Minimised (Stage 3): a don't-know gap is a count/date signal,
+    // never the student's goal text.
+    gapTopic: /i don'?t know/i.test(answer) ? "unanswered-question" : null,
   });
 
   const coreIntent = detectAgentCoreIntent(input.goal, input.snapshot, input.memory);
@@ -728,7 +733,8 @@ export async function runAgentHarness(input: {
       // functionCall/functionResponse pair Gemini does not recognise
       // can 400 the next turn (repeated 2-step failure root cause).
       if (!argsSchemas[call.name]) {
-        entries.push(audit("tool-invalid", call.name, now));
+        // Unknown tool names are model text; never store them.
+        entries.push(audit("tool-invalid", "unknown-tool", now));
         transcript.push({ role: "user", content: `Tool "${call.name.slice(0, 60)}" does not exist. Use only the declared tools, or answer without tools.` });
         continue;
       }
@@ -754,7 +760,7 @@ export async function runAgentHarness(input: {
         }
         proposals.push(proposal);
         entries.push({
-          ...audit("proposed", `${call.name}: ${proposal.label}`, now,
+          ...audit("proposed", proposalAuditDetail(proposal), now,
             proposal.costAssistant, proposal.costDocument, "pending"),
           approvalHash: proposal.approvalHash,
         });

@@ -88,13 +88,24 @@ const memorySchema = z.object({
   updatedAt: z.string().max(60),
 });
 
+/** Stored gap topic (Stage 3): a don't-know is count/date only. */
+export const AGENT_GAP_TOPIC = "unanswered-question";
+
 export function parseAgentMemory(value: unknown): AgentMemory | undefined {
   const parsed = memorySchema.safeParse(value);
   // Client migration (live export 2027-01-01): failure patterns are
   // diagnostics, not learned patterns. Strip any stored ones on read
   // so existing copies clear on next save/sync; the audit log keeps
-  // the run history separately.
-  return parsed.success ? { ...parsed.data, failures: [] } : undefined;
+  // the run history separately. Stage 3: older gaps stored the
+  // student's goal text as the topic — replace it with the generic
+  // marker on read so it clears on next save/sync, count preserved.
+  return parsed.success
+    ? {
+        ...parsed.data,
+        failures: [],
+        gaps: parsed.data.gaps.map((gap) => ({ ...gap, topic: AGENT_GAP_TOPIC })),
+      }
+    : undefined;
 }
 
 export type MemoryWriteSource = "student-action" | "student-outcome" | "approved-proposal" | "document" | "model";
@@ -211,7 +222,10 @@ export function recordFeedback(
 /** Knowledge-pack gap: agent said don't-know. Topic label only, no content. */
 export function recordGap(memory: AgentMemory, gap: { id: string; topic: string }, now = new Date()): AgentMemory {
   if (!canWriteMemory(memory, "student-action")) return memory;
-  return { ...memory, gaps: [...memory.gaps, { id: gap.id, topic: gap.topic.slice(0, 200), at: now.toISOString() }].slice(-100), updatedAt: now.toISOString() };
+  // Topic argument is accepted for call-site compatibility but
+  // never stored: goal text does not belong in learned memory.
+  void gap.topic;
+  return { ...memory, gaps: [...memory.gaps, { id: gap.id, topic: AGENT_GAP_TOPIC, at: now.toISOString() }].slice(-100), updatedAt: now.toISOString() };
 }
 
 /**

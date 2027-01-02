@@ -15,7 +15,10 @@ import {
   agentSettingsResult, buildAgentSnapshot, detectAgentSettingsIntent,
   type AgentProposal, type AgentRunResult,
 } from "@/lib/agent";
-import { approvalFingerprint, approvalIdempotencyKey, verifyApproval } from "@/lib/agent-approval";
+import {
+  approvalFingerprint, approvalIdempotencyKey,
+  proposalAuditDetail, verifyApproval,
+} from "@/lib/agent-approval";
 import { AGENT_PRICING } from "@/lib/agent-knowledge";
 import {
   EMPTY_AGENT_MEMORY, applyApprovedMemoryProposal, effectiveMastery, exportAgentMemory, forgetAllMemory,
@@ -166,10 +169,77 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
     return parts.join(" ");
   }
 
+  function proposalAuditEntry(
+    action: string, proposal: AgentProposal,
+    approval: "approved" | "declined", withCosts = false,
+  ) {
+    // Minimised (Stage 3): kind/provenance/counts + hash only —
+    // never the label, topic, correction or course text.
+    return {
+      id: newId(), at: new Date().toISOString(), action,
+      detail: proposalAuditDetail(proposal),
+      costAssistant: withCosts ? proposal.costAssistant : 0,
+      costDocument: withCosts ? proposal.costDocument : 0,
+      approval, approvalHash: proposal.approvalHash,
+    };
+  }
+
+  /**
+   * Server consumption claim for local proposals (Stage 3): the
+   * approval hash is claimed in Postgres before anything executes,
+   * so another tab/device, or audit-log eviction, cannot replay it.
+   * Retryable failures (offline, 503) execute nothing and leave the
+   * card live; duplicates settle the card as already used.
+   */
+  async function claimLocalApproval(proposal: AgentProposal):
+    Promise<{ ok: true; claimToken: string } | { ok: false; retryable: boolean; message: string }> {
+    try {
+      const response = await fetch("/api/agent/approval", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "claim", approvalHash: proposal.approvalHash,
+          kind: proposal.kind, ownerId: proposal.ownerId,
+          expiresAt: proposal.expiresAt,
+        }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok && typeof body.claimToken === "string") {
+        return { ok: true, claimToken: body.claimToken };
+      }
+      return {
+        ok: false,
+        retryable: response.status !== 409 && response.status !== 410 && response.status !== 403,
+        message: body.error || "This approval couldn’t be checked safely, so nothing ran. Please try again.",
+      };
+    } catch {
+      return {
+        ok: false, retryable: true,
+        message: "Couldn’t reach Colosseum to confirm this approval hasn’t already been used, so nothing ran. Check your connection and approve again before it expires.",
+      };
+    }
+  }
+
+  async function settleLocalApproval(
+    proposal: AgentProposal, claimToken: string, outcome: "completed" | "failed",
+  ): Promise<boolean> {
+    try {
+      const response = await fetch("/api/agent/approval", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "settle", approvalHash: proposal.approvalHash, claimToken, outcome,
+        }),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
   async function approve(proposal: AgentProposal) {
     if (busyProposal || decided[proposal.id]) return;
-    // Bound-approval gate (Stage 5): exact params/cost/owner/expiry
-    // hash re-verified, single-use ledger checked, before execution.
+    // Bound-approval gate: exact params/cost/owner/expiry/provenance
+    // hash re-verified, local consumed record checked, before the
+    // server single-use claim and any execution.
     const ownerId = activeWorkspaceUserId() ?? "";
     const consumed = (readWorkspace().agentAudit ?? [])
       .filter((entry) => entry.approval === "approved" && entry.approvalHash)
@@ -177,37 +247,73 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
     const check = verifyApproval(proposal, ownerId, consumed);
     if (!check.ok) {
       setDecided((d) => ({ ...d, [proposal.id]: check.message }));
-      appendAudit([{
-        id: newId(), at: new Date().toISOString(), action: `approval-${check.reason}`,
-        detail: proposal.label, costAssistant: 0, costDocument: 0,
-        approval: "declined", approvalHash: proposal.approvalHash,
-      }]);
+      appendAudit([proposalAuditEntry(`approval-${check.reason}`, proposal, "declined")]);
       return;
     }
     setBusyProposal(proposal.id);
     setError("");
     try {
-      const ws = readWorkspace();
-      if (proposal.kind === "create-tasks") {
-        const now = new Date().toISOString();
-        const tasks = proposal.tasks.map((t) => ({
-          id: newId(), title: t.title, course: t.course, dueAt: t.dueAt, completed: false, createdAt: now,
-        }));
-        let next: WorkspaceData = { ...ws, tasks: [...ws.tasks, ...tasks] };
-        if (next.agentMemory?.consent) {
-          next = { ...next, agentMemory: recordPlanAdherence(next.agentMemory,
-            { planned: tasks.length, completed: 0, source: "approved-proposal" }) };
-        }
-        save(next);
-        setDecided((d) => ({ ...d, [proposal.id]: `Done — ${countLabel(tasks.length, "task")} added to your planner. You've got this.` }));
-      } else if (proposal.kind === "memory") {
-        if (!ws.agentMemory?.consent) {
+      if (proposal.kind === "create-tasks" || proposal.kind === "memory") {
+        // Pre-checks that must not burn the approval come first.
+        if (proposal.kind === "memory" && !readWorkspace().agentMemory?.consent) {
           setDecided((d) => ({ ...d, [proposal.id]: "Turn on self-learning above first — nothing was remembered." }));
           return;
         }
-        saveMemory(applyApprovedMemoryProposal(ws.agentMemory, proposal.proposal, "approved-proposal", new Date(), newId()));
-        setDecided((d) => ({ ...d, [proposal.id]: "Remembered. See “What Eddy has learned” to forget it any time." }));
-      } else if (proposal.kind === "generate-study-set" || proposal.kind === "generate-textbook") {
+        const claim = await claimLocalApproval(proposal);
+        if (!claim.ok) {
+          appendAudit([proposalAuditEntry("approval-claim-failed", proposal, "declined")]);
+          if (claim.retryable) setError(claim.message);
+          else setDecided((d) => ({ ...d, [proposal.id]: claim.message }));
+          return;
+        }
+        // Execute + append the approved audit entry in one local
+        // write, after the server claim: append-before-execute
+        // locally, consumption-before-execute on the server.
+        const ws = readWorkspace();
+        if (proposal.kind === "memory" && !ws.agentMemory?.consent) {
+          // Consent was turned off (maybe another tab) while the
+          // claim was in flight: release and remember nothing.
+          await settleLocalApproval(proposal, claim.claimToken, "failed");
+          setDecided((d) => ({ ...d, [proposal.id]: "Self-learning is off, so nothing was remembered." }));
+          return;
+        }
+        const auditEntry = proposalAuditEntry("approved", proposal, "approved", true);
+        let next: WorkspaceData;
+        let doneMessage: string;
+        if (proposal.kind === "create-tasks") {
+          const now = new Date().toISOString();
+          const tasks = proposal.tasks.map((t) => ({
+            id: newId(), title: t.title, course: t.course, dueAt: t.dueAt, completed: false, createdAt: now,
+          }));
+          next = { ...ws, tasks: [...ws.tasks, ...tasks] };
+          if (next.agentMemory?.consent) {
+            next = { ...next, agentMemory: recordPlanAdherence(next.agentMemory,
+              { planned: tasks.length, completed: 0, source: "approved-proposal" }) };
+          }
+          doneMessage = `Done — ${countLabel(tasks.length, "task")} added to your planner. You've got this.`;
+        } else {
+          next = { ...ws, agentMemory: applyApprovedMemoryProposal(
+            ws.agentMemory as AgentMemory, proposal.proposal, "approved-proposal", new Date(), newId()) };
+          doneMessage = "Remembered. See “What Eddy has learned” to forget it any time.";
+        }
+        next = { ...next, agentAudit: [...(next.agentAudit ?? []), auditEntry].slice(-200) };
+        if (!writeWorkspace(next)) {
+          // Definite no-effect failure: release the claim so the
+          // same card can be approved again once storage frees up.
+          await settleLocalApproval(proposal, claim.claimToken, "failed");
+          setError("This browser's storage is full — nothing was saved, and this approval was released so you can approve it again.");
+          return;
+        }
+        setWorkspace(readWorkspace());
+        setDecided((d) => ({ ...d, [proposal.id]: doneMessage }));
+        // If this settle is lost, the claim lease still blocks any
+        // replay until after the proposal expires, and the local
+        // audit entry above is the fast-path record.
+        await settleLocalApproval(proposal, claim.claimToken, "completed");
+        return;
+      }
+      const ws = readWorkspace();
+      if (proposal.kind === "generate-study-set" || proposal.kind === "generate-textbook") {
         const meta = (ws.documentMeta ?? []).find((d) => d.path === proposal.documentPath);
         const md = meta?.markdown
           ? { markdown: meta.markdown.markdown, markdownConfidence: meta.markdown.confidence } : {};
@@ -247,12 +353,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         if (!response.ok) throw new Error(body.error || "The council couldn't reply.");
         setDecided((d) => ({ ...d, [proposal.id]: body.answer }));
       }
-      appendAudit([{
-        id: newId(), at: new Date().toISOString(), action: "approved",
-        detail: proposal.label, costAssistant: proposal.costAssistant,
-        costDocument: proposal.costDocument, approval: "approved",
-        approvalHash: proposal.approvalHash,
-      }]);
+      appendAudit([proposalAuditEntry("approved", proposal, "approved", true)]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "That action failed. Nothing else was changed.");
     } finally {
@@ -263,11 +364,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
 
   function decline(proposal: AgentProposal) {
     setDecided((d) => ({ ...d, [proposal.id]: "Declined — nothing ran and nothing was charged for this." }));
-    appendAudit([{
-      id: newId(), at: new Date().toISOString(), action: "declined",
-      detail: proposal.label, costAssistant: 0, costDocument: 0, approval: "declined",
-      approvalHash: proposal.approvalHash,
-    }]);
+    appendAudit([proposalAuditEntry("declined", proposal, "declined")]);
   }
 
   function feedback(rating: "up" | "down") {
@@ -539,9 +636,11 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                 <div><dt>Document credits</dt><dd>{proposal.costDocument}</dd></div>
               </dl>
               <p className="agent-note">
-                Charged only if you approve. Declining costs nothing. This exact action is bound by
+                Charged only if you approve. Declining costs nothing. This exact action — including
+                whether Eddy proposed it after reading your materials — is bound by
                 approval <code className="agent-approval-hash">{approvalFingerprint(proposal.approvalHash)}</code> — it
-                cannot be changed after approval, works once, and{" "}
+                cannot be changed after approval, works once (Colosseum confirms that on the server
+                before it runs, so another tab or device cannot replay it), and{" "}
                 {expired ? "has expired." : `expires in ${countLabel(minutesLeft, "minute")}.`}
               </p>
               {decided[proposal.id] ? (
@@ -553,7 +652,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                 <p className="agent-note" role="status">This approval expired, so nothing ran and nothing was charged for it. Ask Eddy again for a fresh proposal.</p>
               ) : (
                 <div className="agent-approval-actions">
-                  <button type="button" className="agent-approve" disabled={busyProposal === proposal.id}
+                  <button type="button" className="agent-approve" disabled={busyProposal === proposal.id || !online}
                     onClick={() => void approve(proposal)}>
                     <Check size={16} aria-hidden="true" />
                     {busyProposal === proposal.id ? "Working…" : "Approve exact action"}
@@ -562,6 +661,12 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                     onClick={() => decline(proposal)}>
                     <X size={16} aria-hidden="true" /> Decline
                   </button>
+                  {!online && (
+                    <p className="agent-note" role="status">
+                      You&rsquo;re offline — approving needs a connection so Colosseum can confirm
+                      this approval hasn&rsquo;t already been used. Declining still works.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -589,7 +694,8 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             Not fine-tuned: a knowledge pack about Colosseum, tools over your own materials, and a
             checked harness. It learns your patterns only if you turn that on above — never trained
             on your documents, and documents stay Gemini-only. Every write or spend waits for your
-            approval, and every action lands in the audit log.
+            approval, and the audit log records kind, cost and approval only — never your
+            topics, corrections or document content.
           </p>
         </details>
       )}
@@ -680,7 +786,10 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
                   </div>
                 ))}
                 {memory.gaps.length > 0 && (
-                  <p className="agent-note">Knowledge gaps logged (Eddy said don&rsquo;t-know): {memory.gaps.map((g) => g.topic).join("; ")}</p>
+                  <p className="agent-note">
+                    {countLabel(memory.gaps.length, "knowledge gap")} logged (Eddy said
+                    don&rsquo;t-know) — count and dates only; your question text is not stored.
+                  </p>
                 )}
                 <p className="agent-note">{countLabel(memory.feedback.length, "feedback rating")} remembered.</p>
                 <button type="button" className="agent-forget-all"
@@ -705,7 +814,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
 
       {audit.length > 0 && (
         <details className="agent-audit">
-          <summary>Eddy audit log ({countLabel(audit.length, "entry", "entries")}) — actions, costs, approvals; no document content</summary>
+          <summary>Eddy audit log ({countLabel(audit.length, "entry", "entries")}) — kind, counts, costs and approvals only; no topics, labels or document content</summary>
           <ul>
             {[...audit].slice(-12).reverse().map((entry) => (
               <li key={entry.id}>

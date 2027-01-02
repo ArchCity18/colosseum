@@ -12,6 +12,7 @@ import { parseAgentMemory, type AgentMemory } from "./agent-memory";
 import { parseGuideState, type GuideState } from "./eddy-guide";
 export type { GuideState } from "./eddy-guide";
 import type { AgentAuditEntry } from "./agent";
+import { minimiseAuditDetail } from "./agent-approval";
 export type { AgentMemory } from "./agent-memory";
 export type { AgentAuditEntry } from "./agent";
 export type { DocumentMarkdown } from "./document-markdown";
@@ -426,7 +427,13 @@ export function parseWorkspaceDataWithReport(value: unknown): WorkspaceParseRepo
     assistantStudyMode: parseAssistantStudyMode(raw.assistantStudyMode),
     confidenceLog: counted("confidenceLog", validItemsCounted(raw.confidenceLog, confidenceLogSchema)).slice(-MAX_CONFIDENCE_LOG_ITEMS),
     agentMemory: parseAgentMemory(raw.agentMemory),
-    agentAudit: counted("agentAudit", validItemsCounted(raw.agentAudit, agentAuditSchema)).slice(-MAX_AGENT_AUDIT_ITEMS),
+    // Stage 3 minimisation on read: pre-minimisation entries held
+    // proposal labels (topic/correction/course text). Only
+    // kind/count/enum details survive, so old content clears from
+    // display, storage and sync on the next write.
+    agentAudit: counted("agentAudit", validItemsCounted(raw.agentAudit, agentAuditSchema))
+      .slice(-MAX_AGENT_AUDIT_ITEMS)
+      .map((entry) => ({ ...entry, detail: minimiseAuditDetail(entry.action, entry.detail) })),
     guideState: parseGuideState(raw.guideState),
   };
   return { data, invalidSections, droppedItems, notAnObject: false };
