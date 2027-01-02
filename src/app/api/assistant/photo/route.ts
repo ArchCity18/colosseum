@@ -23,7 +23,7 @@ import {
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
   deadlineFailureBody,
-  readJsonBody, type RouteDeadline,
+  readJsonBody, providerGate, ExtractionBusyError, extractionBusyBody, type RouteDeadline,
 } from "@/lib/api-reliability";
 import {
   claimDurableIdempotency, idempotencyRefusal,
@@ -108,7 +108,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (requestBearerNeedsMfa(request, authData.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
-  const read = await readJsonBody(request, API_BODY_CAPS.assistantPhoto);
+  const read = await readJsonBody(request, API_BODY_CAPS.assistantPhoto, deadline.signal);
   if (!read.ok) {
     if (read.kind === "too_large") {
       return NextResponse.json(
@@ -382,9 +382,18 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
 
 export async function POST(request: NextRequest) {
   const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.assistantPhoto);
+  let release: (() => void) | undefined;
   try {
+    release = await providerGate().acquire("provider", deadline.signal);
     return await handlePost(request, deadline);
+  } catch (error) {
+    if (error instanceof ExtractionBusyError) {
+      return NextResponse.json(extractionBusyBody(error), { status: error.status, headers: { "Retry-After": String(error.retryAfterSeconds) } });
+    }
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
   } finally {
+    release?.();
     deadline.dispose();
   }
 }

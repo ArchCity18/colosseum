@@ -123,6 +123,7 @@ function declaredContentLength(headers: Headers): number | null {
 export async function readBodyBytes(
   source: BodySource,
   maxBytes: number,
+  idleTimeoutMs = 15_000,
 ): Promise<BodyReadResult<Uint8Array>> {
   const declared = declaredContentLength(source.headers);
   if (declared !== null && declared > maxBytes) {
@@ -144,7 +145,15 @@ export async function readBodyBytes(
   source.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     for (;;) {
+      let idleExpired = false;
+      const idleTimer = setTimeout(() => {
+        idleExpired = true;
+        void reader.cancel().catch(() => undefined);
+      }, idleTimeoutMs);
+      (idleTimer as { unref?: () => void }).unref?.();
       const { done, value } = await reader.read();
+      clearTimeout(idleTimer);
+      if (idleExpired) throw new Error("body idle timeout");
       if (done) break;
       if (!value || value.byteLength === 0) continue;
       total += value.byteLength;
@@ -155,6 +164,7 @@ export async function readBodyBytes(
       chunks.push(value);
     }
   } catch {
+    try { await reader.cancel(); } catch { /* already closed */ }
     // A stream error mid-body is either a client abort or a broken
     // upload; both mean "no usable body", never a partial parse.
     return source.signal?.aborted
@@ -182,8 +192,9 @@ export async function readBodyBytes(
 export async function readJsonBody(
   source: BodySource,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<BodyReadResult<unknown>> {
-  const read = await readBodyBytes(source, maxBytes);
+  const read = await readBodyBytes(signal ? { ...source, signal } : source, maxBytes);
   if (!read.ok) return read;
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(read.value);
@@ -202,8 +213,9 @@ export async function readJsonBody(
 export async function readFormDataBody(
   source: BodySource,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<BodyReadResult<FormData>> {
-  const read = await readBodyBytes(source, maxBytes);
+  const read = await readBodyBytes(signal ? { ...source, signal } : source, maxBytes);
   if (!read.ok) return read;
   const contentType = source.headers.get("content-type") ?? "";
   try {
@@ -545,6 +557,36 @@ export function documentExtractionGate(): ExtractionGate {
     windowMs: 60 * 60 * 1000,
   });
   return gateGlobal.__colosseumExtractionGate;
+}
+
+const resourceGlobal = globalThis as typeof globalThis & {
+  __colosseumGenerationGate?: ExtractionGate;
+  __colosseumTranscriptGate?: ExtractionGate;
+  __colosseumProviderGate?: ExtractionGate;
+};
+/** Held download-through-provider: bounds retained 50 MiB buffers. */
+export function documentGenerationGate(): ExtractionGate {
+  resourceGlobal.__colosseumGenerationGate ??= new ExtractionGate({
+    maxConcurrent: 2, maxQueue: 4, queueTimeoutMs: 20_000,
+    maxPerUserInFlight: 1, maxPerUserPerWindow: 60, windowMs: 60 * 60 * 1000,
+  });
+  return resourceGlobal.__colosseumGenerationGate;
+}
+/** Transcript parse/provider work, incl. free local CSV parsing. */
+export function transcriptGate(): ExtractionGate {
+  resourceGlobal.__colosseumTranscriptGate ??= new ExtractionGate({
+    maxConcurrent: 2, maxQueue: 4, queueTimeoutMs: 15_000,
+    maxPerUserInFlight: 1, maxPerUserPerWindow: 30, windowMs: 60 * 60 * 1000,
+  });
+  return resourceGlobal.__colosseumTranscriptGate;
+}
+/** Aggregate provider concurrency (single instance, stated plainly). */
+export function providerGate(): ExtractionGate {
+  resourceGlobal.__colosseumProviderGate ??= new ExtractionGate({
+    maxConcurrent: 6, maxQueue: 12, queueTimeoutMs: 20_000,
+    maxPerUserInFlight: 6, maxPerUserPerWindow: 10_000, windowMs: 60 * 60 * 1000,
+  });
+  return resourceGlobal.__colosseumProviderGate;
 }
 
 export function extractionBusyBody(error: ExtractionBusyError) {

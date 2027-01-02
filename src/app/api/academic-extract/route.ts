@@ -10,7 +10,7 @@ import { parseTranscriptText } from "@/lib/transcript-parse";
 import { accountCreditLimitBody, providerRateLimitBody } from "@/lib/ai-credits";
 import {
   API_BODY_CAPS, API_ROUTE_BUDGETS_MS, bodyTooLargeBody, createRouteDeadline,
-  deadlineFailureBody,
+  deadlineFailureBody, transcriptGate, ExtractionBusyError, extractionBusyBody,
   readFormDataBody, type RouteDeadline,
 } from "@/lib/api-reliability";
 import {
@@ -111,7 +111,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     return NextResponse.json({ error: "Complete your two-step verification first." }, { status: 403 });
   }
 
-  const read = await readFormDataBody(request, API_BODY_CAPS.academicExtract);
+  const read = await readFormDataBody(request, API_BODY_CAPS.academicExtract, deadline.signal);
   if (!read.ok) {
     if (read.kind === "too_large") {
       return NextResponse.json(
@@ -167,6 +167,9 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
     validatedMimeType = mimeType;
 
     if (mimeType === "text/csv" || mimeType === "text/plain") {
+      if (file.size > 1024 * 1024) {
+        return NextResponse.json({ error: "Transcript text files can be up to 1 MB. Split the file or paste the relevant terms." }, { status: 413 });
+      }
       const text = await file.text();
       const parsedRows = parseTranscriptText(text, defaultTerm).filter((row) => row.points <= scaleMax);
       if (parsedRows.length > 0) {
@@ -303,9 +306,20 @@ Never invent courses, grades, credits, or grade points that are not present or d
 
 export async function POST(request: NextRequest) {
   const deadline = createRouteDeadline(request.signal, API_ROUTE_BUDGETS_MS.academicExtract);
+  let release: (() => void) | undefined;
   try {
+    const gateClient = await createClient(request);
+    const gateUser = gateClient ? (await gateClient.auth.getUser()).data.user : null;
+    if (gateUser) release = await transcriptGate().acquire(gateUser.id, deadline.signal, { throttle: true });
     return await handlePost(request, deadline);
+  } catch (error) {
+    if (error instanceof ExtractionBusyError) {
+      return NextResponse.json(extractionBusyBody(error), { status: error.status, headers: { "Retry-After": String(error.retryAfterSeconds) } });
+    }
+    const failure = deadlineFailureBody(deadline, "Nothing was charged.");
+    return NextResponse.json(failure.body, { status: failure.status });
   } finally {
+    release?.();
     deadline.dispose();
   }
 }

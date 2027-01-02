@@ -75,7 +75,7 @@ async function handlePost(request: NextRequest, deadline: RouteDeadline) {
   if (requestBearerNeedsMfa(request, data.user)) {
     return NextResponse.json({ error: "Complete your two-step verification first.", code: "mfa_required" }, { status: 403 });
   }
-  const read = await readJsonBody(request, API_BODY_CAPS.agentApproval);
+  const read = await readJsonBody(request, API_BODY_CAPS.agentApproval, deadline.signal);
   if (!read.ok) {
     if (read.kind === "too_large") {
       return NextResponse.json(

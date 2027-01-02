@@ -82,7 +82,7 @@ export async function POST(request: NextRequest) {
   const auth = await getUser(request);
   if ("error" in auth) return auth.error;
 
-  const read = await readJsonBody(request, API_BODY_CAPS.academicRecords);
+  const read = await readJsonBody(request, API_BODY_CAPS.academicRecords, AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]));
   if (!read.ok) {
     if (read.kind === "too_large") {
       return NextResponse.json(
@@ -119,7 +119,7 @@ export async function DELETE(request: NextRequest) {
   }
   const auth = await getUser(request);
   if ("error" in auth) return auth.error;
-  const read = await readJsonBody(request, API_BODY_CAPS.academicRecords);
+  const read = await readJsonBody(request, API_BODY_CAPS.academicRecords, AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]));
   if (!read.ok) {
     if (read.kind === "too_large") {
       return NextResponse.json(

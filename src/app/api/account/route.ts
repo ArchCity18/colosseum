@@ -320,7 +320,7 @@ async function handleDelete(request: NextRequest, deadline: RouteDeadline) {
   if ("error" in auth) return auth.error;
   const { supabase, user } = auth;
 
-  const read = await readJsonBody(request, API_BODY_CAPS.accountDelete);
+  const read = await readJsonBody(request, API_BODY_CAPS.accountDelete, deadline.signal);
   if (!read.ok) {
     if (read.kind === "too_large") {
       return NextResponse.json(
