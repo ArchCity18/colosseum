@@ -46,6 +46,7 @@
  */
 export const API_BODY_CAPS = {
   agent: 2 * 1024 * 1024,
+  agentApproval: 4 * 1024,
   academicRecords: 512 * 1024,
   documentMarkdown: 8 * 1024,
   academicExtract: 15 * 1024 * 1024 + 32 * 1024,
@@ -62,6 +63,7 @@ export type ApiBodyCapName = keyof typeof API_BODY_CAPS;
 /** Route time budgets (ms): provider attempts + fallback + cleanup. */
 export const API_ROUTE_BUDGETS_MS = {
   agent: 70_000, // harness deadline 60s + charge/refund
+  agentApproval: 15_000, // one claim/settle RPC, no provider call
   academicRecords: 30_000,
   documentMarkdown: 60_000, // queue wait + 50 MiB download + extraction
   academicExtract: 100_000, // two Gemini attempts at 45s + parse

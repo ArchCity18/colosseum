@@ -21,7 +21,13 @@
  *
  * Eddy approvals already send a deterministic key derived from
  * the approval hash, so a double-tapped approval replays into
- * the same durable row and cannot charge twice.
+ * the same durable row and cannot charge twice. Local Eddy
+ * approvals (create-tasks/memory) claim scope 'eddy-approval'
+ * (migration 0030) before executing in the browser and settle
+ * afterwards from a second request, so the claim token is
+ * exposed to that route's caller and settleDurableIdempotency
+ * settles by token. The token only fences the owner's own row;
+ * the RPC scopes every statement to auth.uid().
  */
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -34,6 +40,7 @@ export const IDEMPOTENCY_SCOPES = [
   "study-set",
   "textbook",
   "academic-extract",
+  "eddy-approval",
 ] as const;
 export type IdempotencyScope = (typeof IDEMPOTENCY_SCOPES)[number];
 
@@ -50,6 +57,9 @@ export type DurableIdempotencyClaim =
       /** True when the claim lives in Postgres, false on the
        *  pre-0029 in-memory fallback (or no key at all). */
       durable: boolean;
+      /** Fencing token for settling from a later request (Eddy
+       *  approval claim); null on the in-memory fallback/no key. */
+      claimToken: string | null;
       bindReservation: (reservationId: string | null | undefined) => void;
       settle: (
         delivered: boolean,
@@ -108,6 +118,7 @@ const noopClaim = (
 ): DurableIdempotencyClaim => ({
   state,
   durable,
+  claimToken: null,
   bindReservation: () => {},
   settle: async () => {},
 });
@@ -157,6 +168,7 @@ export async function claimDurableIdempotency(
         return {
           state: "claimed",
           durable: false,
+          claimToken: null,
           bindReservation: () => {},
           settle: async (delivered) => {
             if (settled) return;
@@ -211,6 +223,7 @@ export async function claimDurableIdempotency(
   return {
     state: "claimed",
     durable: true,
+    claimToken,
     bindReservation: (id) => {
       if (typeof id === "string" && TOKEN_PATTERN.test(id)) {
         reservationId = id;
@@ -219,42 +232,88 @@ export async function claimDurableIdempotency(
     settle: async (delivered, options) => {
       if (settled) return;
       settled = true;
-      const status =
-        options?.status ??
-        (delivered ? 200 : 500);
-      const code =
-        options?.code && CODE_PATTERN.test(options.code)
-          ? options.code
-          : delivered
-            ? "ok"
-            : "failed";
-      // One retry: a lost settle leaves the key claimed until its
-      // lease expires, refusing honest retries as in-flight. The
-      // settle RPC itself is idempotent for same token+outcome.
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const result = await rpc("settle_api_idempotency", {
-          p_scope: scope,
-          p_key_hash: keyHash,
-          p_claim_token: claimToken,
-          p_outcome: delivered ? "completed" : "failed",
-          p_response_status:
-            Number.isInteger(status) && status >= 100 && status <= 599
-              ? status
-              : null,
-          p_response_code: code,
-          p_reservation_id: reservationId,
-        });
-        if (!result.error) return;
-        if (isMissingFunction(result.error)) return;
-        if (attempt === 1) {
-          console.error("Idempotency settle failed", {
-            scope,
-            code: result.error.code,
-          });
-        }
-      }
+      await settleDurableIdempotency(
+        supabase, scope, key, claimToken, delivered,
+        { ...options, reservationId }, rpc);
     },
   };
+}
+
+export type DurableIdempotencySettleResult =
+  | { ok: true }
+  | { ok: false; reason: "invalid" | "unavailable" | "refused" };
+
+/**
+ * Settle a previously claimed key by fencing token, from a later
+ * request than the claim (Eddy local-approval consumption: claim
+ * before browser execution, settle completed/failed after).
+ * One retry: a lost settle leaves the key claimed until its
+ * lease expires, refusing honest retries as in-flight. The
+ * settle RPC itself is idempotent for same token+outcome.
+ * `refused` = stale token / outcome flip (nothing settled);
+ * `unavailable` = RPC error or pre-migration (nothing settled,
+ * but the claim lease still blocks replay until it expires,
+ * which outlives an Eddy proposal's TTL).
+ */
+export async function settleDurableIdempotency(
+  supabase: SupabaseClient,
+  scope: IdempotencyScope,
+  key: string,
+  claimToken: string,
+  delivered: boolean,
+  options?: IdempotencySettleOptions & { reservationId?: string | null },
+  rpcOverride?: IdempotencyRpc,
+): Promise<DurableIdempotencySettleResult> {
+  if (!KEY_PATTERN.test(key) || !TOKEN_PATTERN.test(claimToken)) {
+    return { ok: false, reason: "invalid" };
+  }
+  const rpc: IdempotencyRpc =
+    rpcOverride ??
+    ((name, args) =>
+      supabase.rpc(name, args) as PromiseLike<RpcResult>);
+  const keyHash = hashIdempotencyKey(key);
+  const status = options?.status ?? (delivered ? 200 : 500);
+  const code =
+    options?.code && CODE_PATTERN.test(options.code)
+      ? options.code
+      : delivered
+        ? "ok"
+        : "failed";
+  const reservationId =
+    options?.reservationId && TOKEN_PATTERN.test(options.reservationId)
+      ? options.reservationId
+      : null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await rpc("settle_api_idempotency", {
+      p_scope: scope,
+      p_key_hash: keyHash,
+      p_claim_token: claimToken,
+      p_outcome: delivered ? "completed" : "failed",
+      p_response_status:
+        Number.isInteger(status) && status >= 100 && status <= 599
+          ? status
+          : null,
+      p_response_code: code,
+      p_reservation_id: reservationId,
+    });
+    if (!result.error) {
+      const row = asRecord(result.data);
+      return row?.ok === true
+        ? { ok: true }
+        : { ok: false, reason: "refused" };
+    }
+    if (isMissingFunction(result.error)) {
+      return { ok: false, reason: "unavailable" };
+    }
+    if (attempt === 1) {
+      console.error("Idempotency settle failed", {
+        scope,
+        code: result.error.code,
+      });
+      return { ok: false, reason: "unavailable" };
+    }
+  }
+  return { ok: false, reason: "unavailable" };
 }
 
 /** Response body for a refused claim; null when the route may run. */

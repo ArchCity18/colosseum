@@ -256,6 +256,7 @@ test("idempotency guard: duplicate in flight and completed are refused, failure 
 test("every API route reads bodies through the bounded reader (source pin)", () => {
   const routes: Record<string, string> = {
     agent: "src/app/api/agent/route.ts",
+    agentApproval: "src/app/api/agent/approval/route.ts",
     academicRecords: "src/app/api/academic-records/route.ts",
     documentMarkdown: "src/app/api/document-markdown/route.ts",
     academicExtract: "src/app/api/academic-extract/route.ts",

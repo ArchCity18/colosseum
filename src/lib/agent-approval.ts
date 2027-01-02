@@ -1,23 +1,39 @@
 /**
- * Exact, bound, single-use approvals for Eddy proposals (Stage 5).
+ * Exact, bound, single-use approvals for Eddy proposals (Stage 5;
+ * Eddy audit fix Stage 3).
  *
- * A proposal is bound at creation by a SHA-256 hash over its canonical
- * parameters + costs + owner + expiry + unique id. The approval card
- * shows those exact parameters; execution re-computes the hash and
- * refuses on any mismatch, on expiry, on owner mismatch, or if the
- * hash is already in the consumed ledger (the workspace audit log).
- * Swapping a task, document path, council topic, memory text, or cost
- * after approval therefore cannot execute — the hash will not match.
+ * A proposal is bound at creation by a SHA-256 hash (v2) over its
+ * canonical parameters + costs + owner + expiry + unique id +
+ * provenance. Provenance is inside the hash, so stripping the
+ * "proposed after reading your materials" warning after issue
+ * invalidates the approval instead of quietly removing the warning.
+ * The approval card shows those exact parameters; execution
+ * re-computes the hash and refuses on any mismatch, on expiry, or
+ * on owner mismatch. Swapping a task, document path, council topic,
+ * memory text, cost, or provenance after approval therefore cannot
+ * execute — the hash will not match. Proposals issued before v2
+ * (15-minute TTL) simply fail verification after deploy and the
+ * student asks Eddy again; there is no v1 acceptance path.
  *
- * Why no database ledger / migration: write actions execute locally in
- * the student's own workspace and spend actions execute through the
- * existing generation/council routes, which re-check ownership and
- * charge atomically there. The account owner can call those routes
- * directly with their own credits regardless, so a server-side
- * approval ledger would add no protection against the owner — the
- * threat this binding stops is the model (or injected document text
- * steering the model) changing what executes versus what the student
- * saw and approved. Durable API idempotency is migration 0029.
+ * The hash is deliberately UNKEYED. There is no server secret the
+ * browser could verify with — shipping one to the client would make
+ * it public, and inventing a client-side "secret" would be theatre.
+ * The unkeyed hash binds what executes to what the card showed
+ * (tamper-evidence between issue and execution, where the attacker
+ * is model/document-steered content, not the account owner, who can
+ * create tasks or spend their own credits directly anyway).
+ * Single-use is enforced server-side, where a secret is not needed:
+ * spend proposals carry a deterministic approval-derived
+ * idempotency key into the downstream route's durable claim
+ * (migration 0029), and local write proposals (create-tasks,
+ * memory) must win a server consumption claim in scope
+ * 'eddy-approval' (migration 0030, POST /api/agent/approval)
+ * before they execute, then settle it completed/failed. The
+ * client audit log is only a fast-path record now — its 200-entry
+ * cap, another tab, or another device can no longer make a
+ * proposal replayable, because the claim row lives in Postgres
+ * (15-minute lease, 24-hour completed retention, both covering
+ * the proposal's 15-minute TTL).
  *
  * SHA-256 is implemented here in pure TypeScript so the identical code
  * runs on the server (binding at proposal time) and in the browser
@@ -92,6 +108,8 @@ export type BoundProposal = {
   issuedAt: string;
   expiresAt: string;
   approvalHash: string;
+  /** Deterministic harness classification, bound into the v2 hash. */
+  provenance: "goal" | "after-materials";
   tasks?: { title: string; course: string; dueAt: string }[];
   documentPath?: string;
   course?: string;
@@ -118,7 +136,7 @@ export function proposalParams(proposal: BoundProposal): Record<string, unknown>
 
 export function computeApprovalHash(proposal: Omit<BoundProposal, "approvalHash">): string {
   return sha256Hex(canonicalJson({
-    v: 1,
+    v: 2,
     id: proposal.id,
     kind: proposal.kind,
     label: proposal.label,
@@ -127,6 +145,7 @@ export function computeApprovalHash(proposal: Omit<BoundProposal, "approvalHash"
     ownerId: proposal.ownerId,
     issuedAt: proposal.issuedAt,
     expiresAt: proposal.expiresAt,
+    provenance: proposal.provenance,
     params: proposalParams(proposal as BoundProposal),
   }));
 }
@@ -141,9 +160,11 @@ export type ApprovalCheck =
   | { ok: false; reason: "owner-mismatch" | "expired" | "hash-mismatch" | "replayed"; message: string };
 
 /**
- * Gate every execution must pass. `consumedHashes` is the single-use
- * ledger: approval hashes already recorded as approved-and-executed
- * in the workspace audit log.
+ * Gate every execution must pass locally. `consumedHashes` is the
+ * fast-path record (approval hashes already approved-and-executed
+ * in the workspace audit log); the authoritative single-use check
+ * is the server consumption claim / downstream idempotency claim,
+ * because this list is capped and per-device.
  */
 export function verifyApproval(
   proposal: BoundProposal,
@@ -177,4 +198,86 @@ export function verifyApproval(
 export function approvalIdempotencyKey(hash: string): string {
   const hex = hash.padEnd(32, "0");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** Proposal kinds that execute locally and need a server claim. */
+export const LOCAL_APPROVAL_KINDS = ["create-tasks", "memory"] as const;
+export function isLocalApprovalKind(kind: string): boolean {
+  return (LOCAL_APPROVAL_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * Deterministic consumption-claim key for a local approval. The
+ * route derives it server-side from the approval hash; the raw key
+ * is hashed again before it reaches Postgres (durable-idempotency).
+ */
+export function approvalClaimKey(hash: string): string {
+  return `eddy-approval-v2-${hash}`;
+}
+
+/**
+ * Audit-log detail for a proposal: kind, provenance and counts
+ * only. Never the label, topic, correction text, course, document
+ * name, or goal — the approval hash (stored beside the entry) is
+ * the identifier, and the card the student approved held the text.
+ */
+export function proposalAuditDetail(proposal: BoundProposal): string {
+  const base = `${proposal.kind} provenance=${proposal.provenance}`;
+  if (proposal.kind === "create-tasks") {
+    return `${base} tasks=${proposal.tasks?.length ?? 0}`;
+  }
+  if (proposal.kind === "memory") {
+    const kind = (proposal.proposal as { kind?: unknown } | null)?.kind;
+    const safe = kind === "style" || kind === "exam" || kind === "correction"
+      ? kind : "unknown";
+    return `${base} memory=${safe}`;
+  }
+  return base;
+}
+
+const PROPOSAL_DETAIL =
+  /^(create-tasks|generate-study-set|generate-textbook|council-explain|memory) provenance=(goal|after-materials)( tasks=\d+| memory=(style|exam|correction|unknown))?$/;
+const KNOWN_TOOLS =
+  /^(list_materials|search_documents|due_and_weak|propose_exam_plan|create_tasks|generate_study_set|generate_textbook|council_explain|propose_memory|start_review)$/;
+
+/**
+ * Minimise a stored audit detail on read (Eddy audit Stage 3).
+ * Entries written before minimisation carried proposal labels
+ * (topic/correction/course/document text); synced or tampered
+ * entries could carry anything. Only allowlisted kind/count/enum
+ * shapes survive — everything else is replaced, so old content
+ * clears from display, storage and sync on the next write. New
+ * audit actions must add their safe shape here or their detail
+ * is minimised by default (fail-safe for privacy).
+ */
+export function minimiseAuditDetail(action: string, detail: string): string {
+  const safe: Record<string, RegExp> = {
+    proposed: PROPOSAL_DETAIL,
+    approved: PROPOSAL_DETAIL,
+    declined: PROPOSAL_DETAIL,
+    "approval-claim-failed": PROPOSAL_DETAIL,
+    classified: /^(exam-prep|generation|question|general|settings)\/(low|consequential)$/,
+    tool: KNOWN_TOOLS,
+    "tool-error": KNOWN_TOOLS,
+    "proposal-invalid": KNOWN_TOOLS,
+    completed: /^steps \d+$/,
+    "empty-answer": /^steps \d+$/,
+    "step-cap": /^max \d+ steps$/,
+    "refused-budget": /^(budget \d+ < base \d+|proposed assistant \d+, document \d+)$/,
+    "model-failed": /^step \d+ [a-z-]+( \d+)?$/,
+    "degraded-fallback": /^(weakest|find-materials|exam-plan): [a-z-]+$/,
+    "tool-calls-capped": /^\d+ calls requested, 4 allowed per step$/,
+    escalated: /^exam course\/date ambiguous$/,
+  };
+  if (action === "tool-invalid") {
+    return KNOWN_TOOLS.test(detail) ? detail : "unknown-tool";
+  }
+  if (
+    action.startsWith("approval-") ||
+    action === "proposed" || action === "approved" || action === "declined"
+  ) {
+    return PROPOSAL_DETAIL.test(detail) ? detail : "proposal detail minimised";
+  }
+  const pattern = safe[action];
+  return pattern?.test(detail) ? detail : "detail minimised";
 }
