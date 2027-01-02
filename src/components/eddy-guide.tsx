@@ -1,12 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, CircleHelp, X } from "lucide-react";
+import { CircleHelp, X } from "lucide-react";
 import { EddyOrb } from "@/components/eddy-orb";
-import { EddyGuideVisual } from "@/components/eddy-guide-visual";
+import { EddyGuideCard } from "@/components/eddy-guide-card";
 import { useFocusTrap } from "@/components/use-focus-trap";
 import {
   GUIDE_STEPS,
@@ -281,100 +280,18 @@ export function EddyGuide() {
           style={{ top: spot.top, left: spot.left, width: spot.width, height: spot.height }}
         />
       )}
-      <div
-        ref={dialogRef}
-        className="eddy-guide-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="eddy-guide-title"
-        aria-describedby="eddy-guide-body"
-        tabIndex={-1}
-      >
-        <div className="eddy-guide-head">
-          <EddyOrb size={44} state={last ? "done" : "idle"} />
-          <div>
-            <p className="eddy-guide-eyebrow">
-              {active.kind === "section"
-                ? `Eddy guide · ${active.guide.label}`
-                : "Eddy’s tour"}{" "}
-              · step {step + 1} of {steps.length}
-            </p>
-            <h2 id="eddy-guide-title" tabIndex={-1} data-autofocus>{current.title}</h2>
-          </div>
-          <button
-            type="button"
-            className="icon-button eddy-guide-close"
-            aria-label="Close the tour"
-            onClick={() => finish("dismissed")}
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
-        </div>
-        <EddyGuideVisual key={current.id} stepId={current.visual ?? current.id} />
-        <p id="eddy-guide-body" className="eddy-guide-body" aria-live="polite">
-          {current.body}
-        </p>
-        {current.href && current.hrefLabel && (
-          <Link
-            href={current.href}
-            className="eddy-guide-link"
-            onClick={() => finish("completed")}
-          >
-            {current.hrefLabel} <ArrowRight size={14} aria-hidden="true" />
-          </Link>
-        )}
-        <div
-          className="eddy-guide-progress"
-          role="progressbar"
-          aria-valuemin={1}
-          aria-valuemax={steps.length}
-          aria-valuenow={step + 1}
-          aria-label={`Tour progress: step ${step + 1} of ${steps.length}`}
-        >
-          <span style={{ width: `${((step + 1) / steps.length) * 100}%` }} />
-        </div>
-        <div className="eddy-guide-actions">
-          <button
-            type="button"
-            className="eddy-guide-skip"
-            onClick={() => finish("dismissed")}
-          >
-            Skip tour
-          </button>
-          <div className="eddy-guide-nav">
-            <button
-              type="button"
-              className="button button-secondary"
-              disabled={step === 0}
-              onClick={() => setStep((value) => Math.max(value - 1, 0))}
-            >
-              <ArrowLeft size={15} aria-hidden="true" /> Back
-            </button>
-            {last ? (
-              <button
-                type="button"
-                className="button button-primary"
-                onClick={() => finish("completed")}
-              >
-                {active.kind === "section" ? "Got it" : "Start studying"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="button button-primary"
-                onClick={() => setStep((value) => Math.min(value + 1, steps.length - 1))}
-              >
-                Next <ArrowRight size={15} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
-        <p className="eddy-guide-footnote">
-          {active.kind === "section"
-            ? "Replay anytime with the Eddy guide button on this page."
-            : "Replay anytime from Ask Eddy, Help or Settings — “Show me around”."}
-        </p>
-      </div>
+      <EddyGuideCard
+        current={current}
+        step={step}
+        totalSteps={steps.length}
+        sectionLabel={active.kind === "section" ? active.guide.label : null}
+        dialogRef={dialogRef}
+        onClose={() => finish("dismissed")}
+        onSkip={() => finish("dismissed")}
+        onBack={() => setStep((value) => Math.max(value - 1, 0))}
+        onNext={() => setStep((value) => Math.min(value + 1, steps.length - 1))}
+        onFinish={() => finish("completed")}
+      />
     </div>,
     document.body,
   );

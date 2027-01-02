@@ -10,7 +10,7 @@ description: Eddy agent, RAG, prompt-injection defence, tool calling, memory, is
 - Loop: plan, act, observe, reflect; max 8 steps, 60s, student-set credit budget stated up front; base run 2 assistant credits, generation pass-through approval-gated.
 - RAG is BM25 keyword + heading hybrid over the student's canonical markdown, citations `[Document — Section]`; label it accurately, never claim vector search.
 - Self-learning memory is consent-gated, off by default, inspectable/forgettable, 45-day decay; document/model sources cannot write memory.
-- Privacy: documents/markdown Gemini-only; council topic text only, never document markdown; kill switch `AGENT_ENABLED=false`.
+- Privacy: documents/markdown Gemini-only; council topic text only, never document markdown; kill switch `AGENT_ENABLED` tolerant/fail-closed, revokes issued proposals (local claim + spend header) before charge; structured `agent.run` metrics (stage/error-class/model/steps/charge/latency, no content) from `agent-ops.ts`.
 
 ## Rules
 1. Deterministic shell, model inside: strict schema-validated tool calls, ownership re-checked at proposal and execution, read tools free within run charge, write/spend tools only propose — approval card shows the exact bound action (all tasks/target/topic/memory, costs, expiry, fingerprint). Approvals are SHA-256-bound (v2, unkeyed — no client secret exists) over canonical params+cost+owner+expiry+provenance, 15-minute TTL, single-use server-side: spend routes get a deterministic approval-derived idempotency key, local writes claim scope `eddy-approval` (migration 0030, POST /api/agent/approval) before executing and settle after; the capped audit log is only a fast-path record and stores kind/counts/provenance + hash, never labels/topics/goal text (`agent-approval.ts`).
@@ -22,4 +22,4 @@ description: Eddy agent, RAG, prompt-injection defence, tool calling, memory, is
 7. Knowledge pack facts (credits 40/12/8, costs 1/2/3) pinned by tests against constants and Help copy.
 
 ## Verify
-`npm run eval:agent` scripted-fake-model evals must grow with every capability; mocked evals do not prove live Gemini quality — one real run on real materials does.
+`npm run eval:agent` scripted-fake-model evals must grow with every capability; mocked evals do not prove live Gemini quality — one real run on real materials does. Live eval `npm run eval:agent:live` is opt-in only (caps required, never CI; docs/eddy-live-eval.md). Rendered panel/approval/guide a11y tests in `eddy-rendered.test.tsx`.

@@ -277,9 +277,10 @@ test("provider down / timeout / abort: honest failure, exact refund decision", a
 
 test("panel + wiring source pins: exact card, gate, outcome callers", () => {
   const panel = readFileSync(new URL("../components/agent-panel.tsx", import.meta.url), "utf8");
+  const card = readFileSync(new URL("../components/agent-approval-card.tsx", import.meta.url), "utf8");
   assert.match(panel, /verifyApproval\(proposal, ownerId, consumed\)/);
-  assert.match(panel, /agent-task-preview-all/);
-  assert.doesNotMatch(panel, /tasks\.slice\(0, 6\)/);
+  assert.match(card, /agent-task-preview-all/);
+  assert.doesNotMatch(card, /tasks\.slice\(0, 6\)/);
   assert.match(panel, /approvalIdempotencyKey\(proposal\.approvalHash\)/);
   assert.match(panel, /Download what Eddy has learned/);
   const workspace = readFileSync(new URL("../components/workspace-section.tsx", import.meta.url), "utf8");

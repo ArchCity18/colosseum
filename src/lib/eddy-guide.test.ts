@@ -83,9 +83,11 @@ test("guide: replay entry points and modal focus traps are wired", () => {
     assert.match(readFileSync(file, "utf8"), /useFocusTrap/, `${file} must trap focus`);
   }
   const guide = readFileSync("src/components/eddy-guide.tsx", "utf8");
-  assert.match(guide, /aria-modal="true"/);
-  assert.match(guide, /role="progressbar"/);
-  assert.match(guide, /Skip tour/);
+  const card = readFileSync("src/components/eddy-guide-card.tsx", "utf8");
+  assert.match(guide, /EddyGuideCard/);
+  assert.match(card, /aria-modal="true"/);
+  assert.match(card, /role="progressbar"/);
+  assert.match(card, /Skip tour/);
 });
 
 test("guide: migration 0028 teaches the allow-list, idempotency renumbered", () => {
