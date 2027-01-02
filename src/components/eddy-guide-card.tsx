@@ -41,7 +41,7 @@ export function EddyGuideCard({
       tabIndex={-1}
     >
       <div className="eddy-guide-head">
-        <EddyOrb size={44} state={last ? "done" : "idle"} />
+        <EddyOrb size={44} state={last ? "completed" : "idle"} />
         <div>
           <p className="eddy-guide-eyebrow">
             {sectionLabel ? `Eddy guide · ${sectionLabel}` : "Eddy’s tour"}{" "}

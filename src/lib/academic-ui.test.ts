@@ -86,7 +86,10 @@ test("identity and targets: Inter/Fraunces tokens, no Montserrat, 44px mobile", 
 test("motion uses shared tokens and reduced-motion stills it", () => {
   assert.match(motion, /\.ai-detail\[open\] > div[^{]*\{ animation: colosseum-rise var\(--motion-open\)/);
   assert.match(motion, /\.ai-scale-fill \{ transition: width 600ms var\(--motion-ease\); \}/);
-  const reduced = motion.slice(motion.lastIndexOf("prefers-reduced-motion: reduce"));
+  // The Academic block specifically — later stages append their
+  // own reduced-motion blocks after it in motion.css.
+  const aiAt = motion.indexOf("Academic Intelligence (UI Stage 3)");
+  const reduced = motion.slice(motion.indexOf("prefers-reduced-motion: reduce", aiAt));
   assert.match(reduced, /\.ai-summary-hero \{ animation: none; \}/);
   assert.match(reduced, /\.ai-tabs button, \.ai-scale-fill \{ transition: none; \}/);
   assert.doesNotMatch(motion, /transition: all/);

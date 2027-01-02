@@ -5,7 +5,11 @@ import {
   ArrowRight, BookOpen, Crosshair, GraduationCap, HeartHandshake,
   Minus, Plus, Search, Send, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, WifiOff,
 } from "lucide-react";
-import { EddyOrb, type EddyState } from "@/components/eddy-orb";
+import { EddyOrb } from "@/components/eddy-orb";
+import {
+  deriveEddyState, EDDY_STATE_COPY,
+  type EddyState, type ProposalOutcome,
+} from "@/lib/eddy-state";
 import { RichText } from "@/components/rich-text";
 import {
   activeWorkspaceUserId, newId, readWorkspace, writeWorkspace, WORKSPACE_EVENT,
@@ -59,6 +63,12 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   const [error, setError] = useState("");
   const [result, setResult] = useState<AgentRunResult | null>(null);
   const [decided, setDecided] = useState<Record<string, string>>({});
+  // Settled outcome per card, so a declined/expired/blocked card
+  // can never be derived or labelled as completed (Stage 4).
+  const [outcomes, setOutcomes] = useState<Record<string, ProposalOutcome>>({});
+  // Last run/approved-action failure only — form hints and storage
+  // warnings use `error` without flipping Eddy to failed.
+  const [actionFailed, setActionFailed] = useState(false);
   const [busyProposal, setBusyProposal] = useState("");
   const [feedbackGiven, setFeedbackGiven] = useState<"" | "up" | "down">("");
   const [showLearned, setShowLearned] = useState(false);
@@ -84,23 +94,37 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
     return () => window.removeEventListener(WORKSPACE_EVENT, sync);
   }, []);
 
-  const eddyState: EddyState = running
-    ? "thinking"
-    : result?.escalation
-      ? "escalation"
-      : result
-        ? "done"
-        : "idle";
+  // One honest state for orb, Ask Eddy button, header and the
+  // aria-live status (src/lib/eddy-state.ts): thinking/working only
+  // while work really runs, completed only on real success.
+  const eddyState: EddyState = deriveEddyState({
+    running,
+    working: Boolean(busyProposal),
+    failed: actionFailed,
+    resultStatus: result?.status ?? null,
+    escalation: Boolean(result?.escalation),
+    proposals: result?.proposals ?? [],
+    outcomes,
+    revoked: agentDisabled,
+    nowMs,
+  });
   useEffect(() => { onStateChange?.(eddyState); }, [eddyState, onStateChange]);
+
+  function decide(id: string, message: string, outcome: ProposalOutcome) {
+    setDecided((d) => ({ ...d, [id]: message }));
+    setOutcomes((o) => ({ ...o, [id]: outcome }));
+  }
 
   const memory: AgentMemory = workspace.agentMemory ?? EMPTY_AGENT_MEMORY;
   const audit = workspace.agentAudit ?? [];
   const baseCost = AGENT_PRICING.baseRunAssistantCredits;
   const budgetTooLow = budget < baseCost;
 
-  function save(next: WorkspaceData) {
-    if (!writeWorkspace(next)) setError("This browser's storage is full — the change could not be saved here.");
+  function save(next: WorkspaceData): boolean {
+    const ok = writeWorkspace(next);
+    if (!ok) setError("This browser's storage is full — the change could not be saved here.");
     setWorkspace(readWorkspace());
+    return ok;
   }
   function saveMemory(next: AgentMemory) { save({ ...readWorkspace(), agentMemory: next }); }
   function appendAudit(entries: WorkspaceData["agentAudit"]) {
@@ -119,7 +143,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       if (settingsIntent.kind === "consent-on") nextMemory = withConsent(current, true);
       if (settingsIntent.kind === "consent-off") nextMemory = withConsent(current, false);
       if (nextMemory !== current) saveMemory(nextMemory);
-      setError(""); setDecided({}); setFeedbackGiven("");
+      setError(""); setDecided({}); setOutcomes({}); setActionFailed(false); setFeedbackGiven("");
       setResult(agentSettingsResult(settingsIntent, current.consent));
       setGoal("");
       if (settingsIntent.kind !== "settings-help") {
@@ -129,9 +153,9 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       return;
     }
     const ownerId = activeWorkspaceUserId();
-    if (!ownerId) { setError("Sign in again to ask Eddy."); return; }
+    if (!ownerId) { setError("Sign in again to ask Eddy."); setActionFailed(true); return; }
     if (!runGoal.trim() || running) return;
-    setRunning(true); setError(""); setResult(null); setDecided({}); setFeedbackGiven("");
+    setRunning(true); setError(""); setResult(null); setDecided({}); setOutcomes({}); setActionFailed(false); setFeedbackGiven("");
     // Logical operation = goal + budget; a lost-response retry
     // reuses the key (snapshot drift then 409s honestly, no charge).
     const operation = operationSignature(["agent", runGoal.trim(), budget]);
@@ -160,6 +184,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Eddy couldn't run. Please try again.");
+      setActionFailed(true);
     } finally {
       setRunning(false);
       onCreditsChanged();
@@ -251,8 +276,8 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   async function approve(proposal: AgentProposal) {
     if (busyProposal || decided[proposal.id]) return;
     if (agentDisabled) {
-      setDecided((d) => ({ ...d, [proposal.id]:
-        "Eddy is turned off right now, so this proposal was revoked — nothing ran and nothing was charged for it." }));
+      decide(proposal.id,
+        "Eddy is turned off right now, so this proposal was revoked — nothing ran and nothing was charged for it.", "blocked");
       return;
     }
     // Bound-approval gate: exact params/cost/owner/expiry/provenance
@@ -264,24 +289,24 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
       .map((entry) => entry.approvalHash as string);
     const check = verifyApproval(proposal, ownerId, consumed);
     if (!check.ok) {
-      setDecided((d) => ({ ...d, [proposal.id]: check.message }));
+      decide(proposal.id, check.message, "blocked");
       appendAudit([proposalAuditEntry(`approval-${check.reason}`, proposal, "declined")]);
       return;
     }
     setBusyProposal(proposal.id);
-    setError("");
+    setError(""); setActionFailed(false);
     try {
       if (proposal.kind === "create-tasks" || proposal.kind === "memory") {
         // Pre-checks that must not burn the approval come first.
         if (proposal.kind === "memory" && !readWorkspace().agentMemory?.consent) {
-          setDecided((d) => ({ ...d, [proposal.id]: "Turn on self-learning above first — nothing was remembered." }));
+          decide(proposal.id, "Turn on self-learning above first — nothing was remembered.", "blocked");
           return;
         }
         const claim = await claimLocalApproval(proposal);
         if (!claim.ok) {
           appendAudit([proposalAuditEntry("approval-claim-failed", proposal, "declined")]);
           if (claim.retryable) setError(claim.message);
-          else setDecided((d) => ({ ...d, [proposal.id]: claim.message }));
+          else decide(proposal.id, claim.message, "blocked");
           return;
         }
         // Execute + append the approved audit entry in one local
@@ -292,7 +317,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           // Consent was turned off (maybe another tab) while the
           // claim was in flight: release and remember nothing.
           await settleLocalApproval(proposal, claim.claimToken, "failed");
-          setDecided((d) => ({ ...d, [proposal.id]: "Self-learning is off, so nothing was remembered." }));
+          decide(proposal.id, "Self-learning is off, so nothing was remembered.", "blocked");
           return;
         }
         const auditEntry = proposalAuditEntry("approved", proposal, "approved", true);
@@ -330,10 +355,11 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
           // same card can be approved again once storage frees up.
           await settleLocalApproval(proposal, claim.claimToken, "failed");
           setError("This browser's storage is full — nothing was saved, and this approval was released so you can approve it again.");
+          setActionFailed(true);
           return;
         }
         setWorkspace(readWorkspace());
-        setDecided((d) => ({ ...d, [proposal.id]: doneMessage }));
+        decide(proposal.id, doneMessage, "done");
         // If this settle is lost, the claim lease still blocks any
         // replay until after the proposal expires, and the local
         // audit entry above is the fast-path record.
@@ -356,18 +382,20 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         const createdAt = new Date().toISOString();
         const fresh = readWorkspace();
         if (proposal.kind === "generate-study-set") {
-          save({
+          const saved = save({
             ...fresh,
             decks: [...fresh.decks, { id: newId(), title: body.title, course: proposal.course,
               cards: (body.flashcards ?? []).map((c: { front: string; back: string; topic?: string }) => ({ id: newId(), ...c })), createdAt }],
             quizzes: [...fresh.quizzes, { id: newId(), title: body.quiz.title, course: proposal.course,
               format: body.quiz.format, questions: body.quiz.questions, createdAt }],
           });
-          setDecided((d) => ({ ...d, [proposal.id]: `Done — deck and quiz saved: “${body.title}”.` }));
+          if (saved) decide(proposal.id, `Done — deck and quiz saved: “${body.title}”.`, "done");
+          else setActionFailed(true);
         } else {
-          save({ ...fresh, textbooks: [...fresh.textbooks,
+          const saved = save({ ...fresh, textbooks: [...fresh.textbooks,
             { id: newId(), title: body.chapter.title, course: proposal.course, chapter: body.chapter, createdAt }] });
-          setDecided((d) => ({ ...d, [proposal.id]: `Done — chapter saved: “${body.chapter.title}”.` }));
+          if (saved) decide(proposal.id, `Done — chapter saved: “${body.chapter.title}”.`, "done");
+          else setActionFailed(true);
         }
       } else if (proposal.kind === "council-explain") {
         // Topic text only — document markdown never goes to council models here.
@@ -381,11 +409,12 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         const body = await response.json().catch(() => ({}));
         if (body.agentDisabled) setAgentDisabled(true);
         if (!response.ok) throw new Error(body.error || "The council couldn't reply.");
-        setDecided((d) => ({ ...d, [proposal.id]: body.answer }));
+        decide(proposal.id, body.answer, "done");
       }
       appendAudit([proposalAuditEntry("approved", proposal, "approved", true)]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "That action failed. Nothing else was changed.");
+      setActionFailed(true);
     } finally {
       setBusyProposal("");
       onCreditsChanged();
@@ -393,7 +422,8 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
   }
 
   function decline(proposal: AgentProposal) {
-    setDecided((d) => ({ ...d, [proposal.id]: "Declined — nothing ran and nothing was charged for this." }));
+    setActionFailed(false);
+    decide(proposal.id, "Declined — nothing ran and nothing was charged for this.", "declined");
     appendAudit([proposalAuditEntry("declined", proposal, "declined")]);
   }
 
@@ -404,25 +434,43 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
     setError("");
   }
 
+  // The visible intro and the aria-live status are the same line,
+  // driven by the same state as the orb and header. Degraded and
+  // refund wording comes from the result itself, never assumed.
+  const degradedNote = result?.degraded
+    ? result.credits.refundStatus === "refunded"
+      ? " Degraded mode: the model didn't complete, so this is Eddy's deterministic fallback and the base charge was refunded."
+      : result.credits.refundStatus === "refund-failed"
+        ? " Degraded mode: the model didn't complete, so this is Eddy's deterministic fallback; the refund could not be confirmed, so the base charge stands."
+        : " Degraded mode: the model didn't complete, so this is Eddy's deterministic fallback."
+    : "";
   const statusLine = agentDisabled
     ? "Eddy is turned off right now. Any proposals below were revoked and nothing was charged; the study assistant still works as normal."
-    : !online
+    : !online && eddyState !== "awaiting-approval"
     ? "Offline just now — your materials and learned panel stay readable."
-    : running
-      ? "Eddy is reading your materials and checking your weak spots…"
-      : result?.escalation
-        ? "Eddy needs your call before going further."
-        : result
-          ? "Done — here's what Eddy found."
-          : "Tell Eddy your goal. It inspects first, proposes a plan, and acts only after your approval.";
+    : eddyState === "thinking"
+      ? "Eddy is thinking — reading your materials and checking your weak spots…"
+      : eddyState === "working"
+        ? "Eddy is working on the exact action you approved…"
+        : eddyState === "awaiting-approval"
+          ? `Eddy is waiting for your approval below — nothing has run or been charged yet.${!online ? " You're offline, so approving waits for a connection; declining still works." : ""}${degradedNote}`
+          : eddyState === "needs-intervention"
+            ? `Eddy needs your call before going further — nothing runs until you decide.${degradedNote}`
+            : eddyState === "failed"
+              ? "That didn't complete, and nothing was marked done. The detail is below; you can try again."
+              : eddyState === "completed"
+                ? `Completed — here's what Eddy found.${degradedNote}`
+                : "Tell Eddy your goal. It inspects first, proposes a plan, and acts only after your approval.";
 
   return (
-    <div className={`agent-panel${inDrawer ? " in-drawer" : ""}`} aria-label="Ask Eddy">
+    <div className={`agent-panel${inDrawer ? " in-drawer" : ""}`} aria-label="Ask Eddy" data-eddy-state={eddyState}>
       <p className="agent-sr-status" role="status" aria-live="polite">{statusLine}</p>
 
       {!inDrawer && (
         <div className="agent-panel-head">
-          <span className="agent-panel-name"><EddyOrb size={34} state={eddyState} /> Eddy</span>
+          <span className="agent-panel-name"><EddyOrb size={34} state={eddyState} /> Eddy
+            <span className={`agent-state-pill is-${eddyState}`}>{EDDY_STATE_COPY[eddyState].label}</span>
+          </span>
           <span className="agent-price-pill">{baseCost} assistant credits per run</span>
         </div>
       )}
@@ -485,7 +533,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
         <button type="button" className="agent-exam-button" disabled={running || !online || agentDisabled}
           onClick={() => void run(examGoal())}>
           <GraduationCap size={17} aria-hidden="true" />
-          {running ? "Eddy is working…" : "Prepare me for my exam"}
+          {running ? "Eddy is thinking…" : "Prepare me for my exam"}
         </button>
       </section>
 
@@ -548,6 +596,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
             <div className="agent-message-head">
               <EddyOrb size={26} state={eddyState} />
               <strong>Eddy</strong>
+              <span className={`agent-state-pill is-${eddyState}`}>{EDDY_STATE_COPY[eddyState].label}</span>
               <span className={`agent-confidence is-${result.confidence}`}>{result.confidence} confidence</span>
             </div>
             <RichText text={result.answer} className="assistant-rich-text agent-answer" />
@@ -631,6 +680,7 @@ export function AgentPanel({ online, programme, onCreditsChanged, onStateChange,
               key={proposal.id}
               proposal={proposal}
               decided={decided[proposal.id]}
+              outcome={outcomes[proposal.id]}
               expired={Date.parse(proposal.expiresAt) <= nowMs}
               revoked={agentDisabled}
               busy={busyProposal === proposal.id}

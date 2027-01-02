@@ -4,16 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { AgentPanel } from "@/components/agent-panel";
-import { EddyOrb, type EddyState } from "@/components/eddy-orb";
+import { EddyOrb } from "@/components/eddy-orb";
+import { EDDY_STATE_COPY, type EddyState } from "@/lib/eddy-state";
 import { useProgramme } from "@/components/programme-select";
 import { SHOW_GUIDE_EVENT } from "@/components/eddy-guide";
-
-const STATUS_COPY: Record<EddyState, string> = {
-  idle: "Your study agent — ready when you are",
-  thinking: "Thinking through your materials…",
-  done: "Done — over to you",
-  escalation: "Needs your call before going further",
-};
 
 /**
  * "Ask Eddy" top-bar button, present on every signed-in route.
@@ -68,8 +62,11 @@ export function EddyLauncher() {
   }, []);
 
   const close = useCallback(() => {
+    // One state drives button, orb, header and live region: closing
+    // never resets it, or the button would claim idle while the
+    // panel still shows completed/failed/awaiting. It changes only
+    // when Eddy really changes state.
     setOpen(false);
-    setEddyState((state) => (state === "done" ? "idle" : state));
     buttonRef.current?.focus();
   }, []);
 
@@ -114,7 +111,7 @@ export function EddyLauncher() {
         type="button"
         className={`eddy-launch is-${eddyState}`}
         data-guide="ask-eddy"
-        aria-label={eddyState === "escalation" ? "Ask Eddy — needs your call" : "Ask Eddy"}
+        aria-label={eddyState === "idle" ? "Ask Eddy" : `Ask Eddy — ${EDDY_STATE_COPY[eddyState].label.toLowerCase()}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="eddy-drawer"
@@ -127,7 +124,10 @@ export function EddyLauncher() {
         <EddyOrb size={30} state={eddyState} paused={orbPaused} />
         <span className="eddy-launch-label">Ask Eddy</span>
         <span className="eddy-launch-label-short" aria-hidden="true">Eddy</span>
-        {eddyState === "escalation" && <span className="eddy-launch-dot" aria-hidden="true" />}
+        {(eddyState === "awaiting-approval" || eddyState === "needs-intervention" ||
+          eddyState === "failed") && (
+          <span className={`eddy-launch-dot is-${eddyState}`} aria-hidden="true" />
+        )}
       </button>
 
       {mounted && createPortal(
@@ -154,7 +154,7 @@ export function EddyLauncher() {
                 <EddyOrb size={38} state={eddyState} paused={tabHidden} />
                 <span className="eddy-drawer-name">
                   Eddy
-                  <small role="status">{online ? STATUS_COPY[eddyState] : "Offline — your materials stay readable"}</small>
+                  <small role="status">{online ? EDDY_STATE_COPY[eddyState].header : "Offline — your materials stay readable"}</small>
                 </span>
               </span>
               <button
